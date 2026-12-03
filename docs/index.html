@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#342c34">
+  <title>themmey</title>
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Mono:wght@400;500;600&family=Atkinson+Hyperlegible+Next:wght@400;500;600;700&family=Pixelify+Sans:wght@600;700&family=VT323&display=swap">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to shelves</a>
+
+  <div class="page-shell">
+    <header class="hero" aria-label="Introduction">
+      <div class="hero-copy">
+        <div class="brand-row">
+          <img class="brand-mark" src="./icon.svg" width="44" height="44" alt="" aria-hidden="true">
+          <h1 id="site-title" class="site-title"></h1>
+          <a id="author-link" class="author-pill" target="_blank" rel="noopener noreferrer">
+            <span id="author-name"></span>
+            <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M7 7h10v10"/>
+              <path d="M7 17 17 7"/>
+            </svg>
+          </a>
+        </div>
+        <p id="site-tagline" class="site-tagline"></p>
+      </div>
+
+      <section class="install-box" aria-label="Install plugin">
+        <div class="install-header">
+          <span class="install-heading">
+            <span class="win-controls" aria-hidden="true">
+              <span class="win-sq win-sq-1"></span>
+              <span class="win-sq win-sq-2"></span>
+              <span class="win-sq win-sq-3"></span>
+            </span>
+            <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+              <polyline points="4 17 10 11 4 5"/>
+              <line x1="12" x2="20" y1="19" y2="19"/>
+            </svg>
+            Install
+          </span>
+          <span class="install-hint">Claude Code</span>
+        </div>
+        <div id="install-list" class="install-list"></div>
+      </section>
+    </header>
+  </div>
+
+  <div class="shelf-bar-wrap">
+    <div class="shelf-bar">
+      <nav class="shelf-tabs" role="tablist" aria-label="Shelves">
+        <button
+          id="tab-themes"
+          class="shelf-tab"
+          type="button"
+          role="tab"
+          aria-selected="true"
+          aria-controls="panel-themes"
+          data-shelf="themes"
+        >
+          <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/>
+            <circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/>
+            <circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/>
+            <circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/>
+            <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>
+          </svg>
+          <span>Themes</span>
+          <span id="count-tab-themes" class="tab-count"></span>
+        </button>
+
+        <button
+          id="tab-fonts"
+          class="shelf-tab"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          aria-controls="panel-fonts"
+          data-shelf="fonts"
+          tabindex="-1"
+        >
+          <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+            <polyline points="4 7 4 4 20 4 20 7"/>
+            <line x1="9" x2="15" y1="20" y2="20"/>
+            <line x1="12" x2="12" y1="4" y2="20"/>
+          </svg>
+          <span>Fonts</span>
+          <span id="count-tab-fonts" class="tab-count"></span>
+        </button>
+
+        <button
+          id="tab-chrome"
+          class="shelf-tab"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          aria-controls="panel-chrome"
+          data-shelf="chrome"
+          tabindex="-1"
+        >
+          <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"/>
+            <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/>
+            <path d="M2 12h20"/>
+          </svg>
+          <span>Chrome</span>
+          <span id="count-tab-chrome" class="tab-count"></span>
+        </button>
+      </nav>
+
+      <div class="shelf-bar-controls">
+        <div class="active-theme-bar" aria-label="Active theme">
+          <div class="active-swatches" id="active-swatches" aria-hidden="true">
+            <span class="swatch-dot swatch-accent"></span>
+            <span class="swatch-dot swatch-green"></span>
+            <span class="swatch-dot swatch-blue"></span>
+          </div>
+          <span id="active-theme-name" class="active-theme-name"></span>
+          <button id="active-copy-btn" class="mini-action-btn" type="button" aria-label="Copy command for active theme">
+            <svg class="icon icon-xs icon-copy" viewBox="0 0 24 24" aria-hidden="true">
+              <rect width="14" height="14" x="8" y="8" rx="2" ry="2"/>
+              <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>
+            </svg>
+            <svg class="icon icon-xs icon-check" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M20 6 9 17l-5-5"/>
+            </svg>
+            <span id="active-copy-label" class="mini-action-label"></span>
+          </button>
+          <button id="random-theme-btn" class="icon-only-btn" type="button" title="Try a random theme" aria-label="Try a random theme">
+            <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M2 18h1.4c1.3 0 2.5-.6 3.3-1.7l6.1-8.6c.7-1.1 2-1.7 3.3-1.7H22"/>
+              <path d="m18 2 4 4-4 4"/>
+              <path d="M2 6h1.9c1.5 0 2.9.9 3.6 2.2"/>
+              <path d="M22 18h-5.9c-1.3 0-2.6-.7-3.3-1.8l-.5-.8"/>
+              <path d="m18 14 4 4-4 4"/>
+            </svg>
+          </button>
+        </div>
+
+        <button
+          id="mode-toggle"
+          class="mode-toggle"
+          type="button"
+          title="Switch to light mode"
+          aria-label="Switch to light mode"
+        >
+          <span class="mode-slot mode-slot-light" aria-hidden="true">
+            <svg class="icon icon-xs" viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2v2"/><path d="M12 20v2"/>
+              <path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/>
+              <path d="M2 12h2"/><path d="M20 12h2"/>
+              <path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
+            </svg>
+          </span>
+          <span class="mode-slot mode-slot-dark" aria-hidden="true">
+            <svg class="icon icon-xs" viewBox="0 0 24 24">
+              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+            </svg>
+          </span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <main id="main-content" class="page-shell main-content">
+    <!-- SHELF 1: THEMES -->
+    <section
+      id="panel-themes"
+      class="shelf-panel"
+      role="tabpanel"
+      aria-labelledby="tab-themes"
+    >
+      <div class="toolbar">
+        <div class="filter-group" role="group" aria-label="Filter themes by brightness">
+          <button class="filter-pill is-active" type="button" data-filter="all" aria-pressed="true">
+            <span>All</span>
+            <span id="count-all" class="pill-count"></span>
+          </button>
+          <button class="filter-pill" type="button" data-filter="dark" aria-pressed="false">
+            <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+            </svg>
+            <span>Dark</span>
+            <span id="count-dark" class="pill-count"></span>
+          </button>
+          <button class="filter-pill" type="button" data-filter="light" aria-pressed="false">
+            <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2v2"/><path d="M12 20v2"/>
+              <path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/>
+              <path d="M2 12h2"/><path d="M20 12h2"/>
+              <path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
+            </svg>
+            <span>Light</span>
+            <span id="count-light" class="pill-count"></span>
+          </button>
+        </div>
+
+        <div class="search-wrap">
+          <svg class="icon icon-sm search-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"/>
+            <path d="m21 21-4.3-4.3"/>
+          </svg>
+          <input
+            id="theme-search"
+            class="search-input"
+            type="search"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="Search themes..."
+            aria-label="Search themes by name"
+          >
+          <button
+            id="search-clear"
+            class="search-clear"
+            type="button"
+            aria-label="Clear search"
+            hidden
+          >
+            <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M18 6 6 18"/>
+              <path d="m6 6 12 12"/>
+            </svg>
+          </button>
+        </div>
+
+        <p id="themes-status" class="toolbar-status" aria-live="polite"></p>
+      </div>
+
+      <div id="themes-grid" class="themes-grid" aria-label="Theme catalog"></div>
+
+      <div id="themes-empty" class="empty-state" hidden>
+        <div class="empty-header" aria-hidden="true">
+          <span class="win-controls">
+            <span class="win-sq win-sq-1"></span>
+            <span class="win-sq win-sq-2"></span>
+            <span class="win-sq win-sq-3"></span>
+          </span>
+          <span class="empty-window-title">find.exe</span>
+        </div>
+        <div class="empty-body">
+          <div class="empty-icon-wrap" aria-hidden="true">
+            <svg class="icon icon-lg" viewBox="0 0 24 24">
+              <circle cx="11" cy="11" r="8"/>
+              <path d="m21 21-4.3-4.3"/>
+              <path d="m13.5 8.5-5 5"/>
+              <path d="m8.5 8.5 5 5"/>
+            </svg>
+          </div>
+          <h2 class="empty-title">No matching themes</h2>
+          <p id="empty-desc" class="empty-desc"></p>
+          <div class="empty-actions">
+            <button id="empty-reset-btn" class="primary-btn" type="button">
+              <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+                <path d="M3 3v5h5"/>
+              </svg>
+              Reset search &amp; filter
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SHELF 2: FONTS -->
+    <section
+      id="panel-fonts"
+      class="shelf-panel"
+      role="tabpanel"
+      aria-labelledby="tab-fonts"
+      hidden
+    >
+      <div class="toolbar toolbar-fonts">
+        <label class="sample-field" for="font-sample-input">
+          <span class="sample-label">Sample text</span>
+          <input
+            id="font-sample-input"
+            class="sample-input"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="Type your own preview text..."
+          >
+        </label>
+        <button id="font-sample-reset" class="ghost-btn" type="button" hidden>
+          <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+            <path d="M3 3v5h5"/>
+          </svg>
+          Reset text
+        </button>
+        <p id="fonts-status" class="toolbar-status"></p>
+      </div>
+
+      <div id="fonts-grid" class="fonts-grid" aria-label="Favorite fonts"></div>
+    </section>
+
+    <!-- SHELF 3: CHROME THEMES -->
+    <section
+      id="panel-chrome"
+      class="shelf-panel"
+      role="tabpanel"
+      aria-labelledby="tab-chrome"
+      hidden
+    >
+      <div class="toolbar toolbar-chrome">
+        <p class="chrome-intro">
+          Early browser-theme sketches matched to collection palettes. Click a window to try its colors.
+        </p>
+        <span class="status-badge">
+          <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"/>
+            <polyline points="12 6 12 12 16 14"/>
+          </svg>
+          Coming soon
+        </span>
+      </div>
+
+      <div id="chrome-grid" class="chrome-grid" aria-label="Chrome theme previews"></div>
+    </section>
+  </main>
+
+  <footer class="page-shell site-footer">
+    <p class="footer-note">
+      Click any theme to tint the page &middot; <kbd>Esc</kbd> clears search
+    </p>
+    <a id="footer-repo" class="footer-link" target="_blank" rel="noopener noreferrer">
+      Source on GitHub
+      <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M7 7h10v10"/>
+        <path d="M7 17 17 7"/>
+      </svg>
+    </a>
+  </footer>
+
+  <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="./data.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

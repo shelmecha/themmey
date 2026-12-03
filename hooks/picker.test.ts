@@ -1,0 +1,752 @@
+import { expect, mock, test } from 'claude-code/testing'
+import type { Engine } from 'claude-code/testing'
+import type { EngineInterface, On, UiKeyInput } from 'claude-code'
+import { FLIP_NO, FLIP_QUESTION, FLIP_YES, openPicker, pickerKey } from './register'
+import { DEFAULT_THEME, ordered, preferenceOf, toOrcaRequest } from './theme'
+
+const list = ordered()
+const fallback = DEFAULT_THEME
+const nearby = list[list.indexOf(fallback) + 1]!
+const pick = list[list.indexOf(fallback) + 3]!
+const ansi = list.find(t => t.dark && t.ansi)!
+const light = list.find(t => !t.dark)!
+const scheme = (t: typeof fallback) => `Themmey ${t.label}`
+const liveName = (t: typeof fallback) => `${scheme(t)} (picker)`
+const themeFile = (t: typeof fallback) => `themmey-${t.slug}.json`
+const PANE = 'themmey'
+const PLUGIN = 'themmey'
+const HOME = 'C:/home'
+const SETTINGS = `${HOME}/.claude/settings.json`
+const WT = 'C:/local/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json'
+
+const paneProps = (bodyRows: number) => ({
+  title: 'Themmey themes',
+  isFocused: true,
+  bodyColumns: 46,
+  placement: 'dock' as const,
+  scroll: { offset: 0, bodyRows },
+  view: {},
+})
+
+const norm = (path: string) => path.replace(/\//g, '\\')
+
+/** Paths keyed as the engine hands them (backslashes on Windows), looked up either way. */
+class Files extends Map<string, string> {
+  override get(path: string) {
+    return super.get(norm(path))
+  }
+  override has(path: string) {
+    return super.has(norm(path))
+  }
+  override set(path: string, text: string) {
+    return super.set(norm(path), text)
+  }
+}
+
+/** A file system in memory and a log of everything the plugin asked the outside world for. */
+function world(on: On, env: Record<string, string> = {}, extraExists?: (path: string) => boolean, extraRead?: (path: string) => string | undefined) {
+  const files = new Files([
+    // Another local mod, so ~/.claude/mods exists and the accent file is written.
+    [`${HOME}/.claude/mods/other-mod/hooks.json`, '{}'],
+    [SETTINGS, JSON.stringify({ env: { A: '1' }, theme: preferenceOf(fallback) }, null, 2)],
+    [
+      WT,
+      JSON.stringify({
+        schemes: [{ name: scheme(fallback) }],
+        profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback) }] },
+      }),
+    ],
+  ])
+  const log = { toasts: [] as string[], config: [] as unknown[], opened: [] as unknown[], closed: [] as string[], asked: [] as string[], answer: FLIP_YES }
+  // Paths the engine keeps closed to a plugin's write.
+  const sealed = new Set<string>()
+  mock.store(on)
+  mock.env(on, { USERPROFILE: HOME, LOCALAPPDATA: 'C:/local', ...env })
+  // A path exists when it is a file, or a folder that holds one.
+  on('fs.exists', async (_$, e) => ({
+    value: files.has(e.path) || [...files.keys()].some(k => k.startsWith(`${norm(e.path)}\\`)) || extraExists?.(e.path) === true,
+  }))
+  on('fs.read', async (_$, e) => {
+    const text = files.get(e.path) ?? extraRead?.(e.path)
+    if (text === undefined) throw new Error(`ENOENT ${e.path}`)
+    return { value: text }
+  })
+  on('fs.write', async (_$, e) => {
+    if (sealed.has(norm(e.path))) throw new Error('a Claude Code settings file is not for plugins')
+    files.set(e.path, e.text)
+    return { value: undefined }
+  })
+  // The engine refuses a plugin's theme change: the row changes only through its /theme dialog (seen live 2026-10-05).
+  on('config.set', async (_$, e) => {
+    log.config.push(e.value)
+    return { deny: 'only its dialog changes it' }
+  })
+  on('ui.toast', async (_$, e) => {
+    log.toasts.push(e.text)
+    return { value: undefined }
+  })
+  // The person's answer when a pick would turn the terminals between dark and light.
+  on('tool.call', async (_$, e, next) => {
+    if (e.tool !== 'AskUserQuestion') return next(e)
+    const question = e.questions[0]!.question
+    log.asked.push(question)
+    return { result: { questions: e.questions, answers: { [question]: log.answer } } } as never
+  })
+  on('ui.open', async (_$, e) => {
+    log.opened.push(e)
+    return { value: { isPlaced: true as const } }
+  })
+  on('ui.close', async (_$, e) => {
+    log.closed.push(e.id)
+    return { value: undefined }
+  })
+  on('command.register', async (_$, e) => ({ value: { command: e.name } }))
+  on('session.start', async (_$, e) => ({ cwd: e.cwd }))
+  return { files, log, sealed }
+}
+
+const START = { cwd: HOME, surface: 'terminal' as const, isInteractive: true }
+const LIVE = 'custom:themmey'
+const LIVE_FILE = `${HOME}/.claude/themes/themmey.json`
+const RESTART = '. Restart Claude Code one time to see it here.'
+const RUN = { command: 'themmey', origin: { kind: 'composer' as const }, presentation: { isFullscreen: true, columns: 160 } }
+const person = { kind: 'person' as const }
+const pane = { component: 'Pane' as const, requestId: PANE, plugin: PLUGIN }
+// The kit's key driver only drives Client elements. Exercise the registered pane
+// handler with fresh session atoms and a store that can be shared across worlds.
+function keyWorld(store = new Map<string, { value: unknown; version: number }>()) {
+  const state = new Map<string, unknown>([['highlight', fallback.slug], ['tab', 'dark']])
+  const written = new Map<string, string>()
+  const passed: string[] = []
+  const closed: string[] = []
+  const timers: (() => Promise<void>)[] = []
+  const host = {
+    state: {
+      get: async ({ key }: { key: string }) => ({ value: state.get(key), version: 0 }),
+      set: async ({ key }: { key: string }, value: unknown) => { state.set(key, value); return { isSet: true } },
+    },
+    store: {
+      get: async (key: string, options?: unknown) =>
+        options ? store.get(key) ?? { version: 0 } : store.get(key)?.value,
+      set: async (key: string, value: unknown, { ifVersion }: { ifVersion: number }) => {
+        if ((store.get(key)?.version ?? 0) !== ifVersion) return { isSet: false }
+        store.set(key, { value, version: ifVersion + 1 })
+        return { isSet: true }
+      },
+    },
+    env: { get: async (key: string) => key === 'USERPROFILE' ? HOME : undefined },
+    fs: { exists: async (path: string) => written.has(path), read: async (path: string) => written.get(path),
+      write: async (path: string, text: string) => { written.set(path, text) } },
+    config: { set: async () => ({}) },
+    ui: { invalidate: async () => {}, toast: () => {}, open: async () => ({ isPlaced: true }),
+      close: async ({ id }: { id: string }) => { closed.push(id) } },
+    clock: { after: (_ms: number, fn: () => Promise<void>) => { timers.push(fn) } },
+  }
+  const open = () => openPicker(host as unknown as EngineInterface)
+  const key = (key: string, modifiers: Pick<UiKeyInput, 'shift' | 'ctrl' | 'meta'> = {}) =>
+    pickerKey(host as unknown as EngineInterface, { ...pane, key, ...modifiers }, async e => { passed.push(e.key); return {} })
+  return { key, open, state, store, passed, closed, written, timers }
+}
+const mount = ($: Engine, bodyRows = 30) =>
+  $.ui.mount({ ...pane, surface: 'terminal', props: paneProps(bodyRows) })
+const open = async ($: Engine) => {
+  await $.session.start(START)
+  await $.command.run({ ...RUN, args: '' })
+}
+const named = (theme: typeof fallback) => `${theme.label} · ${theme.dark ? 'dark' : 'light'}`
+
+test('the picker pane validates on terminal, previews the highlighted card, and applies the selected theme', async ($, on) => {
+  const { files, log } = world(on)
+  const clock = mock.clock(on)
+  await $.session.start(START)
+
+  // /themmey with no argument opens the focused pane on the current theme.
+  const opened = await $.command.run({ ...RUN, args: '' })
+  expect(opened.text).toContain('picker opened')
+  expect(log.opened[0]).toMatchObject({ id: PANE, focus: true, closeOnEscape: true })
+
+  const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'Pane', requestId: PANE, props: paneProps(30) })
+  expect(await ui.find({ type: 'Text', text: `${named(fallback)} · current` })).toBeDefined()
+  expect(await ui.find({ type: 'Raster', key: 'swatch' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'tab-dark' })).toMatchObject({ props: { label: 'DARK ' + list.filter(t => t.dark).length } })
+  await $.ui.scroll({ ...pane, offset: 1, by: 3, bodyRows: 30, contentRows: 40, pointer: { column: 4, row: 8 }, origin: person })
+  expect(await ui.find({ type: 'Text', text: named(list[list.indexOf(fallback) + 1]!) })).toBeDefined()
+  await ui.press({ key: 'card-' + pick.slug })
+  await clock.advance(1)
+
+  const theme = JSON.parse(files.get(`${HOME}/.claude/themes/${themeFile(pick)}`)!)
+  expect(theme.name).toBe(scheme(pick))
+  expect(theme.base).toBe('dark-daltonized')
+  // The preference names the live file, which holds the same colors under a name of its own.
+  expect(log.config).toEqual([LIVE])
+  expect(JSON.parse(files.get(SETTINGS)!).theme).toBe(LIVE)
+  const liveTheme = JSON.parse(files.get(LIVE_FILE)!)
+  expect(liveTheme.name).toBe(liveName(pick))
+  expect(liveTheme.overrides).toEqual(theme.overrides)
+  expect(liveTheme.base).toBe(theme.base)
+  expect(JSON.parse(files.get(SETTINGS)!).env).toEqual({ A: '1' })
+  const wt = JSON.parse(files.get(WT)!)
+  expect(wt.profiles.list[0].colorScheme).toBe(scheme(pick))
+  expect(JSON.parse(files.get(`${HOME}/.claude/mods/theme-accent.json`)!).name).toBe(pick.label)
+  // This session started on the default theme's own file: Claude Code shows the live file from its next start.
+  expect(log.toasts).toEqual([`Theme: ${pick.label}${RESTART}`])
+  expect(log.closed).toEqual([PANE])
+  // Backups were taken before settings.json and Windows Terminal were changed.
+  expect([...files.keys()].some(k => k.startsWith(norm(`${HOME}/.claude/backups/settings/claude/settings.json.`)))).toBe(true)
+  expect([...files.keys()].some(k => k.startsWith(norm(`${HOME}/.claude/backups/settings/windows-terminal/wt-settings.json.`)))).toBe(true)
+
+  await $.command.run({ ...RUN, args: '' })
+  expect(await ui.find({ type: 'Text', text: `${named(pick)} · current` })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a pick sets the status line --theme argument so every session redraws it; no argument, no change', async ($, on) => {
+  const { files } = world(on)
+  const command = 'node C:/home/.claude/statusline-usage.mjs'
+  const settings = (statusLine: string) =>
+    JSON.stringify({ env: { A: '1' }, statusLine: { type: 'command', command: statusLine, padding: 0 }, theme: LIVE }, null, 2) + '\n'
+  files.set(SETTINGS, settings(`${command} --theme themmey-${fallback.slug}`))
+  await $.session.start(START)
+  const done = await $.command.run({ ...RUN, args: pick.slug })
+  expect(done.text).toContain('status line theme')
+  // Only the argument changed: the rest of the file is byte for byte the same.
+  expect(files.get(SETTINGS)).toBe(settings(`${command} --theme themmey-${pick.slug}`))
+  // The same theme again: settings.json is not written.
+  const backups = [...files.keys()].filter(k => k.includes(norm('/backups/settings/claude/'))).length
+  await $.command.run({ ...RUN, args: pick.slug })
+  expect([...files.keys()].filter(k => k.includes(norm('/backups/settings/claude/'))).length).toBe(backups)
+
+  // A status line without --theme is left alone.
+  files.set(SETTINGS, settings(command))
+  const other = await $.command.run({ ...RUN, args: nearby.slug })
+  expect(other.text).not.toContain('status line')
+  expect(files.get(SETTINGS)).toBe(settings(command))
+})
+
+test('a fresh home: the tab Windows Terminal profile gets the scheme, and no mods folder is made', async ($, on) => {
+  const { files } = world(on, { WT_PROFILE_ID: '{574E775E-4F2A-5B96-AC1E-A2962A402336}' })
+  files.delete(norm(`${HOME}/.claude/mods/other-mod/hooks.json`))
+  files.delete(norm(SETTINGS))
+  files.set(
+    WT,
+    JSON.stringify({
+      defaultProfile: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}',
+      profiles: {
+        list: [
+          { guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', name: 'Windows PowerShell' },
+          { guid: '{574e775e-4f2a-5b96-ac1e-a2962a402336}', name: 'PowerShell' },
+        ],
+      },
+    }),
+  )
+  await $.session.start(START)
+  const done = await $.command.run({ ...RUN, args: pick.slug })
+  expect(done.text).toContain('Windows Terminal scheme')
+  const wt = JSON.parse(files.get(WT)!)
+  expect(wt.profiles.list[0].colorScheme).toBeUndefined()
+  expect(wt.profiles.list[1].colorScheme).toBe(scheme(pick))
+  expect([...files.keys()].some(k => k.includes(norm('/.claude/mods/')))).toBe(false)
+  // No settings.json before: one is made that holds only the theme.
+  expect(JSON.parse(files.get(SETTINGS)!)).toEqual({ theme: LIVE })
+})
+
+test('a short list slides one line at a time and keeps the highlight in view', async ($, on) => {
+  world(on)
+  mock.clock(on)
+  await open($)
+  const ui = await mount($, 10)
+  expect(await ui.find({ type: 'Box', key: 'mock' })).toBeUndefined()
+  await ui.press({ key: 'tab-dark' })
+  const wheel = () => $.ui.scroll({ ...pane, offset: 1, by: 1, bodyRows: 10, contentRows: 40, pointer: { column: 4, row: 8 }, origin: person })
+  for (let i = 0; i < 7; i++) await wheel()
+  expect(await ui.find({ type: 'Button', key: 'card-' + list[7]!.slug })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'card-' + list[0]!.slug })).toBeUndefined()
+  await ui.redraw(paneProps(30))
+  expect(await ui.find({ type: 'Text', text: named(list[7]!) })).toBeDefined()
+  await ui.unmount()
+})
+
+test('moving tries each theme on in every app once it rests; Esc puts back the theme the picker opened on', async ($, on) => {
+  const { files, log } = world(on)
+  const clock = mock.clock(on)
+  await open($)
+  const ui = await mount($)
+  const wheel = () => $.ui.scroll({ ...pane, offset: 1, by: 1, bodyRows: 30, contentRows: 40, pointer: { column: 4, row: 8 }, origin: person })
+  await wheel()
+  await clock.advance(100)
+  await wheel()
+  // Only the theme the highlight rests on is tried on, quietly, in every app.
+  await clock.advance(500)
+  const tried = list[list.indexOf(fallback) + 2]!
+  expect(JSON.parse(files.get(LIVE_FILE)!).name).toBe(liveName(tried))
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe(scheme(tried))
+  expect(log.toasts).toEqual([])
+  // One backup per file for the whole pick, not one per try-on.
+  await wheel()
+  await clock.advance(500)
+  expect([...files.keys()].filter(k => k.includes(norm('/backups/settings/windows-terminal/'))).length).toBe(1)
+  await ui.unmount()
+  // Esc (the test engine has no ui.key: the hook is called directly) puts back the theme the picker opened on.
+  const keys = keyWorld()
+  keys.state.set('current', fallback.slug)
+  await keys.open()
+  keys.state.set('current', tried.slug)
+  await keys.key('escape')
+  expect(keys.closed).toEqual([PANE])
+  await keys.timers[keys.timers.length - 1]!()
+  expect(JSON.parse(keys.written.get(LIVE_FILE)!).name).toBe(liveName(fallback))
+})
+
+test('a click applies the clicked card', async ($, on) => {
+  const { files, log } = world(on)
+  const clock = mock.clock(on)
+  await $.session.start(START)
+  await $.command.run({ ...RUN, args: '' })
+  const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'Pane', requestId: PANE, props: paneProps(30) })
+  expect(await ui.find({ type: 'Text', text: named(fallback) + ' · current' })).toBeDefined()
+  await ui.press({ key: 'card-' + nearby.slug })
+  await clock.advance(1)
+  expect(JSON.parse(files.get(SETTINGS)!).theme).toBe(LIVE)
+  expect(JSON.parse(files.get(LIVE_FILE)!).name).toBe(liveName(nearby))
+  expect(log.toasts).toEqual([`Theme: ${nearby.label}${RESTART}`])
+  expect(log.closed).toEqual([PANE])
+  await ui.unmount()
+})
+
+test('/themmey <name> applies directly; an unknown name fails', async ($, on) => {
+  const { files } = world(on)
+  await $.session.start(START)
+  const ok = await $.command.run({ ...RUN, args: light.slug })
+  expect(ok.text).toContain(`Theme: ${light.label}`)
+  expect(JSON.parse(files.get(`${HOME}/.claude/themes/${themeFile(light)}`)!).base).toBe('light-daltonized')
+  const direct = await $.command.run({ ...RUN, args: ansi.slug })
+  expect(direct.text).toContain(`Theme: ${ansi.label}`)
+  expect(JSON.parse(files.get(`${HOME}/.claude/themes/${themeFile(ansi)}`)!).name).toBe(scheme(ansi))
+  expect(JSON.parse(files.get(LIVE_FILE)!).name).toBe(liveName(ansi))
+  expect(JSON.parse(files.get(SETTINGS)!).theme).toBe(LIVE)
+  expect(direct.text).toContain('Claude Code changes after a restart')
+  const bad = await $.command.run({ ...RUN, args: 'not-a-theme' })
+  expect(bad.exitCode).toBe(1)
+})
+
+test('each backup goes in its section folder under ~/.claude/backups, with the same file name', async ($, on) => {
+  const { files } = world(on)
+  const themePath = `${HOME}/.claude/themes/${themeFile(pick)}`
+  const oldSettings = files.get(SETTINGS)!
+  const oldWt = files.get(WT)!
+  files.set(themePath, '{"name":"old entry"}')
+  await $.session.start(START)
+  await $.command.run({ ...RUN, args: pick.slug })
+
+  const root = norm(`${HOME}/.claude/backups/`)
+  const under = (folder: string, name: string) => [...files.keys()].filter(k => k.startsWith(norm(`${root}${folder}/${name}.`)))
+  const settingsCopies = under('settings/claude', 'settings.json')
+  const wtCopies = under('settings/windows-terminal', 'wt-settings.json')
+  const themeCopies = under('themes', themeFile(pick))
+  expect(settingsCopies.length).toBe(1)
+  expect(wtCopies.length).toBe(1)
+  expect(themeCopies.length).toBe(1)
+  // Each copy holds the file as it was before the change.
+  expect(files.get(settingsCopies[0]!)).toBe(oldSettings)
+  expect(files.get(wtCopies[0]!)).toBe(oldWt)
+  expect(files.get(themeCopies[0]!)).toBe('{"name":"old entry"}')
+  // No backup is left flat in ~/.claude/backups.
+  const flat = [...files.keys()].filter(k => k.startsWith(root) && !k.slice(root.length).includes(norm('/')))
+  expect(flat).toEqual([])
+})
+
+const typed = (text: string) => ({ text, wait: false, origin: { kind: 'composer' as const } })
+const accentName = (files: Files) => JSON.parse(files.get(`${HOME}/.claude/mods/theme-accent.json`) ?? '{}').name
+const backups = (files: Files) => [...files.keys()].filter(k => k.includes(norm('/.claude/backups/'))).length
+
+test('/theme sets one of our themes: the next prompt brings Windows Terminal and the accent file along', async ($, on) => {
+  const { files } = world(on)
+  on('prompt.submit', async (_$, e) => ({ text: e.text }))
+  await $.session.start(START)
+  await $.command.run({ ...RUN, args: pick.slug })
+  expect(accentName(files)).toBe(pick.label)
+
+  // Claude Code's /theme writes only settings.json.
+  files.set(SETTINGS, JSON.stringify({ env: { A: '1' }, theme: preferenceOf(ansi) }, null, 2))
+  await $.prompt.submit(typed('hello'))
+  expect(accentName(files)).toBe(ansi.label)
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe(scheme(ansi))
+  // settings.json is left as the person set it.
+  expect(JSON.parse(files.get(SETTINGS)!).theme).toBe(preferenceOf(ansi))
+
+  // In step: the next prompt writes nothing.
+  const before = backups(files)
+  await $.prompt.submit(typed('again'))
+  expect(backups(files)).toBe(before)
+
+  // A built-in theme is not ours: nothing follows.
+  files.set(SETTINGS, JSON.stringify({ theme: 'dark' }, null, 2))
+  await $.prompt.submit(typed('dark now'))
+  expect(accentName(files)).toBe(ansi.label)
+  expect(backups(files)).toBe(before)
+})
+
+test('a session that started on the live file shows each pick at once: no restart', async ($, on) => {
+  const { files, log } = world(on)
+  on('prompt.submit', async (_$, e) => ({ text: e.text }))
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify({ name: liveName(nearby), base: 'dark-daltonized', overrides: {} }))
+  await $.session.start(START)
+
+  // The picker opens on the theme the live file holds.
+  await $.command.run({ ...RUN, args: '' })
+  const ui = await $.ui.mount({ plugin: PLUGIN, surface: 'terminal', component: 'Pane', requestId: PANE, props: paneProps(30) })
+  expect(await ui.find({ type: 'Text', text: `${named(nearby)} · current` }), 'live theme is current').toBeDefined()
+  await ui.unmount()
+
+  const done = await $.command.run({ ...RUN, args: pick.slug })
+  expect(done.text).not.toContain('restart')
+  expect(JSON.parse(files.get(LIVE_FILE)!).name).toBe(liveName(pick))
+  // settings.json already names the live file: it is not written again.
+  expect(files.get(SETTINGS)).toBe(JSON.stringify({ theme: LIVE }, null, 2))
+  // The old live file was backed up before it was rewritten.
+  expect([...files.keys()].some(k => k.startsWith(norm(`${HOME}/.claude/backups/themes/themmey.json.`)))).toBe(true)
+  // Dark to light asks first: other open windows keep their old colors.
+  expect(log.asked).toEqual([])
+  const lit = await $.command.run({ ...RUN, args: light.slug })
+  expect(log.asked).toEqual([FLIP_QUESTION])
+  expect(lit.text).toContain('Windows Terminal')
+  expect(JSON.parse(files.get(LIVE_FILE)!).base).toBe('light-daltonized')
+  expect(log.toasts).toEqual([`Theme: ${pick.label}`, `Theme: ${light.label}`])
+
+  // Another session's picker writes the same preference: nothing changes here.
+  await $.prompt.submit(typed('hello'))
+  expect(accentName(files)).toBe(light.label)
+
+  // /theme picks a theme's own file: Claude Code draws that file now, so the next pick needs a restart again.
+  files.set(SETTINGS, JSON.stringify({ theme: preferenceOf(nearby) }, null, 2))
+  await $.prompt.submit(typed('after /theme'))
+  expect(accentName(files)).toBe(nearby.label)
+  await $.command.run({ ...RUN, args: pick.slug })
+  expect(log.toasts[log.toasts.length - 1]).toBe(`Theme: ${pick.label}${RESTART}`)
+  expect(JSON.parse(files.get(SETTINGS)!).theme).toBe(LIVE)
+})
+
+test('settings.json closed to plugins: the pick names the /theme step and opens /theme; after the selection, picks show at once', async ($, on) => {
+  const { files, log, sealed } = world(on)
+  const clock = mock.clock(on)
+  const ran: string[] = []
+  on('prompt.submit', async (_$, e) => ({ text: e.text }))
+  // Claude Code refuses a plugin's write to its settings file (seen in 2.1.334).
+  sealed.add(norm(SETTINGS))
+  on('command.run', { command: 'theme' }, async () => {
+    ran.push('theme')
+    return { text: '' }
+  })
+  const before = files.get(SETTINGS)
+  await $.session.start(START)
+
+  const select = `Select "${liveName(pick)}" in /theme one time`
+  const done = await $.command.run({ ...RUN, args: pick.slug })
+  expect(done.text).toContain(`Claude Code: select "${liveName(pick)}" in /theme one time`)
+  expect(done.text).not.toContain('restart')
+  expect(log.toasts).toEqual([`Theme: ${pick.label}. ${select} to see it here.`])
+  // The settings file is as it was; the live file is ready for the selection.
+  expect(files.get(SETTINGS)).toBe(before)
+  expect(JSON.parse(files.get(LIVE_FILE)!).name).toBe(liveName(pick))
+  // The terminals wait: a light terminal under Claude Code's old dark theme would hide the typed text.
+  expect(done.text).toContain('terminals wait')
+  expect(accentName(files)).not.toBe(pick.label)
+  // /theme opens after the pick's own hook has returned, not inside it.
+  expect(ran).toEqual([])
+  await clock.advance(1000)
+  expect(ran).toEqual(['theme'])
+
+  // The person selects the live file in /theme: Claude Code writes the preference and draws the live file.
+  files.set(SETTINGS, JSON.stringify({ env: { A: '1' }, theme: LIVE }, null, 2))
+  // The terminals follow the waiting theme once the selection is seen.
+  await clock.advance(2000)
+  expect(accentName(files)).toBe(pick.label)
+  await $.prompt.submit(typed('selected'))
+  const next = await $.command.run({ ...RUN, args: nearby.slug })
+  expect(next.text).not.toContain('in /theme')
+  expect(next.text).not.toContain('restart')
+  expect(log.toasts[log.toasts.length - 1]).toBe(`Theme: ${nearby.label}`)
+  await clock.advance(1000)
+  expect(ran).toEqual(['theme'])
+})
+
+test('a pick that turns the terminals light can keep them as they are; a pick of the same brightness asks nothing', async ($, on) => {
+  const { files, log } = world(on)
+  await $.session.start(START)
+  await $.command.run({ ...RUN, args: pick.slug })
+  expect(log.asked).toEqual([])
+  expect(accentName(files)).toBe(pick.label)
+  log.answer = FLIP_NO
+  const kept = await $.command.run({ ...RUN, args: light.slug })
+  expect(log.asked).toEqual([FLIP_QUESTION])
+  expect(kept.text).toContain('terminals kept their colors')
+  expect(accentName(files)).toBe(pick.label)
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe(scheme(pick))
+})
+
+test('Tab cycles in both directions and random stays within its tab', async () => {
+  const { key, state } = keyWorld()
+  await key('tab')
+  expect(state.get('tab')).toBe('light')
+  expect(state.get('highlight')).toBe(light.slug)
+  for (let i = 0; i < 4; i++) {
+    await key('r')
+    expect(list.find(t => t.slug === state.get('highlight'))?.dark).toBe(false)
+  }
+  await key('tab')
+  await key('r')
+  expect(state.get('highlight')).toBe('')
+  await key('tab')
+  expect(state.get('tab')).toBe('dark')
+  await key('tab', { shift: true })
+  expect(state.get('tab')).toBe('favorites')
+})
+
+test('f saves favorites across worlds and removes the final favorite', async () => {
+  const first = keyWorld()
+  await first.key('f')
+  expect(first.store.get('favorites')?.value).toEqual([fallback.slug])
+  const second = keyWorld(first.store)
+  await second.key('tab', { shift: true })
+  expect(second.state.get('highlight')).toBe(fallback.slug)
+  await second.key('f')
+  expect(second.state.get('highlight')).toBe('')
+  expect(second.store.get('favorites')?.value).toEqual([])
+})
+
+test('search accepts letters and spaces, keeps its query across tabs and passes unclaimed keys onward', async () => {
+  const { key, state, closed, passed, timers, written } = keyWorld()
+  await key('/')
+  for (const ch of 'SAKURA') await key(ch)
+  await key('space')
+  expect(state.get('query')).toBe('SAKURA ')
+  expect(state.get('highlight')).toBe(fallback.slug)
+  await key('tab')
+  expect(state.get('query')).toBe('SAKURA ')
+  await key('f')
+  await key('r')
+  expect(state.get('query')).toBe('SAKURA fr')
+  expect(state.get('highlight')).toBe('')
+  await key('return')
+  expect(closed).toEqual([])
+  await key('backspace')
+  expect(state.get('query')).toBe('SAKURA f')
+  await key('escape')
+  expect(state.get('searching')).toBe(false)
+  expect(state.get('query')).toBe('')
+  expect(state.get('highlight')).toBe(light.slug)
+  expect(passed).toEqual([])
+  await key('q')
+  await key('f', { ctrl: true })
+  await key('/', { meta: true })
+  await key('left')
+  await key('right')
+  expect(passed).toEqual(['q', 'f', '/', 'left', 'right'])
+  await key('tab', { shift: true })
+  await key('home')
+  await key('down')
+  await key('down')
+  await key('up')
+  expect(state.get('highlight')).toBe(list[1]!.slug)
+  await key('return')
+  expect(closed).toEqual([PANE])
+  await timers[timers.length - 1]!()
+  expect(JSON.parse(written.get(LIVE_FILE)!).name).toBe(liveName(list[1]!))
+})
+
+test('the gallery can be searched, browsed and applied by click on every non-terminal surface', async ($, on) => {
+  const { files } = world(on)
+  const clock = mock.clock(on)
+  files.set(SETTINGS, JSON.stringify({ theme: preferenceOf(light) }))
+  await open($)
+  for (const surface of ['desktop', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...pane, component: 'Pane', surface, props: paneProps(30) })
+    expect(await ui.find({ type: 'Text', text: named(light) + ' · current' })).toBeDefined()
+    await ui.press({ key: 'favorite' })
+    await ui.press({ key: 'tab-favorites' })
+    expect(await ui.find({ type: 'Button', key: 'card-' + light.slug })).toBeDefined()
+    await ui.press({ key: 'random' })
+    await ui.press({ key: 'search' })
+    await ui.input({ key: 'query', text: 'unknown', kind: 'change' })
+    expect(await ui.find({ type: 'Text', text: 'No theme matches "unknown"' })).toBeDefined()
+    await ui.input({ key: 'query', text: light.slug, kind: 'change' })
+    await ui.press({ key: 'card-' + light.slug })
+    await clock.advance(1)
+    expect(JSON.parse(files.get(LIVE_FILE)!).name).toBe(liveName(light))
+    await ui.press({ key: 'favorite' })
+    expect(await ui.find({ type: 'Text', text: 'Press f on a theme to add it here.' })).toBeDefined()
+    await ui.unmount()
+    await $.command.run({ ...RUN, args: '' })
+  }
+})
+
+// Orca's installer puts its bin folder on PATH: the picker finds orca.exe there.
+const ORCA_EXE = 'C:/apps/orca/bin/orca.exe'
+const ORCA_PATH = { PATH: 'C:\\Windows\\system32;C:\\apps\\orca\\bin' }
+const ORCA_DIR = `${HOME}/orca-sync-override`
+
+test('ORCA_CLI names the Orca CLI when it is not on PATH', async ($, on) => {
+  const { files } = world(on, { ORCA_CLI: 'E:\\tools\\orca.exe', THEMMEY_ORCA_SYNC_DIR: ORCA_DIR })
+  files.set('E:/tools/orca.exe', '')
+  files.set(`${ORCA_DIR}/orca-plugin.json`, '{}')
+  const ran: string[] = []
+  on('process.run', async (_$, e) => {
+    ran.push(e.argv[0]!)
+    return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  await $.session.start(START)
+  await $.command.run({ ...RUN, args: ansi.slug })
+  expect(ran).toEqual(['E:/tools/orca.exe'])
+})
+
+test('an ORCA_CLI that names no file, a PATH folder that cannot be read, and the Path spelling still find Orca', async ($, on) => {
+  const away = (path: string) => {
+    if (norm(path).startsWith('\\\\away\\')) throw new Error('EACCES')
+    return false
+  }
+  const env = { ORCA_CLI: 'E:\\gone\\orca.exe', Path: '\\\\away\\share\\bin;C:\\apps\\orca\\bin', THEMMEY_ORCA_SYNC_DIR: ORCA_DIR }
+  const { files } = world(on, env, away)
+  files.set(ORCA_EXE, '')
+  files.set(`${ORCA_DIR}/orca-plugin.json`, '{}')
+  const ran: string[] = []
+  on('process.run', async (_$, e) => {
+    ran.push(e.argv[0]!)
+    return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  await $.session.start(START)
+  const done = await $.command.run({ ...RUN, args: ansi.slug })
+  expect(done.text).toContain('Orca terminal theme')
+  expect(ran).toEqual([ORCA_EXE])
+})
+
+test('a pick passes the palette through the Orca CLI with a one second limit', async ($, on) => {
+  const { files } = world(on, { ...ORCA_PATH, THEMMEY_ORCA_SYNC_DIR: ORCA_DIR })
+  files.set(ORCA_EXE, '')
+  files.set(`${ORCA_DIR}/orca-plugin.json`, '{}')
+  const calls: { argv: readonly string[]; timeoutMs?: number }[] = []
+  on('process.run', async (_$, e) => {
+    calls.push({ argv: e.argv, timeoutMs: e.init?.timeoutMs })
+    return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  await $.session.start(START)
+  const done = await $.command.run({ ...RUN, args: ansi.slug })
+  expect(done.text).toContain('Orca terminal theme')
+  expect(calls).toHaveLength(1)
+  expect(calls[0]!.argv.slice(0, 6)).toEqual([ORCA_EXE, 'plugin', 'dev', 'request', ORCA_DIR, 'apply'])
+  expect(JSON.parse(calls[0]!.argv[7]!)).toEqual(toOrcaRequest(ansi))
+  expect(calls[0]!.argv.slice(6).filter((_, index) => index !== 1)).toEqual(['--data', '--timeout-ms', '900'])
+  expect(calls[0]!.timeoutMs).toBeLessThanOrEqual(1000)
+})
+
+test('no Orca, or no plugin folder: nothing is run; a failing Orca never stops the pick', async ($, on) => {
+  const { files } = world(on, { ...ORCA_PATH, THEMMEY_ORCA_SYNC_DIR: ORCA_DIR })
+  let runs = 0
+  on('process.run', async () => {
+    runs++
+    throw new Error('Orca is not running')
+  })
+  await $.session.start(START)
+  const none = await $.command.run({ ...RUN, args: ansi.slug })
+  expect(none.text).toContain(`Theme: ${ansi.label}`)
+  expect(runs).toBe(0)
+  files.set(ORCA_EXE, '')
+  await $.command.run({ ...RUN, args: ansi.slug })
+  expect(runs).toBe(0)
+  files.set(`${ORCA_DIR}/orca-plugin.json`, '{}')
+  const failed = await $.command.run({ ...RUN, args: light.slug })
+  expect(runs).toBe(1)
+  expect(failed.text).toContain(`Theme: ${light.label}`)
+})
+
+test('the bundled Orca worker is copied to one folder under ~/.claude, and Orca is asked there', async ($, on) => {
+  const stable = `${HOME}/.claude/themmey/orca-sync`
+  // The plugin's own folder is wherever this version is installed: the worker's files are read from it.
+  const bundled = (path: string) => norm(path).match(/\\orca-sync\\(orca-plugin\.json|src\\worker\.mjs)$/)?.[1]
+  const fromPlugin = (path: string) => !norm(path).startsWith(norm(HOME)) && bundled(path) !== undefined
+  const { files } = world(on, ORCA_PATH, fromPlugin, path => (fromPlugin(path) ? `bundled ${bundled(path)}` : undefined))
+  files.set(ORCA_EXE, '')
+  const dirs: string[] = []
+  on('process.run', async (_$, event) => {
+    dirs.push(event.argv[4]!)
+    return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  await $.session.start(START)
+  const done = await $.command.run({ ...RUN, args: ansi.slug })
+  expect(done.text).toContain('Orca terminal theme')
+  expect(dirs).toEqual([stable])
+  expect(files.get(`${stable}/orca-plugin.json`)).toBe('bundled orca-plugin.json')
+  expect(files.get(`${stable}/src/worker.mjs`)).toBe('bundled src\\worker.mjs')
+
+  // An edited copy is set back to the bundled text at the next pick; an equal copy is not written again.
+  files.set(`${stable}/src/worker.mjs`, 'old')
+  let writes = 0
+  const set = files.set.bind(files)
+  files.set = (path, text) => {
+    if (norm(path).startsWith(norm(stable))) writes++
+    return set(path, text)
+  }
+  await $.command.run({ ...RUN, args: light.slug })
+  expect(files.get(`${stable}/src/worker.mjs`)).toBe('bundled src\\worker.mjs')
+  expect(writes).toBe(1)
+  await $.command.run({ ...RUN, args: ansi.slug })
+  expect(writes).toBe(1)
+  expect(dirs).toHaveLength(3)
+})
+
+test('a pick recolors Herdr: theme file and settings.json colors, settings backed up; no Herdr folder, nothing written', async ($, on) => {
+  const { files } = world(on)
+  const herdr = `${HOME}/.config/herdr-app`
+  await $.session.start(START)
+  const none = await $.command.run({ ...RUN, args: ansi.slug })
+  expect(none.text).not.toContain('Herdr')
+  expect([...files.keys()].some(k => k.includes('herdr-app'))).toBe(false)
+
+  const old = JSON.stringify({ zoom: 1, theme: 'atom-one-dark' })
+  files.set(`${herdr}/settings.json`, old)
+  const done = await $.command.run({ ...RUN, args: pick.label })
+  expect(done.text).toContain('Herdr theme')
+  expect(done.text).not.toContain('Herdr skipped')
+  const bg = pick.colors.bg.toLowerCase()
+  const settings = JSON.parse(files.get(`${herdr}/settings.json`)!)
+  expect(settings.zoom).toBe(1)
+  expect(settings.theme).toBe('themmey')
+  expect(settings.colors.background.toLowerCase()).toBe(bg)
+  expect(JSON.parse(files.get(`${herdr}/themes/themmey.json`)!).background.toLowerCase()).toBe(bg)
+  const copies = [...files.keys()].filter(k => k.startsWith(norm(`${HOME}/.claude/backups/settings/herdr/settings.json.`)))
+  expect(copies.length).toBe(1)
+  expect(files.get(copies[0]!)).toBe(old)
+})
+
+test('a pick recolors the Herdr terminal: config.toml theme tables set, other lines kept, config backed up; no folder, nothing written', async ($, on) => {
+  const { files } = world(on, { APPDATA: 'C:/roaming' })
+  const dir = 'C:/roaming/herdr'
+  const ran: string[][] = []
+  on('process.run', async (_$, e) => {
+    ran.push([...e.argv])
+    return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  await $.session.start(START)
+  const none = await $.command.run({ ...RUN, args: ansi.slug })
+  expect(none.text).not.toContain('Herdr terminal')
+
+  const old = 'onboarding = false\n\n[theme]\nname = "catppuccin"\n\n[theme.custom]\naccent = "#000000"\n\n[ui.toast]\ndelivery = "system"\n'
+  files.set(`${dir}/config.toml`, old)
+  const done = await $.command.run({ ...RUN, args: pick.label })
+  expect(done.text).toContain('Herdr terminal theme')
+  expect(done.text).not.toContain('next start')
+  // The running Herdr server is asked to read the file again, after the write.
+  expect(ran.some(a => a.slice(1).join(' ') === 'server reload-config')).toBe(true)
+  const toml = files.get(`${dir}/config.toml`)!
+  const bg = pick.colors.bg.toLowerCase()
+  expect(toml).toContain('onboarding = false')
+  expect(toml).toContain('[ui.toast]\ndelivery = "system"')
+  expect(toml).toContain('name = "terminal"')
+  expect(toml).toContain(`panel_bg = "${bg}"`)
+  expect(toml).not.toContain('catppuccin')
+  expect(toml).not.toContain('#000000')
+  expect(toml.match(/\[theme\]/g)?.length).toBe(1)
+  const copies = [...files.keys()].filter(k => k.startsWith(norm(`${HOME}/.claude/backups/settings/herdr-terminal/config.toml.`)))
+  expect(copies.length).toBe(1)
+  expect(files.get(copies[0]!)).toBe(old)
+})
