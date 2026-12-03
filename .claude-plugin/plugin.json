@@ -1,0 +1,23 @@
+{
+  "name": "themmey",
+  "displayName": "Themmey",
+  "version": "0.1.0",
+  "description": "/themmey: browse 167 color themes (dark and light) in a pane with a preview. Enter or a click applies the theme to Claude Code, Windows Terminal, Warp, Herdr and Orca. Windows only.",
+  "author": {
+    "name": "shelmecha",
+    "url": "https://github.com/shelmecha"
+  },
+  "homepage": "https://github.com/shelmecha/themmey",
+  "repository": "https://github.com/shelmecha/themmey",
+  "license": "MIT",
+  "keywords": [
+    "theme",
+    "themes",
+    "windows-terminal",
+    "warp",
+    "herdr",
+    "orca",
+    "mod"
+  ],
+  "types": "./types/index.d.ts"
+}

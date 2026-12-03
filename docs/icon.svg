@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges">
+  <!-- Filled square background (Sakura Fog plum) -->
+  <rect width="16" height="16" fill="#342c34"/>
+
+  <!-- Hard pixel drop shadow tucked beneath lower-right curve -->
+  <path fill="#1e171e" d="M6 14h5v-1h1v-1h1v-1h1V7h-1v3h-1v1h-1v1h-1v1H6z"/>
+
+  <!-- Palette crisp dark-plum pixel outline -->
+  <path fill="#241722" d="M5 1h6v1H5zM3 2h2v1H3zM11 2h2v1h-2zM2 3h1v1H2zM13 3h1v1h-1zM1 4h1v6H1zM14 4h1v3h-1zM13 7h1v3h-1zM2 10h1v1H2zM3 11h1v1H3zM4 12h1v1H4zM5 13h5v1H5zM10 12h1v1h-1zM11 11h1v1h-1zM12 10h1v1h-1z"/>
+
+  <!-- Palette body (Dragonfruit Light strawberry-milk pink) -->
+  <path fill="#FFE5F1" d="M5 2h6v1H5zM3 3h10v1H3zM2 4h12v3H2zM2 7h11v3H2zM3 10h9v1H3zM4 11h7v1H4zM5 12h5v1H5z"/>
+
+  <!-- Top-left pixel highlight (soft cream-pink) -->
+  <path fill="#fff6fb" d="M5 2h3v1H5zM3 3h2v1H3zM2 4h1v3H2z"/>
+
+  <!-- Lower-right retro shade (Sakura Fog pink) -->
+  <path fill="#e594bf" d="M13 4h1v3h-1zM12 7h1v3h-1zM11 10h1v1h-1zM10 11h1v1h-1zM5 12h5v1H5z"/>
+
+  <!-- Paint dab 1: Berry Pink (Dragonfruit accent) -->
+  <rect x="6" y="3" width="2" height="2" fill="#E94686"/>
+  <rect x="6" y="3" width="1" height="1" fill="#ff85b7"/>
+
+  <!-- Paint dab 2: Warm Peach-Yellow -->
+  <rect x="10" y="4" width="2" height="2" fill="#EFA554"/>
+  <rect x="10" y="4" width="1" height="1" fill="#ffd494"/>
+
+  <!-- Paint dab 3: Mint Green -->
+  <rect x="3" y="5" width="2" height="2" fill="#42E66C"/>
+  <rect x="3" y="5" width="1" height="1" fill="#98f7b0"/>
+
+  <!-- Paint dab 4: Lavender Purple -->
+  <rect x="3" y="8" width="2" height="2" fill="#9B6BDF"/>
+  <rect x="3" y="8" width="1" height="1" fill="#cab0f7"/>
+
+  <!-- Thumb hole (cleanly enclosed 2x2 cutout in lower-right lobe) -->
+  <path fill="#241722" d="M8 8h2v1H8zM7 9h1v2H7zM10 9h1v2h-1zM8 11h2v1H8z"/>
+  <rect x="8" y="9" width="2" height="2" fill="#342c34"/>
+</svg>

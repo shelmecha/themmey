@@ -1,0 +1,15 @@
+{
+  "name": "themmey",
+  "description": "/themmey: browse 167 color themes (dark and light) in a pane with a preview. Enter or a click applies the theme to Claude Code, Windows Terminal, Warp, Herdr and Orca. Windows only.",
+  "owner": {
+    "name": "shelmecha",
+    "url": "https://github.com/shelmecha"
+  },
+  "plugins": [
+    {
+      "name": "themmey",
+      "source": "./",
+      "description": "/themmey: browse 167 color themes (dark and light) in a pane with a preview. Enter or a click applies the theme to Claude Code, Windows Terminal, Warp, Herdr and Orca. Windows only."
+    }
+  ]
+}

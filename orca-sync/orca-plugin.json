@@ -1,0 +1,23 @@
+{
+  "manifestVersion": 2,
+  "id": "themmey-orca-sync",
+  "name": "Themmey Orca Sync",
+  "version": "0.1.0",
+  "description": "Applies palettes from Themmey to Orca.",
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.mjs",
+  "engines": {
+    "orca": ">=1.4.251"
+  },
+  "capabilities": [
+    {
+      "kind": "appearance:write"
+    }
+  ],
+  "license": "MIT",
+  "author": {
+    "name": "shelmecha",
+    "url": "https://github.com/shelmecha"
+  }
+}

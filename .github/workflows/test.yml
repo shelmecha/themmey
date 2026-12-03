@@ -1,0 +1,28 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code
+      - name: Validate the manifests
+        run: claude plugin validate --strict .
+      - name: Run the tests
+        run: claude plugin test .
+      - name: Test the Orca worker
+        run: node --test orca-sync/src/worker.test.mjs
+      - name: Test the site data
+        run: node --test scripts/build-site-data.test.mjs

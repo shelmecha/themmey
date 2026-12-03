@@ -1,0 +1,873 @@
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, Register, RenderElement, RenderNode, UiKeyInput, UiKeyResult } from 'claude-code'
+
+import type { Theme } from '../types'
+import {
+  HERDR_THEME,
+  LIVE_PREFERENCE,
+  LIVE_SLUG,
+  findTheme,
+  liveName,
+  ordered,
+  preferenceOf,
+  slugOfLiveTheme,
+  slugOfPreference,
+  stamp,
+  DEFAULT_THEME,
+  statusLineSlug,
+  swatchCells,
+  toAccent,
+  toClaudeTheme,
+  toHerdrTheme,
+  toLiveTheme,
+  orcaCandidates,
+  toOrcaRequest,
+  toWarpTheme,
+  toWtScheme,
+  updateClaudeSettings,
+  updateHerdrSettings,
+  updateHerdrTuiConfig,
+  updateStatusLineTheme,
+  updateWtSettings,
+  nextWarpFile,
+  updateWarpSettings,
+  warpThemeName,
+} from './theme'
+import { cardLabel, cardRows, galleryLayout, moveIn, moveKeys, nextTab, tabs, themesIn, toggleFavorite } from './gallery'
+import type { MoveKey, Tab } from './gallery'
+import { splitBoxes, splitReply } from './labels'
+import type { Piece } from './labels'
+
+const PANE = 'themmey'
+const COMMAND = 'themmey'
+// Windows Terminal settings under %LOCALAPPDATA%: the Store build, the Preview build, the unpackaged build.
+const WT_SETTINGS = [
+  'Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json',
+  'Packages/Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe/LocalState/settings.json',
+  'Microsoft/Windows Terminal/settings.json',
+]
+
+const HIGHLIGHT = { plugin: 'themmey', key: 'highlight' } as const
+const TAB = { plugin: 'themmey', key: 'tab' } as const
+const QUERY = { plugin: 'themmey', key: 'query' } as const
+const SEARCHING = { plugin: 'themmey', key: 'searching' } as const
+const highlight = atom(HIGHLIGHT, '')
+const tab = atom(TAB, 'dark')
+const query = atom(QUERY, '')
+const searching = atom(SEARCHING, false)
+const current = atom({ plugin: 'themmey', key: 'current' } as const, '')
+// The theme whose scheme and accent were last written, for follow() when there is no accent file.
+const followed = atom({ plugin: 'themmey', key: 'followed' } as const, '')
+// The theme preference Claude Code draws with now. It reads the preference only at start and from /theme
+// (seen in 2.1.302), so a pick shows at once only when this is the live file's preference.
+const live = atom({ plugin: 'themmey', key: 'live' } as const, '')
+// The preference settings.json held when this module last read or wrote it: a change it did not make is /theme's.
+const seen = atom({ plugin: 'themmey', key: 'seen' } as const, '')
+// True from the time this session opened /theme for the person until the preference is read again.
+const asked = atom({ plugin: 'themmey', key: 'asked' } as const, false)
+// A hook cannot run a command while its own event holds the turn: /theme opens this long after the pick.
+const THEME_DIALOG_DELAY_MS = 1000
+// A theme picked before Claude Code draws the live file; its terminal colors wait for the person's /theme selection.
+const pending = atom({ plugin: 'themmey', key: 'pending' } as const, '')
+// The slug whose colors the terminals show now: a pick that changes them between dark and light asks first.
+const outside = atom({ plugin: 'themmey', key: 'outside' } as const, '')
+const PENDING_POLLS = 90
+const PENDING_POLL_MS = 2000
+
+// A reply label's place on the engine's row: one blank row above the text, and the
+// text two cells in after the reply bullet (none on a later block).
+const LABEL_TOP = 1
+const LABEL_INDENT = 2
+// A category bullet's words ("- Done (2026-10-17)" draws DONE): the H2 tier under the labels.
+// The color is a theme key, so each theme draws it in its own color: 'suggestion' is the theme's
+// interface color, apart from the labels' 'claude' accent.
+const HEADING_COLOR = 'suggestion'
+// Labels drawn in inverse video (the Claude color as the background) so finished work stands out.
+const INVERSE_LABELS = new Set(['DONE'])
+const HEADING_UNDERLINE = true
+const HEADING_CAPS = true
+// A dash item with the H2 look reads as a heading line: its "-" mark is painted over with
+// HEADING_DASH, one cell. A numbered item keeps its number.
+const HEADING_HIDE_DASH = true
+// The mark painted over the dash: a bullet every default font has (no Nerd Font needed). ' ' paints it blank.
+const HEADING_DASH = '\u2022'
+// The words start after the engine's "- " list mark, two cells.
+const HEADING_INDENT = 2
+// A callout block (`★ FYI ───` … `───`) is drawn in a box: the 'single' border of Ink's Box, as in
+// the mods gallery's BOX BORDERS sample. The border takes the theme's quiet 'subtle' color; the
+// title on the top border takes the HEADING_COLOR, bold.
+const BOX_STYLE = 'single'
+const BOX_COLOR = 'subtle'
+const BOX_TITLE_COLOR = HEADING_COLOR
+// The title starts this many cells into the top border: past the corner and one rule cell.
+const BOX_TITLE_LEFT = 2
+// The reply bullet a callout block draws when it opens the reply.
+const BULLET = '●'
+
+const LIST = ordered()
+const SWATCHES = ['red', 'green', 'yellow', 'blue', 'magenta', 'cyan'] as const
+// Key and wheel events carry no dimensions. Use the last measured terminal geometry.
+let terminalSize = { width: 46, height: 30 }
+
+function storedSlugs(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((slug): slug is string => typeof slug === 'string') : []
+}
+
+async function matches($: EngineInterface, section: Tab, text: string) {
+  const favorites = section === 'favorites' ? storedSlugs(await $.store.get('favorites')) : []
+  return themesIn(LIST, section, favorites, text)
+}
+
+// Live try-on: every app follows the highlight once it rests, Enter keeps it and Esc puts back the theme
+// the picker opened on. Module values: a reload mid-pick only forgets the undo, the files stay consistent.
+const TRY_ON_MS = 500
+let tryOn = 0 // bumped by each highlight change; a waiting try-on runs only while it is still the latest
+let opened = '' // the slug the picker opened on, for Esc
+let applying: Promise<unknown> = Promise.resolve() // applies run one at a time
+let picking: Set<string> | undefined // backups made during this pick: one per file, not one per try-on
+
+function queueApply($: EngineInterface, theme: Theme, quiet: boolean, stillWanted: () => boolean = () => true) {
+  applying = applying.then(async () => {
+    if (!stillWanted()) return
+    try { await apply($, theme, quiet) } catch (error) { $.ui.toast(`Could not apply ${theme.name}: ${String(error)}`) }
+  })
+  return applying
+}
+
+function scheduleTryOn($: EngineInterface) {
+  const mine = ++tryOn
+  $.clock.after(TRY_ON_MS, async () => {
+    if (mine !== tryOn) return
+    const theme = findTheme(await read($, highlight))
+    if (theme && theme.slug !== (await read($, current))) void queueApply($, theme, true, () => mine === tryOn)
+  })
+}
+
+async function setHighlight($: EngineInterface, slug: string) {
+  await $.state.set(HIGHLIGHT, slug)
+  if (slug) scheduleTryOn($)
+}
+
+async function switchTab($: EngineInterface, section: Tab) {
+  const list = await matches($, section, await read($, query))
+  await $.state.set(TAB, section)
+  await setHighlight($, list[0]?.slug ?? '')
+}
+
+async function changeQuery($: EngineInterface, text: string, active = true) {
+  const list = await matches($, await read($, tab), text)
+  await Promise.all([$.state.set(QUERY, text), $.state.set(SEARCHING, active)])
+  await setHighlight($, list[0]?.slug ?? '')
+}
+
+/** Enter: keep the theme (the full apply, with its toast and first-pick help). */
+async function keep($: EngineInterface, theme: Theme) {
+  tryOn++
+  await $.ui.close({ id: PANE })
+  // Release the key before file writes or terminal sync can exceed the 50 ms budget.
+  $.clock.after(1, async () => { await queueApply($, theme, false); picking = undefined })
+}
+
+/** Esc: put back the theme the picker opened on, if a try-on changed it. */
+async function undo($: EngineInterface) {
+  tryOn++
+  await $.ui.close({ id: PANE })
+  const back = findTheme(opened)
+  $.clock.after(1, async () => {
+    await applying
+    if (back && back.slug !== (await read($, current))) {
+      await queueApply($, back, true)
+      $.ui.toast(`Theme: back to ${back.label}`)
+    }
+    picking = undefined
+  })
+}
+
+async function navigate($: EngineInterface, key: MoveKey | 'random') {
+  const [section, text, slug, active] = await Promise.all([read($, tab), read($, query), read($, highlight), read($, searching)])
+  const list = await matches($, section, text)
+  if (!list.length) return
+  const { columns, visibleRows } = galleryLayout(terminalSize.width, terminalSize.height, active)
+  const index = Math.max(0, list.findIndex(theme => theme.slug === slug))
+  const target = key === 'random' ? Math.floor(Math.random() * list.length) : moveIn(list, index, key, columns, visibleRows)
+  if (list[target]!.slug !== slug) await setHighlight($, list[target]!.slug)
+}
+
+async function favorite($: EngineInterface) {
+  const [slug, section, text] = await Promise.all([read($, highlight), read($, tab), read($, query)])
+  if (!slug) return
+  // Another session may edit the same store key between the read and the write.
+  for (;;) {
+    const held = await $.store.get('favorites', { isVersioned: true })
+    const slugs = toggleFavorite(storedSlugs(held.value), slug)
+    if (!(await $.store.set('favorites', slugs, { ifVersion: held.version })).isSet) continue
+    if (section === 'favorites' && !slugs.includes(slug)) {
+      await setHighlight($, themesIn(LIST, section, slugs, text)[0]?.slug ?? '')
+    }
+    // Store reads, unlike state reads, do not subscribe the drawing.
+    await $.ui.invalidate('ui.render')
+    return
+  }
+}
+
+async function applyCard($: EngineInterface, theme: Theme) {
+  await keep($, theme)
+}
+
+async function home($: EngineInterface): Promise<string> {
+  return ((await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? '').replace(/\\/g, '/')
+}
+
+async function readOr($: EngineInterface, path: string): Promise<string | undefined> {
+  try {
+    if (!(await $.fs.exists(path))) return undefined
+    const text = await $.fs.read(path)
+    return typeof text === 'string' ? text : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// The folder under ~/.claude/backups for each kind of file the picker backs up.
+const BACKUP_SECTIONS = {
+  claudeSettings: 'settings/claude',
+  wtSettings: 'settings/windows-terminal',
+  warpTheme: 'settings/warp',
+  herdrSettings: 'settings/herdr',
+  herdrTuiConfig: 'settings/herdr-terminal',
+  theme: 'themes',
+} as const
+type BackupSection = keyof typeof BACKUP_SECTIONS
+
+/**
+ * Copies a user file to ~/.claude/backups/<section>/<name>.<stamp> before it is changed.
+ * $.fs.write makes the section folder when it is not there.
+ */
+async function backup($: EngineInterface, root: string, section: BackupSection, name: string, text: string): Promise<string> {
+  if (picking) {
+    if (picking.has(`${section}/${name}`)) return ''
+    picking.add(`${section}/${name}`)
+  }
+  const target = `${root}/.claude/backups/${BACKUP_SECTIONS[section]}/${name}.${stamp(new Date())}`
+  await $.fs.write(target, text)
+  return target
+}
+
+/** The theme preference in the user settings.json, as a custom theme preference; undefined when there is none. */
+async function currentPreference($: EngineInterface): Promise<unknown> {
+  const settings = await readOr($, `${await home($)}/.claude/settings.json`)
+  try {
+    return (JSON.parse(settings ?? '{}') as { theme?: unknown }).theme
+  } catch {
+    return undefined
+  }
+}
+
+async function currentSlug($: EngineInterface): Promise<string> {
+  const preference = await currentPreference($)
+  if (preference !== LIVE_PREFERENCE) return slugOfPreference(preference)
+  return slugOfLiveTheme(await readOr($, `${await home($)}/.claude/themes/${LIVE_SLUG}.json`))
+}
+
+/**
+ * Reads the preference in settings.json and keeps `live` in step: a change to another theme that this module did
+ * not write came from /theme (or a hand edit), and Claude Code draws that theme now. A change to the live file's
+ * preference is left out: another session's picker can write it, and this session still draws its own theme.
+ * The exception: this session opened /theme for the person, so the change to the live file is their selection here.
+ */
+async function observe($: EngineInterface): Promise<unknown> {
+  const preference = await currentPreference($)
+  const key = typeof preference === 'string' ? preference : ''
+  if (key !== (await read($, seen))) {
+    await update($, seen, () => key)
+    if (key !== LIVE_PREFERENCE || (await read($, asked))) await update($, live, () => key)
+  }
+  // One read after the dialog decides: a later change to the live file's preference is another session's.
+  await update($, asked, () => false)
+  if (preference === LIVE_PREFERENCE) await flushPending($)
+  return preference
+}
+
+/** Claude Code now draws the live file: the terminals take the theme that waited for it, however late the selection came. */
+async function flushPending($: EngineInterface): Promise<void> {
+  const slug = await read($, pending)
+  const theme = slug ? ordered().find(t => t.slug === slug) : undefined
+  if (!theme) return
+  await update($, pending, () => '')
+  await applyOutsideAsked($, await home($), theme, false)
+}
+
+/** Opens Claude Code's /theme for the person, after the hook that made the pick has returned. */
+async function openThemeDialog($: EngineInterface): Promise<void> {
+  try {
+    await $.clock.sleep(THEME_DIALOG_DELAY_MS)
+    await update($, asked, () => true)
+    await $.command.run({ command: 'theme' })
+    // Once the person selects the live file, the terminals follow the theme that waited for it.
+    for (let i = 0; i < PENDING_POLLS; i++) {
+      if ((await currentPreference($)) === LIVE_PREFERENCE) {
+        await observe($)
+        return
+      }
+      await $.clock.sleep(PENDING_POLL_MS)
+    }
+  } catch {
+    // The toast and the command's answer name the step: the person can open /theme.
+  }
+}
+
+/** Writes the theme everywhere it shows: Claude Code, Windows Terminal, the shared accent file. */
+/** quiet: a try-on from the picker, so no toast and no /theme dialog until the person keeps a theme. */
+async function apply($: EngineInterface, theme: Theme, quiet = false): Promise<string[]> {
+  const root = await home($)
+  const notes: string[] = []
+  await observe($)
+
+  // 1. The theme's own file, so /theme lists it, and the live file, which Claude Code reloads at once when it is
+  // the theme in use: the preference names the live file, so each pick after the first start on it shows at once.
+  const preference = LIVE_PREFERENCE
+  for (const [file, content] of [
+    [`${preferenceOf(theme).replace(/^custom:/, '')}.json`, toClaudeTheme(theme)],
+    [`${LIVE_SLUG}.json`, toLiveTheme(theme)],
+  ] as const) {
+    const path = `${root}/.claude/themes/${file}`
+    const old = await readOr($, path)
+    if (old !== undefined) await backup($, root, 'theme', file, old)
+    await $.fs.write(path, JSON.stringify(content, null, 2) + '\n')
+    notes.push(`theme file ${path}`)
+  }
+
+  // 2. Point Claude Code at the live file: the /config row first, then make sure settings.json agrees.
+  // The /config row takes the built-in themes only, so a refusal is expected; settings.json takes effect at the next start.
+  let refused = false
+  try {
+    const { deny } = await $.config.set({ key: 'theme', value: preference })
+    if (!deny) {
+      notes.push('config.set theme')
+      await update($, live, () => preference)
+    }
+  } catch (error) {
+    notes.push(`config.set failed (${String(error).slice(0, 80)})`)
+  }
+  const settingsPath = `${root}/.claude/settings.json`
+  const settings = await readOr($, settingsPath)
+  try {
+    if (settings === undefined) {
+      // A fresh install can have no user settings.json yet: make one that holds only the theme.
+      await $.fs.write(settingsPath, JSON.stringify({ theme: preference }, null, 2) + '\n')
+      notes.push('settings.json theme')
+    } else if ((JSON.parse(settings) as { theme?: unknown }).theme !== preference) {
+      const next = updateClaudeSettings(settings, preference)
+      await backup($, root, 'claudeSettings', 'settings.json', settings)
+      await $.fs.write(settingsPath, next)
+      notes.push('settings.json theme')
+    }
+    await update($, seen, () => preference)
+  } catch (error) {
+    notes.push(`settings.json skipped (${String(error).slice(0, 80)})`)
+    refused = true
+  }
+
+  // Claude Code still draws another file: it changes to the live file at its next start, not now.
+  const later = (await read($, live)) !== LIVE_PREFERENCE
+  // Claude Code keeps its settings file closed to plugins (seen in 2.1.334): a restart changes nothing then.
+  // The person selects the live file in /theme one time; each pick after that shows at once.
+  const select = later && refused
+
+  // 3 and 4. Windows Terminal and the accent file. While Claude Code still draws another theme, the terminals wait:
+  // a light terminal under a dark Claude Code theme (or the other way) leaves the typed text unreadable.
+  if (select) {
+    if (!quiet) await update($, pending, () => theme.slug)
+    notes.push('terminals wait until Claude Code shows the theme')
+  } else {
+    await update($, pending, () => '')
+    notes.push(...(await applyOutsideAsked($, root, theme, quiet)))
+  }
+
+  await update($, followed, () => theme.slug)
+  await update($, current, () => theme.slug)
+  if (quiet) return notes
+  if (select) {
+    notes.push(`Claude Code: select "${liveName(theme)}" in /theme one time`)
+    void openThemeDialog($)
+  } else if (later) notes.push('Claude Code changes after a restart')
+  const step = select ? `. Select "${liveName(theme)}" in /theme one time to see it here.` : later ? '. Restart Claude Code one time to see it here.' : ''
+  $.ui.toast(`Theme: ${theme.label}${step}`)
+  return notes
+}
+
+export const FLIP_QUESTION = 'Other open Claude Code windows keep their old colors until they restart, and their text can be hard to read on the new terminal background. Change the terminals too?'
+export const FLIP_YES = 'Change the terminals'
+export const FLIP_NO = 'Only this Claude Code'
+
+/**
+ * The terminals are shared by every Claude Code window, and each window keeps its own theme until it restarts.
+ * A pick that turns the terminals from dark to light (or back) asks first; a try-on never flips them.
+ */
+async function applyOutsideAsked($: EngineInterface, root: string, theme: Theme, quiet: boolean): Promise<string[]> {
+  const shown = await read($, outside)
+  const was = ordered().find(t => t.slug === shown)
+  const flips = was ? was.dark !== theme.dark : !theme.dark
+  if (flips) {
+    if (quiet) return ['terminals keep their colors during a try-on']
+    let answer = ''
+    try {
+      answer = await $.ui.ask(FLIP_QUESTION, { header: 'Terminals', options: [FLIP_YES, FLIP_NO] })
+    } catch {
+      // Dismissed, or no one to ask: the terminals stay as they are.
+    }
+    if (answer !== FLIP_YES) return ['terminals kept their colors']
+  }
+  await update($, outside, () => theme.slug)
+  return applyOutside($, root, theme)
+}
+
+/** What Claude Code's own theme setting does not reach: the Windows Terminal scheme and the accent file. */
+async function applyOutside($: EngineInterface, root: string, theme: Theme): Promise<string[]> {
+  const notes: string[] = []
+  // 3. Windows Terminal: the scheme, set on the profile of the tab Claude Code runs in.
+  const local = ((await $.env.get('LOCALAPPDATA')) ?? '').replace(/\\/g, '/')
+  let wtPath = ''
+  let wt: string | undefined
+  for (const candidate of local ? WT_SETTINGS : []) {
+    wt = await readOr($, `${local}/${candidate}`)
+    if (wt !== undefined) {
+      wtPath = `${local}/${candidate}`
+      break
+    }
+  }
+  if (wt !== undefined) {
+    try {
+      const next = updateWtSettings(wt, toWtScheme(theme), await $.env.get('WT_PROFILE_ID'))
+      await backup($, root, 'wtSettings', 'wt-settings.json', wt)
+      await $.fs.write(wtPath, next)
+      notes.push('Windows Terminal scheme')
+    } catch (error) {
+      notes.push(`Windows Terminal skipped (${String(error).slice(0, 80)})`)
+    }
+  } else {
+    notes.push('Windows Terminal not found, skipped')
+  }
+
+  // 3b. Warp: written only when Warp's folder is there. Warp does not reload a changed theme file, so the pick
+  // goes to the other of two files and settings.toml names it; Warp reloads settings.toml and shows it at once.
+  const appData = ((await $.env.get('APPDATA')) ?? '').replace(/\\/g, '/')
+  try {
+    if (appData && local && (await $.fs.exists(`${appData}/warp/Warp`))) {
+      const tomlPath = `${local}/warp/Warp/config/settings.toml`
+      const toml = await readOr($, tomlPath)
+      const file = nextWarpFile(toml)
+      await $.fs.write(`${appData}/warp/Warp/data/themes/${file}`, toWarpTheme(theme))
+      if (toml !== undefined) await backup($, root, 'warpTheme', 'settings.toml', toml)
+      await $.fs.write(tomlPath, updateWarpSettings(toml, file, warpThemeName(theme)))
+      notes.push('Warp theme')
+    }
+  } catch (error) {
+    notes.push(`Warp skipped (${String(error).slice(0, 80)})`)
+  }
+
+  // 3d. Herdr app: written only when its folder is there. Herdr applies both files live. The colors in
+  // settings.json change the whole window, also when a pick in Herdr's own theme menu overrides the theme name.
+  try {
+    const herdr = `${root}/.config/herdr-app`
+    if (await $.fs.exists(herdr)) {
+      const settings = await readOr($, `${herdr}/settings.json`)
+      const next = updateHerdrSettings(settings, theme)
+      await $.fs.write(`${herdr}/themes/${HERDR_THEME}.json`, toHerdrTheme(theme))
+      if (settings !== undefined) await backup($, root, 'herdrSettings', 'settings.json', settings)
+      await $.fs.write(`${herdr}/settings.json`, next)
+      notes.push('Herdr theme')
+    }
+  } catch (error) {
+    notes.push(`Herdr skipped (${String(error).slice(0, 80)})`)
+  }
+
+  // 3e. Herdr terminal (herdr.exe): written only when %APPDATA%/herdr is there. Its config.toml [theme] tables are set;
+  // the running server reads them on its next config reload.
+  try {
+    const dir = `${appData}/herdr`
+    if (appData && (await $.fs.exists(dir))) {
+      const path = `${dir}/config.toml`
+      const toml = await readOr($, path)
+      if (toml !== undefined) await backup($, root, 'herdrTuiConfig', 'config.toml', toml)
+      await $.fs.write(path, updateHerdrTuiConfig(toml, theme))
+      // Herdr does not watch config.toml: ask the running server to read it again. No server, no harm.
+      let reloaded = false
+      try {
+        const exe = `${local}/Programs/herdr/herdr.exe`
+        const cli = local && (await $.fs.exists(exe)) ? exe : 'herdr'
+        reloaded = (await $.process.run([cli, 'server', 'reload-config'], { timeoutMs: HERDR_WAIT_MS })).exitCode === 0
+      } catch {
+        reloaded = false
+      }
+      notes.push(reloaded ? 'Herdr terminal theme' : 'Herdr terminal theme (shows at its next start)')
+    }
+  } catch (error) {
+    notes.push(`Herdr terminal skipped (${String(error).slice(0, 80)})`)
+  }
+
+  // 3c. Orca: sends the palette to the bundled worker. Skipped unless Orca and the plugin folder are there.
+  notes.push(...(await syncOrca($, theme)))
+
+  // 4. The accent other mods draw with. Written only when ~/.claude/mods already exists, so a
+  // person without local mods gets no extra folder.
+  try {
+    if (await $.fs.exists(`${root}/.claude/mods`)) {
+      await $.fs.write(`${root}/.claude/mods/theme-accent.json`, JSON.stringify(toAccent(theme), null, 2) + '\n')
+      notes.push('accent file')
+    }
+  } catch (error) {
+    notes.push(`accent file skipped (${String(error).slice(0, 80)})`)
+  }
+
+  // 5. The status line: a new `--theme` argument makes every open session run it again with the new accent.
+  notes.push(...(await redrawStatusLine($, root, theme)))
+  return notes
+}
+
+/** Orca's CLI: the path in ORCA_CLI when that file is there, else the orca.exe a folder of PATH holds (Orca's installer adds its own). */
+async function orcaCli($: EngineInterface): Promise<string | undefined> {
+  const set = await $.env.get('ORCA_CLI')
+  const onPath = orcaCandidates((await $.env.get('PATH')) ?? (await $.env.get('Path')))
+  for (const exe of set ? [set.replace(/\\/g, '/'), ...onPath] : onPath) {
+    // A folder that cannot be read (a network share that is away) is passed over.
+    try {
+      if (await $.fs.exists(exe)) return exe
+    } catch {}
+  }
+  return undefined
+}
+const ORCA_WAIT_MS = 1000
+const HERDR_WAIT_MS = 3000
+// The worker's files. They are copied out of the plugin, because the plugin's own folder changes with each
+// update and Orca approves a development plugin by its folder.
+const ORCA_WORKER = ['orca-plugin.json', 'src/worker.mjs']
+
+/** The folder Orca loads the worker from: THEMMEY_ORCA_SYNC_DIR, else ~/.claude/themmey/orca-sync, kept equal to the bundled one. */
+async function orcaDir($: EngineInterface): Promise<string | undefined> {
+  const set = await $.env.get('THEMMEY_ORCA_SYNC_DIR')
+  if (set) return (await $.fs.exists(set)) ? set.replace(/\\/g, '/') : undefined
+  const root = await home($)
+  if (!root) return undefined
+  const from = `${$.plugin.root.replace(/\\/g, '/')}/orca-sync`
+  const to = `${root}/.claude/themmey/orca-sync`
+  for (const file of ORCA_WORKER) {
+    const text = await readOr($, `${from}/${file}`)
+    if (text === undefined) return undefined
+    if ((await readOr($, `${to}/${file}`)) !== text) await $.fs.write(`${to}/${file}`, text)
+  }
+  return to
+}
+
+/**
+ * Asks Orca to switch its terminal to the same-named theme: `orca plugin dev request <folder> apply`. It does
+ * nothing when Orca or the worker folder is missing, never throws, and waits one second at most for an answer.
+ */
+async function syncOrca($: EngineInterface, theme: Theme): Promise<string[]> {
+  try {
+    const cli = await orcaCli($)
+    if (!cli) return []
+    const dir = await orcaDir($)
+    if (!dir) return []
+    const ran = await $.process.run([cli, 'plugin', 'dev', 'request', dir, 'apply', '--data', JSON.stringify(toOrcaRequest(theme)), '--timeout-ms', '900'], {
+      timeoutMs: ORCA_WAIT_MS,
+    })
+    return [ran.exitCode === 0 ? 'Orca terminal theme' : 'Orca not reached, skipped']
+  } catch (error) {
+    return [`Orca skipped (${String(error).slice(0, 80)})`]
+  }
+}
+
+/**
+ * Sets the `--theme` argument of the statusLine command in settings.json, when the command has one.
+ * Reads the file again just before the write, so a change another session or Claude Code made meanwhile is kept.
+ */
+async function redrawStatusLine($: EngineInterface, root: string, theme: Theme): Promise<string[]> {
+  const path = `${root}/.claude/settings.json`
+  const slug = statusLineSlug(theme)
+  try {
+    const text = await readOr($, path)
+    if (text === undefined || updateStatusLineTheme(text, slug) === undefined) return []
+    await backup($, root, 'claudeSettings', 'settings.json', text)
+    const fresh = await readOr($, path)
+    const next = fresh === undefined ? undefined : updateStatusLineTheme(fresh, slug)
+    if (fresh === undefined || next === undefined) return []
+    if (fresh !== text) await backup($, root, 'claudeSettings', 'settings.json', fresh)
+    await $.fs.write(path, next)
+    return ['status line theme']
+  } catch (error) {
+    return [`status line skipped (${String(error).slice(0, 80)})`]
+  }
+}
+
+/**
+ * Claude Code's /theme picked a theme: if it is one of ours, bring the Windows Terminal
+ * scheme and the accent file along, so both commands leave the same result. Does nothing when the
+ * accent file already holds the theme.
+ */
+async function follow($: EngineInterface, preference: unknown): Promise<string[]> {
+  const theme = findTheme(slugOfPreference(preference))
+  if (!theme) return []
+  const root = await home($)
+  if (await $.fs.exists(`${root}/.claude/mods`)) {
+    const accent = await readOr($, `${root}/.claude/mods/theme-accent.json`)
+    if (accent === JSON.stringify(toAccent(theme), null, 2) + '\n') return []
+  } else if ((await read($, followed)) === theme.slug) {
+    // No accent file to compare with: the last theme this session followed stands in for it.
+    return []
+  }
+  const notes = await applyOutside($, root, theme)
+  await update($, followed, () => theme.slug)
+  await update($, current, () => theme.slug)
+  return notes
+}
+
+export const openPicker = async ($: EngineInterface) => {
+  const now = (await read($, current)) || (await currentSlug($))
+  await update($, current, () => now)
+  const start = findTheme(now) ?? DEFAULT_THEME
+  tryOn++
+  opened = now
+  picking = new Set()
+  await Promise.all([
+    $.state.set(HIGHLIGHT, start.slug), $.state.set(TAB, start.dark ? 'dark' : 'light'),
+    $.state.set(QUERY, ''), $.state.set(SEARCHING, false),
+  ])
+  return $.ui.open({ id: PANE, title: 'Themes', focus: true, closeOnEscape: true, columns: 48 })
+}
+
+export async function pickerKey($: EngineInterface, e: UiKeyInput, next: (event: UiKeyInput) => Promise<UiKeyResult>) {
+  if (e.ctrl || e.meta) return next(e)
+  const key = e.key
+  if (key === 'tab') {
+    await switchTab($, nextTab(await read($, tab), !!e.shift))
+  } else if (moveKeys.some(move => move === key)) {
+    await navigate($, key as MoveKey)
+  } else if (key === 'return') {
+    const [slug, section, text] = await Promise.all([read($, highlight), read($, tab), read($, query)])
+    // Apply what the pane shows: a highlight another session unfavorited falls back to the first card.
+    const list = await matches($, section, text)
+    const theme = list.find(item => item.slug === slug) ?? list[0]
+    if (theme) await keep($, theme)
+  } else {
+    const active = await read($, searching)
+    if (active && key === 'escape') await changeQuery($, '', false)
+    else if (key === 'escape') await undo($)
+    else if (active && key === 'backspace') await changeQuery($, Array.from(await read($, query)).slice(0, -1).join(''))
+    else if (active && (key === 'space' || (Array.from(key).length === 1 && !/\p{Cc}/u.test(key)))) {
+      await changeQuery($, (await read($, query)) + (key === 'space' ? ' ' : key))
+    } else if (key === '/') await changeQuery($, '')
+    else if (key === 'f') await favorite($)
+    else if (key === 'r') await navigate($, 'random')
+    else return next(e)
+  }
+  return {}
+}
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    await update($, current, () => '')
+    // Claude Code has read the theme preference before this hook runs (seen in 2.1.302): it draws this one.
+    const preference = await currentPreference($)
+    const key = typeof preference === 'string' ? preference : ''
+    await update($, live, () => key)
+    await update($, seen, () => key)
+    const atStart = await currentSlug($)
+    await update($, followed, was => was || atStart)
+    await $.command.register({
+      name: COMMAND,
+      description: 'Pick a color theme for Claude Code and supported terminals (↑↓ try on, Enter keep)',
+      argumentHint: '[theme name]',
+    })
+    return next(e)
+  })
+
+  on('command.run', { command: COMMAND }, async ($, e) => {
+    const query = e.args.trim()
+    if (query) {
+      const theme = findTheme(query)
+      if (!theme) return { text: `No theme matches "${query}". Run /${COMMAND} to browse.`, exitCode: 1 }
+      const notes = await apply($, theme)
+      return { text: `Theme: ${theme.label} (${notes.join('; ')})` }
+    }
+    const opened = await openPicker($)
+    return { text: opened.isPlaced ? 'Theme picker opened: ↑↓ to try on, Enter to keep, Esc to undo.' : 'Theme picker is waiting for room.' }
+  })
+
+  // Claude Code's /theme writes settings.json only and raises no event (seen live 2026-10-06): check at each prompt.
+  // A slash command another plugin answers may not reach this hook; the next typed prompt does.
+  on('prompt.submit', async ($, e, next) => {
+    try {
+      await follow($, await observe($))
+    } catch {
+      // Never block a prompt over a theme.
+    }
+    return next(e)
+  })
+
+  on('ui.key', { requestId: PANE }, pickerKey)
+
+  on('ui.scroll', { requestId: PANE }, async ($, e, next) => {
+    if (e.origin.kind !== 'person' || !e.by) return next(e)
+    await navigate($, e.by > 0 ? 'down' : 'up')
+    return {}
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const { Box, Text, Button, Input } = $.ui.resolve(e)
+    const [section, text, active, slug, chosen, stored] = await Promise.all([
+      read($, tab), read($, query), read($, searching), read($, highlight), read($, current), $.store.get('favorites'),
+    ])
+    const favorites = storedSlugs(stored)
+    const list = themesIn(LIST, section, favorites, text)
+    const index = Math.max(0, list.findIndex(theme => theme.slug === slug))
+    const theme = list[index]
+    const c = (theme ?? DEFAULT_THEME).colors
+    const width = e.props.bodyColumns
+    const height = e.props.scroll.bodyRows
+    if (e.surface === 'terminal') terminalSize = { width, height }
+    const { columns, cardWidth, visibleRows, preview, footer, hints } = galleryLayout(width, height, active)
+    let strip = null
+    if (preview && theme && e.surface === 'terminal') {
+      const { Raster } = $.ui.resolve(e)
+      const swatch = swatchCells(theme, width >= 16 ? 2 : 1)
+      strip = <Raster key="swatch" columns={swatch.columns} rows={swatch.rows} cells={swatch.cells} />
+    }
+    // A colour strip after each name when the line has room for both.
+    const chip = cardWidth >= 34 ? 2 : cardWidth >= 22 ? 1 : 0
+    const chips = chip * SWATCHES.length
+    return (
+      <Box flexDirection="column">
+        {preview && theme && <Box flexDirection="column">
+          <Text color={c.accent} bold wrap="truncate-end">{`${theme.label} · ${theme.dark ? 'dark' : 'light'}${theme.slug === chosen ? ' · current' : ''}`}</Text>
+          {strip}
+          <Box key="mock" flexDirection="column" backgroundColor={c.bg} paddingX={1}>
+            <Text color={c.fg} wrap="truncate-end">PS C:\projects&gt; <Text color={c.accent}>claude</Text></Text>
+            <Text color={c.accent} wrap="truncate-end">● Update(src/theme.ts)</Text>
+            <Text color={c.red} wrap="truncate-end">- const theme = 'old'</Text>
+            <Text color={c.green} wrap="truncate-end">+ const theme = '{theme.slug}'</Text>
+            <Text color={c.muted} wrap="truncate-end">* Thinking…</Text>
+          </Box>
+        </Box>}
+        <Box flexDirection="row" gap={1}>
+          {tabs.map(item => {
+            const count = themesIn(LIST, item, favorites).length
+            const label = (item === 'favorites' ? '♥' : item.toUpperCase()) + ' ' + count
+            return <Button key={`tab-${item}`} plain label={label} onPress={() => switchTab($, item)}>
+              <Text bold={item === section} inverse={item === section} color={item === section ? c.accent : c.muted}>{item === section ? ` ${label} ` : ` ${label} `}</Text>
+            </Button>
+          })}
+        </Box>
+        {active && (e.surface === 'terminal'
+          ? <Text wrap="truncate-start">{`/ ${text}▏`}</Text>
+          : <Input key="query" label="Search" value={text} submitLabel="Apply" onInput={value => changeQuery($, value)}
+              onSubmit={async value => {
+                const first = (await matches($, section, value))[0]
+                if (first) await applyCard($, first)
+              }} />)}
+        {!theme && <Text wrap="truncate-end">{section === 'favorites' && !themesIn(LIST, section, favorites).length
+          ? 'Press f on a theme to add it here.' : `No theme matches "${text}"`}</Text>}
+        {cardRows(list, index, columns, visibleRows).flat().map(item => {
+          const selected = item === theme
+          const label = cardLabel(item, Math.max(3, cardWidth - 2 - (chips ? chips + 1 : 0)), item.slug === chosen, favorites.includes(item.slug))
+          return <Button key={`card-${item.slug}`} label={label.trimEnd()} plain onPress={() => applyCard($, item)}>
+            <Text bold={selected} color={selected ? c.accent : c.fg}>{(selected ? '> ' : '  ') + label + (chips ? ' ' : '')}</Text>
+            {chips ? SWATCHES.map(color => <Text color={item.colors[color]}>{'▇'.repeat(chip)}</Text>) : null}
+          </Button>
+        })}
+        <Box flexDirection="row" gap={1}>
+          <Button key="random" plain label={footer[0]} onPress={() => navigate($, 'random')} />
+          <Button key="favorite" plain label={footer[1]} onPress={() => favorite($)} />
+          <Button key="search" plain label={footer[2]} onPress={() => changeQuery($, '', !active)} />
+        </Box>
+        {hints.map(line => <Text color={c.muted} wrap="truncate-end">{line}</Text>)}
+      </Box>
+    )
+  })
+
+  // Capital label or heading words (FYI:, WAITS ON YOU) that open a paragraph: bold in the theme's Claude color.
+  // Category words that open a top-level bullet (- Done): underlined capitals in the HEADING_COLOR.
+  // A callout block (`★ FYI ───` … `───`): a box with a single border, its title on the top border.
+  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
+    try {
+      // Cell offsets fit the terminal alone; a summary row keeps its mark.
+      if (e.surface !== 'terminal' || e.props.isSummary) return next(e)
+      const { Box, Markdown, Text } = $.ui.resolve(e)
+
+      // The overlays of a piece: its label or heading words, and a blank over its dash.
+      const marks = (piece: Piece, top: number, left: number): RenderNode[] => {
+        const mark = piece.label
+          ? Box({ position: 'absolute', top, left, children: [Text({ color: 'claude', weight: 'bold', ...(INVERSE_LABELS.has(piece.label.replace(/:$/, '')) ? { inverse: true } : {}), children: [piece.label] })] })
+          : piece.heading
+            ? Box({ position: 'absolute', top, left: left + (piece.bare ? 0 : HEADING_INDENT) + (piece.headingAt ?? 0), children: [Text({ color: HEADING_COLOR, underline: HEADING_UNDERLINE, children: [HEADING_CAPS ? piece.heading.toUpperCase() : piece.heading] })] })
+            : undefined
+        if (!mark) return []
+        // The dot over the dash cell: the engine's "-" is hidden, the cells around it stay.
+        const dot = piece.heading && HEADING_HIDE_DASH && piece.text.startsWith('- ')
+          ? Box({ position: 'absolute', top, left, children: [Text({ children: [HEADING_DASH] })] })
+          : undefined
+        return dot ? [dot, mark] : [mark]
+      }
+
+      // Text with no callout block: engine blocks, split where a label or heading opens a piece.
+      const drawText = async (text: string, first: boolean): Promise<RenderElement> => {
+        const whole = text === e.props.text && first === e.props.isFirstOfReply
+        const props = { ...e.props, text, isFirstOfReply: first }
+        const pieces = splitReply(text)
+        if (!pieces) return next(whole ? e : { ...e, props })
+        const left = first ? LABEL_INDENT : 0
+        const rows: RenderNode[] = []
+        for (const [i, piece] of pieces.entries()) {
+          const same = whole && pieces.length === 1 && text.startsWith(piece.text)
+          // A tight piece goes on from the row above with no blank row, so it is drawn as the
+          // reply's markdown alone; any other piece is an engine block, a blank row above it.
+          const row = piece.tight
+            ? Markdown({ text: piece.text })
+            : await next(same ? e : { ...e, props: { ...props, text: piece.text, isFirstOfReply: first && i === 0 } })
+          // A later piece has no bullet, so it keeps the first piece's indent itself; a piece under
+          // a numbered heading moves right to its title.
+          const pad = (i > 0 ? left : 0) + (piece.under ?? 0)
+          const body = pad ? Box({ flexDirection: 'column', paddingLeft: pad, children: [row] }) : row
+          // The engine still draws the words; the overlay repaints the same cells.
+          const over = marks(piece, piece.tight ? 0 : LABEL_TOP, left + (piece.under ?? 0))
+          rows.push(over.length ? Box({ flexDirection: 'column', children: [body, ...over] }) : body)
+        }
+        return Box({ flexDirection: 'column', children: rows })
+      }
+
+      // A callout block: its lines as markdown inside the border, wrapped to the box width.
+      const drawBox = (title: string, text: string, first: boolean): RenderElement => {
+        const pieces: Piece[] = text ? (splitReply(text) ?? [{ text }]) : []
+        const inner = pieces.map((piece, j) =>
+          Box({ flexDirection: 'column', marginTop: j > 0 && !piece.tight ? 1 : 0, paddingLeft: piece.under ?? 0, children: [Markdown({ text: piece.text }), ...marks(piece, 0, piece.under ?? 0)] }),
+        )
+        const frame = Box({
+          flexDirection: 'column',
+          borderStyle: BOX_STYLE,
+          borderColor: BOX_COLOR,
+          paddingX: 1,
+          children: inner.length ? inner : [Text({ children: [' '] })],
+        })
+        const name = Box({ position: 'absolute', top: 0, left: BOX_TITLE_LEFT, children: [Text({ color: BOX_TITLE_COLOR, weight: 'bold', children: [` ◆ ${title} `] })] })
+        const box = Box({ flexDirection: 'column', children: [frame, name] })
+        // The first block of a reply keeps its bullet, on the top border row.
+        const bullet = first ? [Box({ position: 'absolute', top: 0, left: 0, children: [Text({ children: [BULLET] })] })] : []
+        return Box({ flexDirection: 'column', marginTop: LABEL_TOP, paddingLeft: first ? LABEL_INDENT : 0, children: [box, ...bullet] })
+      }
+
+      const segments = splitBoxes(e.props.text)
+      if (!segments) return await drawText(e.props.text, e.props.isFirstOfReply)
+      const left = e.props.isFirstOfReply ? LABEL_INDENT : 0
+      const rows: RenderNode[] = []
+      for (const [i, segment] of segments.entries()) {
+        const first = e.props.isFirstOfReply && i === 0
+        const row = segment.kind === 'box' ? drawBox(segment.title, segment.text, first) : await drawText(segment.text, first)
+        // A later segment has no bullet, so it keeps the first segment's indent itself.
+        rows.push(i > 0 && left ? Box({ flexDirection: 'column', paddingLeft: left, children: [row] }) : row)
+      }
+      return Box({ flexDirection: 'column', children: rows })
+    } catch {
+      return next(e)
+    }
+  })
+}
