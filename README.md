@@ -1,8 +1,19 @@
-# Themmey
+<p align="center">
+  <img src="assets/banner.svg" alt="Themmey: 167 cute palettes for Claude Code" width="100%">
+</p>
 
-Browse every theme on the site: https://shelmecha.github.io/themmey/
+<p align="center">
+  <b>Pick a pretty palette once and every app wears it.</b><br>
+  <a href="https://shelmecha.github.io/themmey/">Browse all 167 themes on the site ♥</a>
+</p>
 
-Themmey is a Windows-only theme picker for Claude Code. Browse 167 palettes as color cards in three tabs, **DARK**, **LIGHT** and **♥ favorites**, and preview each one before applying it.
+<p align="center">
+  <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-e594bf?style=for-the-badge&labelColor=2b252b">
+  <img alt="167 themes" src="https://img.shields.io/badge/themes-167-9b6bdf?style=for-the-badge&labelColor=2b252b">
+  <img alt="Windows" src="https://img.shields.io/badge/platform-Windows-cbb1c5?style=for-the-badge&labelColor=2b252b">
+</p>
+
+Themmey is a Windows-only theme picker for Claude Code. Browse 167 palettes as color cards in three tabs, **DARK**, **LIGHT** and **♥ favorites**, and preview each one before applying it. One pick colors Claude Code, Windows Terminal, Warp, Herdr and Orca together.
 
 ## Install
 
