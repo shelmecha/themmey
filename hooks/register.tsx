@@ -769,22 +769,31 @@ async function syncAgy($: EngineInterface, root: string, theme: Theme): Promise<
 }
 
 /**
- * Claude Code's /theme picked a theme: if it is one of ours, bring the Windows Terminal
- * scheme and the accent file along, so both commands leave the same result. Does nothing when the
- * accent file already holds the theme.
+ * Claude Code's /theme picked a theme: if it is one of ours, bring the live theme file,
+ * the terminals and the status lines along, so both commands leave the same result.
  */
 async function follow($: EngineInterface, preference: unknown): Promise<string[]> {
   const theme = findTheme(slugOfPreference(preference))
   if (!theme) return []
   const root = await home($)
-  if (await $.fs.exists(`${root}/.claude/mods`)) {
-    const accent = await readOr($, `${root}/.claude/mods/theme-accent.json`)
-    if (accent === JSON.stringify(toAccent(theme), null, 2) + '\n') return []
-  } else if ((await read($, followed)) === theme.slug) {
-    // No accent file to compare with: the last theme this session followed stands in for it.
-    return []
+  const livePath = `${root}/.claude/themes/${LIVE_SLUG}.json`
+  const oldLive = await readOr($, livePath)
+  const nextLive = JSON.stringify(toLiveTheme(theme), null, 2) + '\n'
+  const mods = await $.fs.exists(`${root}/.claude/mods`)
+  const agy = (await $.fs.exists(`${root}/.gemini/antigravity-cli/settings.json`)) &&
+    (await $.fs.exists(`${$.plugin.root.replace(/\\/g, '/')}/agy-statusline/statusline.mjs`))
+  const accentOk = !mods || (await readOr($, `${root}/.claude/mods/theme-accent.json`)) === JSON.stringify(toAccent(theme), null, 2) + '\n'
+  const agyOk = !agy || (await readOr($, `${root}/.claude/themmey/agy-colors.json`)) === JSON.stringify(toAgyColors(theme), null, 2) + '\n'
+  const liveOk = oldLive !== undefined ? oldLive === nextLive : mods ? accentOk : (await read($, followed)) === theme.slug
+  if (liveOk && accentOk && agyOk) return []
+  const notes: string[] = []
+  if (oldLive !== nextLive) {
+    if (oldLive !== undefined) await backup($, root, 'theme', `${LIVE_SLUG}.json`, oldLive)
+    await $.fs.write(livePath, nextLive)
+    notes.push(`theme file ${livePath}`)
   }
-  const notes = await applyOutside($, root, theme)
+  notes.push(...(await applyOutside($, root, theme)))
+  await update($, outside, () => theme.slug)
   await update($, followed, () => theme.slug)
   await update($, current, () => theme.slug)
   return notes
@@ -842,6 +851,7 @@ export const register: Register = on => {
     await update($, seen, () => key)
     const atStart = await currentSlug($)
     await update($, followed, was => was || atStart)
+    await update($, outside, was => was || atStart)
     await $.command.register({
       name: COMMAND,
       description: 'Pick a color theme for Claude Code, IDEs, and terminals (↑↓ try on, Enter keep)',
