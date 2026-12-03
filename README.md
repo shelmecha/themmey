@@ -1,5 +1,7 @@
 # Themmey
 
+Browse every theme on the site: https://shelmecha.github.io/themmey/
+
 Themmey is a Windows-only theme picker for Claude Code. Browse 167 palettes as color cards in three tabs, **DARK**, **LIGHT** and **♥ favorites**, and preview each one before applying it.
 
 ## Install
