@@ -41,6 +41,19 @@ import {
   updateStatusLineTheme,
   updateWtSettings,
   windowStart,
+  parseJsonc,
+  toVscodeColors,
+  toVscodeTokenColors,
+  updateVscodeSettings,
+  VSCODE_DARK_SCOPE,
+  VSCODE_LIGHT_SCOPE,
+  toGhosttyTheme,
+  updateGhosttyConfig,
+  toKittyTheme,
+  updateKittyConfig,
+  toAlacrittyTheme,
+  updateAlacrittyConfig,
+  toItermDynamicProfile,
 } from './theme'
 
 // The hand-made files from before this mod (2026-10-04): the reference mapping.
@@ -474,4 +487,180 @@ test('findTheme finds a label typed as one word, without spaces or marks', () =>
     const joined = t.label.normalize('NFKD').replace(/[^a-zA-Z0-9]/g, '')
     expect(findTheme(joined), t.label).toBe(t)
   }
+})
+
+test('VS Code colors are readable and keep all 20 shared terminal colors for every palette', () => {
+  const roles = [
+    ['editor.foreground', 'editor.background', 7],
+    ['editorLineNumber.foreground', 'editor.background', 2.5],
+    ['tab.inactiveForeground', 'tab.inactiveBackground', 2.5],
+    ['sideBar.foreground', 'sideBar.background', 4.5],
+    ['sideBarSectionHeader.foreground', 'sideBarSectionHeader.background', 4.5],
+    ['activityBar.foreground', 'activityBar.background', 4.5],
+    ['activityBar.inactiveForeground', 'activityBar.background', 4.5],
+    ['activityBarBadge.foreground', 'activityBarBadge.background', 4.5],
+    ['titleBar.activeForeground', 'titleBar.activeBackground', 4.5],
+    ['titleBar.inactiveForeground', 'titleBar.inactiveBackground', 4.5],
+    ['statusBar.foreground', 'statusBar.background', 4.5],
+    ['tab.activeForeground', 'tab.activeBackground', 4.5],
+    ['panelTitle.activeForeground', 'panel.background', 4.5],
+    ['input.foreground', 'input.background', 4.5],
+    ['button.foreground', 'button.background', 4.5],
+    ['list.activeSelectionForeground', 'list.activeSelectionBackground', 4.5],
+  ] as const
+  for (const theme of THEMES) {
+    const colors = toVscodeColors(theme)
+    const scheme = toWtScheme(theme)
+    const expected: Record<string, string> = {
+      'terminal.background': scheme.background!.toLowerCase(),
+      'terminal.foreground': scheme.foreground!.toLowerCase(),
+      'terminalCursor.foreground': scheme.cursorColor!.toLowerCase(),
+      'terminal.selectionBackground': scheme.selectionBackground!.toLowerCase() + '80',
+    }
+    for (const [key, hex] of Object.entries(scheme)) {
+      if (['name', 'background', 'foreground', 'cursorColor', 'selectionBackground'].includes(key)) continue
+      const ansi = key.replace(/purple/i, 'Magenta').replace(/^bright(.)/, (_, ch: string) => 'Bright' + ch.toUpperCase())
+      expected[`terminal.ansi${ansi[0]!.toUpperCase()}${ansi.slice(1)}`] = hex.toLowerCase()
+    }
+    expect(Object.fromEntries(Object.entries(colors).filter(([key]) => key.startsWith('terminal')))).toEqual(expected)
+    for (const hex of Object.values(colors)) expect(hex).toMatch(/^#[0-9a-f]{6}([0-9a-f]{2})?$/)
+    for (const [fg, bg, min] of roles) expect(contrast(colors[fg]!, colors[bg]!)).toBeGreaterThanOrEqual(min)
+
+    const { textMateRules, ...tokens } = toVscodeTokenColors(theme)
+    for (const [role, hex] of Object.entries(tokens)) {
+      expect(hex).toMatch(/^#[0-9a-f]{6}$/)
+      const min = role === 'variables' ? 7 : role === 'comments' ? 3.5 : 4.5
+      expect(contrast(theme.colors.bg, hex)).toBeGreaterThanOrEqual(min)
+    }
+    expect(textMateRules.flatMap(rule => rule.scope)).toEqual([
+      'constant.language', 'constant.Language', 'variable.other.property', 'support.type.property-name',
+      'entity.name.type.interface', 'entity.name.tag', 'invalid',
+    ])
+    for (const rule of textMateRules) {
+      expect(rule.settings.foreground).toMatch(/^#[0-9a-f]{6}$/)
+      expect(contrast(theme.colors.bg, rule.settings.foreground)).toBeGreaterThanOrEqual(4.5)
+    }
+  }
+})
+
+test('the JSONC editor preserves surrounding text, user scopes, indents and line endings', () => {
+  const light = THEMES.find(theme => !theme.dark)!
+  for (const [eol, indent] of [['\r\n', '    '], ['\n', '  '], ['\n', '\t']] as const) {
+    const unrelated = `${indent}"example": {"url": "https://example.test/*x*/", "escaped": "a\\\"//b", "list": [1, 2,],}, // keep me`
+    const old = [
+      '\uFEFF{  /* start */', unrelated, `${indent}"workbench.colorTheme": /* before */ "Mine" /* after */,`,
+      `${indent}"workbench.colorCustomizations": {"[Other Theme]": {"editor.background":"#ababab"}, "editor.foreground": "#123456"},`,
+      `${indent}"editor.tokenColorCustomizations": {"[Other Theme]": {"comments":"#abcdef"}},`,
+      `${indent}// keep this too`, '}', '',
+    ].join(eol)
+    const dark = updateVscodeSettings(old, DEFAULT_THEME)
+    expect(dark).toContain(unrelated + eol)
+    expect(dark).toContain('/* before */ "Default Dark Modern" /* after */,')
+    expect(dark).toContain(eol + indent + indent + JSON.stringify(VSCODE_DARK_SCOPE))
+    expect(dark.endsWith(eol + indent + '// keep this too' + eol + '}' + eol)).toBe(true)
+    expect(dark.charCodeAt(0)).toBe(0xfeff)
+    if (eol === '\r\n') expect(dark.replace(/\r\n/g, '')).not.toContain('\n')
+    const changed = parseJsonc(updateVscodeSettings(dark, light))
+    expect(changed['workbench.colorTheme']).toBe('Default Light Modern')
+    expect(changed['workbench.colorCustomizations']).toEqual({
+      '[Other Theme]': { 'editor.background': '#ababab' },
+      'editor.foreground': '#123456',
+      [VSCODE_LIGHT_SCOPE]: toVscodeColors(light),
+    })
+    expect(changed['editor.tokenColorCustomizations']).toEqual({
+      '[Other Theme]': { comments: '#abcdef' },
+      [VSCODE_LIGHT_SCOPE]: toVscodeTokenColors(light),
+    })
+    const restored = updateVscodeSettings(updateVscodeSettings(dark, light), DEFAULT_THEME)
+    expect(restored).toBe(dark)
+  }
+})
+
+test('JSONC inserts missing keys around comments and trailing commas and rejects corrupt input', () => {
+  for (const old of [undefined, ' ', '{}', '{ /* comment */ }', '{ "one": [1] /* end */ }', '{\n  "one": [1], // preserve\n}\n']) {
+    const next = updateVscodeSettings(old, DEFAULT_THEME)
+    expect(parseJsonc(next)['workbench.colorTheme']).toBe('Default Dark Modern')
+    if (old?.includes('/*')) expect(next).toContain(old.includes('comment') ? '/* comment */' : '/* end */')
+    if (old?.includes('//')) expect(next).toContain('"one": [1], // preserve')
+    expect(updateVscodeSettings(next, DEFAULT_THEME)).toBe(next)
+  }
+  for (const bad of ['[]', 'null', '1', '"string"', '{', '{,}', '{"x": [,]}', '{"n": 1/* join */2}', '{} /* unfinished']) {
+    expect(() => parseJsonc(bad)).toThrow()
+    expect(() => updateVscodeSettings(bad, DEFAULT_THEME)).toThrow()
+  }
+})
+
+test('Ghostty and Kitty use the shared terminal palette and preserve config comments and line endings', () => {
+  const light = THEMES.find(theme => !theme.dark)!
+  const scheme = toWtScheme(light)
+  const ghostty = toGhosttyTheme(light)
+  const kitty = toKittyTheme(light)
+  expect(ghostty).toContain(`background = ${scheme.background!.toLowerCase()}\n`)
+  expect(kitty).toContain(`background ${scheme.background!.toLowerCase()}\n`)
+  expect(ghostty.match(/^palette = \d+=#[0-9a-f]{6}$/gm)).toHaveLength(16)
+  expect(kitty.match(/^color\d+ #[0-9a-f]{6}$/gm)).toHaveLength(16)
+  expect(ghostty).toContain(`palette = 15=${scheme.brightWhite!.toLowerCase()}`)
+  expect(kitty).toContain(`color15 ${scheme.brightWhite!.toLowerCase()}`)
+  const config = '# theme = keep\r\n  theme = old\r\nfont-size = 14\r\ntheme=duplicate\r\n# end'
+  expect(updateGhosttyConfig(config)).toBe('# theme = keep\r\ntheme = themmey\r\nfont-size = 14\r\n# end')
+  expect(updateGhosttyConfig('# keep\r\n')).toBe('# keep\r\ntheme = themmey\r\n')
+  const prior = 'include themmey.conf\r\n# keep\r\ninclude other.conf\r\ncolor15 #aaaaaa\r\nfont_size 14'
+  const updated = '# keep\r\ninclude other.conf\r\ncolor15 #aaaaaa\r\nfont_size 14\r\ninclude themmey.conf\r\n'
+  expect(updateKittyConfig(prior)).toBe(updated)
+  expect(updateKittyConfig(updated + '# end\r\nfont_size 16')).toBe(updated + '# end\r\nfont_size 16')
+  expect(updateKittyConfig(undefined)).toBe('include themmey.conf\n')
+})
+
+test('Alacritty preserves bare root keys and adds an idempotent import to the correct table', () => {
+  const path = '/home/alice/.config/alacritty/themmey.toml'
+  const quoted = JSON.stringify(path)
+  const cases = [
+    ['', `[general]\nimport = [${quoted}]\n`],
+    ['live_config_reload = true\n[window]\nopacity = 0.9\n', `live_config_reload = true\n[window]\nopacity = 0.9\n[general]\nimport = [${quoted}]\n`],
+    ['[general] # keep\nworking_directory = "/tmp"\n[font]\nsize = 14\n', `[general] # keep\nimport = [${quoted}]\nworking_directory = "/tmp"\n[font]\nsize = 14\n`],
+    ['[general]\nimport = ["a]#b.toml",] # keep\n', `[general]\nimport = ["a]#b.toml", ${quoted},] # keep\n`],
+    ["import = ['old.toml']\n[font]\nsize = 14\n", `import = ['old.toml', ${quoted}]\n[font]\nsize = 14\n`],
+    ['general.live_config_reload = true\n[font]\nsize = 14\n', `general.live_config_reload = true\ngeneral.import = [${quoted}]\n[font]\nsize = 14\n`],
+    ['[general]\r\nimport = [\r\n  "old.toml" # keep ]\r\n]\r\n[font]\r\nsize = 14\r\n', `[general]\r\nimport = [\r\n  "old.toml", # keep ]\r\n  ${quoted},\r\n]\r\n[font]\r\nsize = 14\r\n`],
+    ['message = """\n[general]\nimport = ["]"]\n"""\n[font]\nsize = 14\n', `message = """\n[general]\nimport = ["]"]\n"""\n[font]\nsize = 14\n[general]\nimport = [${quoted}]\n`],
+  ]
+  for (const [old, expected] of cases) {
+    expect(updateAlacrittyConfig(old, path)).toBe(expected)
+    expect(updateAlacrittyConfig(expected, path)).toBe(expected)
+  }
+  const scheme = toWtScheme(DEFAULT_THEME)
+  const theme = toAlacrittyTheme(DEFAULT_THEME)
+  expect(theme).toContain(`[colors.primary]\nbackground = "${scheme.background!.toLowerCase()}"`)
+  expect(theme).toContain(`magenta = "${scheme.purple!.toLowerCase()}"`)
+  expect(theme).toContain(`magenta = "${scheme.brightPurple!.toLowerCase()}"`)
+  expect(theme.match(/^[a-z]+ = "#[0-9a-f]{6}"$/gm)).toHaveLength(22)
+})
+
+test('iTerm2 produces one stable sRGB dynamic profile with the full terminal palette', () => {
+  const scheme = toWtScheme(DEFAULT_THEME)
+  const { Profiles: [profile] } = JSON.parse(toItermDynamicProfile(DEFAULT_THEME))
+  expect(profile.Name).toBe('Themmey')
+  expect(profile.Guid).toBe('themmey-dynamic-profile')
+  const names = ['black', 'red', 'green', 'yellow', 'blue', 'purple', 'cyan', 'white']
+  const colors: Record<string, string> = {
+    'Background Color': scheme.background!, 'Foreground Color': scheme.foreground!,
+    'Cursor Color': scheme.cursorColor!, 'Cursor Text Color': scheme.background!,
+    'Selection Color': scheme.selectionBackground!, 'Selected Text Color': scheme.foreground!,
+  }
+  names.forEach((name, i) => {
+    colors[`Ansi ${i} Color`] = scheme[name]!
+    colors[`Ansi ${i + 8} Color`] = scheme[`bright${name[0]!.toUpperCase()}${name.slice(1)}`]!
+  })
+  for (const [name, hex] of Object.entries(colors)) {
+    const [red, green, blue] = [1, 3, 5].map(i => Number((parseInt(hex.slice(i, i + 2), 16) / 255).toFixed(6)))
+    expect(profile[name]).toEqual({ 'Color Space': 'sRGB', 'Red Component': red, 'Green Component': green, 'Blue Component': blue })
+  }
+})
+
+test('Warp and Orca recognize absolute POSIX paths', () => {
+  for (const dir of ['/Users/alice/.warp/themes', '/home/alice/.local/share/warp-terminal/themes']) {
+    expect(nextWarpFile(`theme = { custom = { path  = "${dir}/themmey-a.yaml" } }`)).toBe('themmey-b.yaml')
+    expect(nextWarpFile(`theme = { custom = { path="${dir}/themmey-b.yaml" } }`)).toBe('themmey-a.yaml')
+  }
+  expect(orcaCandidates('/usr/local/bin:/opt/homebrew/bin')).toEqual(['/usr/local/bin/orca', '/opt/homebrew/bin/orca'])
 })

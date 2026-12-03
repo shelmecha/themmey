@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
-// Every glyph the plugin draws must be in the default terminal fonts of Windows (Cascadia Mono) and the Mac (Menlo):
-// no Nerd Font or other icon font. Checked against Cascadia Mono's character map on 2026-12-03.
+// Glyph allowlist for Windows (Cascadia Mono), Linux (DejaVu Sans Mono), and macOS
+// (Menlo / Meslo LG lineage). The picker does not require a Nerd Font.
 const ICONS = new Set([...'·…←↑→↓◆◇●○♥♦▇█▏─│•'])
-const DRAWN = ['hooks/register.tsx', 'hooks/gallery.ts', 'hooks/theme.ts']
+const DRAWN = ['hooks/register.tsx', 'hooks/gallery.ts', 'hooks/theme.ts', 'hooks/labels.ts']
 
-test('the picker draws only glyphs every default Windows and Mac terminal font has', () => {
+test('the picker uses the Windows, Linux, and macOS terminal glyph allowlist', () => {
+  const sources = readdirSync(new URL('../hooks/', import.meta.url))
+    .filter(file => /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file) && file !== 'themes.ts')
+    .map(file => `hooks/${file}`)
+  assert.deepEqual([...DRAWN].sort(), sources.sort())
   for (const file of DRAWN) {
     const source = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
     const code = source.split('\n').filter(line => !/^\s*(\/\/|\*|\/\*)/.test(line)).join('\n')

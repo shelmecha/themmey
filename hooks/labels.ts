@@ -288,7 +288,7 @@ function split(text: string, headings: boolean, words: number): Piece[] | undefi
 // inline-code rule "───". The titles that open one: an FYI block and the
 // Explanatory output style's Insight block.
 export const BOX_TITLES = ['FYI', 'Insight']
-const BOX_OPEN = new RegExp(`^\`★ (${BOX_TITLES.join('|')}) ─+\`$`)
+const BOX_OPEN = new RegExp(`^\`\u2605 (${BOX_TITLES.join('|')}) ─+\`$`)
 const BOX_CLOSE = /^`─{3,}`$/
 
 /**

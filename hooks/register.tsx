@@ -3,9 +3,13 @@ import type { EngineInterface, Register, RenderElement, RenderNode, UiKeyInput, 
 
 import type { Theme } from '../types'
 import {
+  ALACRITTY_THEME_FILE,
+  GHOSTTY_THEME,
   HERDR_THEME,
+  KITTY_THEME_FILE,
   LIVE_PREFERENCE,
   LIVE_SLUG,
+  VSCODE_IDES,
   findTheme,
   liveName,
   ordered,
@@ -17,18 +21,26 @@ import {
   statusLineSlug,
   swatchCells,
   toAccent,
+  toAlacrittyTheme,
   toClaudeTheme,
+  toGhosttyTheme,
   toHerdrTheme,
+  toItermDynamicProfile,
+  toKittyTheme,
   toLiveTheme,
   orcaCandidates,
   toOrcaRequest,
   toWarpTheme,
   toWtScheme,
+  updateAlacrittyConfig,
   updateClaudeSettings,
+  updateGhosttyConfig,
   updateHerdrSettings,
   updateHerdrTuiConfig,
+  updateKittyConfig,
   updateStatusLineTheme,
   updateWtSettings,
+  updateVscodeSettings,
   nextWarpFile,
   updateWarpSettings,
   warpThemeName,
@@ -215,8 +227,10 @@ async function applyCard($: EngineInterface, theme: Theme) {
 }
 
 async function home($: EngineInterface): Promise<string> {
-  return ((await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? '').replace(/\\/g, '/')
+  return fsPath((await $.env.get('USERPROFILE')) || (await $.env.get('HOME')) || '')
 }
+
+const fsPath = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '')
 
 async function readOr($: EngineInterface, path: string): Promise<string | undefined> {
   try {
@@ -233,6 +247,11 @@ const BACKUP_SECTIONS = {
   claudeSettings: 'settings/claude',
   wtSettings: 'settings/windows-terminal',
   warpTheme: 'settings/warp',
+  vscodeSettings: 'settings/vscode',
+  ghosttyConfig: 'settings/ghostty',
+  kittyConfig: 'settings/kitty',
+  alacrittyConfig: 'settings/alacritty',
+  itermProfile: 'settings/iterm2',
   herdrSettings: 'settings/herdr',
   herdrTuiConfig: 'settings/herdr-terminal',
   theme: 'themes',
@@ -243,13 +262,16 @@ type BackupSection = keyof typeof BACKUP_SECTIONS
  * Copies a user file to ~/.claude/backups/<section>/<name>.<stamp> before it is changed.
  * $.fs.write makes the section folder when it is not there.
  */
-async function backup($: EngineInterface, root: string, section: BackupSection, name: string, text: string): Promise<string> {
-  if (picking) {
-    if (picking.has(`${section}/${name}`)) return ''
-    picking.add(`${section}/${name}`)
+async function backup($: EngineInterface, root: string, section: BackupSection, name: string, text: string, source = name): Promise<string> {
+  const key = `${section}/${source}`
+  if (picking?.has(key)) return ''
+  const base = `${root}/.claude/backups/${BACKUP_SECTIONS[section]}/${name}.${stamp(new Date())}`
+  let target = base
+  if (source !== name) {
+    for (let i = 1; await $.fs.exists(target); i++) target = `${base}.${i}`
   }
-  const target = `${root}/.claude/backups/${BACKUP_SECTIONS[section]}/${name}.${stamp(new Date())}`
   await $.fs.write(target, text)
+  picking?.add(key)
   return target
 }
 
@@ -426,7 +448,7 @@ async function applyOutsideAsked($: EngineInterface, root: string, theme: Theme,
 async function applyOutside($: EngineInterface, root: string, theme: Theme): Promise<string[]> {
   const notes: string[] = []
   // 3. Windows Terminal: the scheme, set on the profile of the tab Claude Code runs in.
-  const local = ((await $.env.get('LOCALAPPDATA')) ?? '').replace(/\\/g, '/')
+  const local = fsPath((await $.env.get('LOCALAPPDATA')) || '')
   let wtPath = ''
   let wt: string | undefined
   for (const candidate of local ? WT_SETTINGS : []) {
@@ -449,44 +471,148 @@ async function applyOutside($: EngineInterface, root: string, theme: Theme): Pro
     notes.push('Windows Terminal not found, skipped')
   }
 
-  // 3b. Warp: written only when Warp's folder is there. Warp does not reload a changed theme file, so the pick
-  // goes to the other of two files and settings.toml names it; Warp reloads settings.toml and shows it at once.
-  const appData = ((await $.env.get('APPDATA')) ?? '').replace(/\\/g, '/')
-  try {
-    if (appData && local && (await $.fs.exists(`${appData}/warp/Warp`))) {
-      const tomlPath = `${local}/warp/Warp/config/settings.toml`
-      const toml = await readOr($, tomlPath)
-      const file = nextWarpFile(toml)
-      await $.fs.write(`${appData}/warp/Warp/data/themes/${file}`, toWarpTheme(theme))
-      if (toml !== undefined) await backup($, root, 'warpTheme', 'settings.toml', toml)
-      await $.fs.write(tomlPath, updateWarpSettings(toml, file, warpThemeName(theme)))
-      notes.push('Warp theme')
+
+  const appData = fsPath((await $.env.get('APPDATA')) || '')
+  const xdgConfig = fsPath((await $.env.get('XDG_CONFIG_HOME')) || `${root}/.config`)
+  const xdgData = fsPath((await $.env.get('XDG_DATA_HOME')) || `${root}/.local/share`)
+  const appSupport = `${root}/Library/Application Support`
+
+  const attempt = async (label: string, sync: () => Promise<void>) => {
+    try {
+      await sync()
+    } catch (error) {
+      notes.push(`${label} skipped (${String(error).slice(0, 80)})`)
     }
-  } catch (error) {
-    notes.push(`Warp skipped (${String(error).slice(0, 80)})`)
+  }
+  const readConfig = async (path: string) => {
+    if (!(await $.fs.exists(path))) return undefined
+    return $.fs.read(path)
+  }
+  const writeConfig = async (path: string, section: BackupSection, name: string, old: string | undefined, next: string) => {
+    if (old !== undefined && next !== old) await backup($, root, section, name, old, path)
+    await $.fs.write(path, next)
+  }
+  const reload = async (signal: string, name: string) => {
+    try {
+      await $.process.run(['pkill', signal, '-x', name], { timeoutMs: 1000 })
+    } catch {
+      // A stopped terminal has no process to reload.
+    }
   }
 
-  // 3d. Herdr app: written only when its folder is there. Herdr applies both files live. The colors in
-  // settings.json change the whole window, also when a pick in Herdr's own theme menu overrides the theme name.
-  try {
-    const herdr = `${root}/.config/herdr-app`
-    if (await $.fs.exists(herdr)) {
-      const settings = await readOr($, `${herdr}/settings.json`)
-      const next = updateHerdrSettings(settings, theme)
-      await $.fs.write(`${herdr}/themes/${HERDR_THEME}.json`, toHerdrTheme(theme))
-      if (settings !== undefined) await backup($, root, 'herdrSettings', 'settings.json', settings)
-      await $.fs.write(`${herdr}/settings.json`, next)
+  const ideRoots = [appData || xdgConfig]
+  await attempt('VS Code-family macOS discovery', async () => {
+    if (await $.fs.exists(appSupport)) ideRoots.push(appSupport)
+  })
+  for (const ide of VSCODE_IDES) {
+    for (const base of new Set(ideRoots)) {
+      await attempt(ide.label, async () => {
+        const dir = `${base}/${ide.dir}/User`
+        const path = `${dir}/settings.json`
+        const old = await readConfig(path)
+        if (old === undefined && !(await $.fs.exists(dir))) return
+        const next = updateVscodeSettings(old, theme)
+        if (next !== old) await writeConfig(path, 'vscodeSettings', `${ide.slug}-settings.json`, old, next)
+        notes.push(`${ide.label} theme`)
+      })
+    }
+  }
+
+  // Warp watches settings.toml, so switch between two files on each pick.
+  const syncWarp = async (dir: string, tomlPath: string, absolute: boolean) => {
+    const old = await readConfig(tomlPath)
+    const file = nextWarpFile(old)
+    const path = `${dir}/${file}`
+    await $.fs.write(path, toWarpTheme(theme))
+    await writeConfig(tomlPath, 'warpTheme', 'settings.toml', old, updateWarpSettings(old, absolute ? path : file, warpThemeName(theme)))
+    notes.push('Warp theme')
+  }
+  if (appData) {
+    await attempt('Warp', async () => {
+      const dir = `${appData}/warp/Warp`
+      if (local && await $.fs.exists(dir)) await syncWarp(`${dir}/data/themes`, `${local}/warp/Warp/config/settings.toml`, false)
+    })
+  } else {
+    await attempt('Warp', async () => {
+      const dir = `${root}/.warp`
+      if (await $.fs.exists(dir)) await syncWarp(`${dir}/themes`, `${dir}/settings.toml`, true)
+    })
+    await attempt('Warp', async () => {
+      const config = `${xdgConfig}/warp-terminal`
+      const data = `${xdgData}/warp-terminal`
+      if (await $.fs.exists(config) || await $.fs.exists(data)) {
+        await syncWarp(`${data}/themes`, `${config}/settings.toml`, true)
+      }
+    })
+
+    let ghostty = false
+    for (const dir of new Set([`${xdgConfig}/ghostty`, `${appSupport}/com.mitchellh.ghostty`])) {
+      await attempt('Ghostty', async () => {
+        const path = `${dir}/config`
+        const old = await readConfig(path)
+        if (old === undefined && !(await $.fs.exists(dir))) return
+        await $.fs.write(`${dir}/themes/${GHOSTTY_THEME}`, toGhosttyTheme(theme))
+        const next = updateGhosttyConfig(old)
+        if (next !== old) await writeConfig(path, 'ghosttyConfig', 'config', old, next)
+        ghostty = true
+      })
+    }
+    if (ghostty) {
+      await reload('-USR2', 'ghostty')
+      notes.push('Ghostty theme')
+    }
+
+    await attempt('Kitty', async () => {
+      const dir = fsPath((await $.env.get('KITTY_CONFIG_DIRECTORY')) || `${xdgConfig}/kitty`)
+      const path = `${dir}/kitty.conf`
+      const old = await readConfig(path)
+      if (old === undefined && !(await $.fs.exists(dir))) return
+      await $.fs.write(`${dir}/${KITTY_THEME_FILE}`, toKittyTheme(theme))
+      const next = updateKittyConfig(old)
+      if (next !== old) await writeConfig(path, 'kittyConfig', 'kitty.conf', old, next)
+      await reload('-USR1', 'kitty')
+      notes.push('Kitty theme')
+    })
+
+    await attempt('iTerm2', async () => {
+      const dir = `${appSupport}/iTerm2`
+      if (!(await $.fs.exists(dir))) return
+      const path = `${dir}/DynamicProfiles/themmey.json`
+      await writeConfig(path, 'itermProfile', 'themmey.json', await readConfig(path), toItermDynamicProfile(theme))
+      notes.push('iTerm2 dynamic profile')
+    })
+  }
+
+  await attempt('Alacritty', async () => {
+    const dir = `${appData || xdgConfig}/alacritty`
+    const path = `${dir}/alacritty.toml`
+    const old = await readConfig(path)
+    if (old === undefined && (!(await $.fs.exists(dir)) || await $.fs.exists(`${dir}/alacritty.yml`))) return
+    const importPath = `${dir}/${ALACRITTY_THEME_FILE}`
+    const next = updateAlacrittyConfig(old, importPath)
+    await $.fs.write(importPath, toAlacrittyTheme(theme))
+    // Rewrite the config to trigger the watcher even when its import is already set.
+    await writeConfig(path, 'alacrittyConfig', 'alacritty.toml', old, next)
+    notes.push('Alacritty theme')
+  })
+
+  // Herdr's settings colors apply even when the theme menu overrides the theme name.
+  for (const dir of new Set([`${root}/.config/herdr-app`, `${xdgConfig}/herdr-app`])) {
+    await attempt('Herdr', async () => {
+      if (!(await $.fs.exists(dir))) return
+      const path = `${dir}/settings.json`
+      const old = await readConfig(path)
+      const next = updateHerdrSettings(old, theme)
+      await $.fs.write(`${dir}/themes/${HERDR_THEME}.json`, toHerdrTheme(theme))
+      await writeConfig(path, 'herdrSettings', 'settings.json', old, next)
       notes.push('Herdr theme')
-    }
-  } catch (error) {
-    notes.push(`Herdr skipped (${String(error).slice(0, 80)})`)
+    })
   }
 
-  // 3e. Herdr terminal (herdr.exe): written only when %APPDATA%/herdr is there. Its config.toml [theme] tables are set;
-  // the running server reads them on its next config reload.
+  // Herdr's running terminal server reads the new colors on config reload.
   try {
-    const dir = `${appData}/herdr`
-    if (appData && (await $.fs.exists(dir))) {
+    const dir = `${appData || xdgConfig}/herdr`
+    if (await $.fs.exists(dir)) {
       const path = `${dir}/config.toml`
       const toml = await readOr($, path)
       if (toml !== undefined) await backup($, root, 'herdrTuiConfig', 'config.toml', toml)
@@ -494,8 +620,8 @@ async function applyOutside($: EngineInterface, root: string, theme: Theme): Pro
       // Herdr does not watch config.toml: ask the running server to read it again. No server, no harm.
       let reloaded = false
       try {
-        const exe = `${local}/Programs/herdr/herdr.exe`
-        const cli = local && (await $.fs.exists(exe)) ? exe : 'herdr'
+        const exe = local ? `${local}/Programs/herdr/herdr.exe` : undefined
+        const cli = exe && (await $.fs.exists(exe)) ? exe : 'herdr'
         reloaded = (await $.process.run([cli, 'server', 'reload-config'], { timeoutMs: HERDR_WAIT_MS })).exitCode === 0
       } catch {
         reloaded = false
@@ -525,16 +651,25 @@ async function applyOutside($: EngineInterface, root: string, theme: Theme): Pro
   return notes
 }
 
-/** Orca's CLI: the path in ORCA_CLI when that file is there, else the orca.exe a folder of PATH holds (Orca's installer adds its own). */
+/** Orca's CLI: an explicit override, a PATH entry, or the macOS app bundle. */
 async function orcaCli($: EngineInterface): Promise<string | undefined> {
   const set = await $.env.get('ORCA_CLI')
-  const onPath = orcaCandidates((await $.env.get('PATH')) ?? (await $.env.get('Path')))
-  for (const exe of set ? [set.replace(/\\/g, '/'), ...onPath] : onPath) {
+  const path = (await $.env.get('PATH')) ?? (await $.env.get('Path'))
+  const windows = Boolean(path?.includes(';') || (await $.env.get('USERPROFILE')) || (await $.env.get('APPDATA')))
+  const candidates = orcaCandidates(path, windows)
+  for (const exe of set ? [fsPath(set), ...candidates] : candidates) {
     // A folder that cannot be read (a network share that is away) is passed over.
     try {
       if (await $.fs.exists(exe)) return exe
     } catch {}
   }
+  try {
+    if (await $.fs.exists(`${await home($)}/Library/Application Support`)) {
+      for (const exe of ['/Applications/Orca.app/Contents/Resources/bin/orca', '/Applications/Orca.app/Contents/MacOS/orca']) {
+        if (await $.fs.exists(exe)) return exe
+      }
+    }
+  } catch {}
   return undefined
 }
 const ORCA_WAIT_MS = 1000
@@ -676,7 +811,7 @@ export const register: Register = on => {
     await update($, followed, was => was || atStart)
     await $.command.register({
       name: COMMAND,
-      description: 'Pick a color theme for Claude Code and supported terminals (↑↓ try on, Enter keep)',
+      description: 'Pick a color theme for Claude Code, IDEs, and terminals (↑↓ try on, Enter keep)',
       argumentHint: '[theme name]',
     })
     return next(e)
@@ -727,6 +862,7 @@ export const register: Register = on => {
     const height = e.props.scroll.bodyRows
     if (e.surface === 'terminal') terminalSize = { width, height }
     const { columns, cardWidth, visibleRows, preview, footer, hints } = galleryLayout(width, height, active)
+    const prompt = preview && await $.env.get('USERPROFILE') ? 'PS C:\\projects> ' : '~/projects $ '
     let strip = null
     if (preview && theme && e.surface === 'terminal') {
       const { Raster } = $.ui.resolve(e)
@@ -742,7 +878,7 @@ export const register: Register = on => {
           <Text color={c.accent} bold wrap="truncate-end">{`${theme.label} · ${theme.dark ? 'dark' : 'light'}${theme.slug === chosen ? ' · current' : ''}`}</Text>
           {strip}
           <Box key="mock" flexDirection="column" backgroundColor={c.bg} paddingX={1}>
-            <Text color={c.fg} wrap="truncate-end">PS C:\projects&gt; <Text color={c.accent}>claude</Text></Text>
+            <Text color={c.fg} wrap="truncate-end">{prompt}<Text color={c.accent}>claude</Text></Text>
             <Text color={c.accent} wrap="truncate-end">● Update(src/theme.ts)</Text>
             <Text color={c.red} wrap="truncate-end">- const theme = 'old'</Text>
             <Text color={c.green} wrap="truncate-end">+ const theme = '{theme.slug}'</Text>
