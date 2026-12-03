@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Antigravity CLI (agy): a Themmey status line (mode, model, context and the `/rename` title in the theme's accent), recolored on every pick. It is set up only when agy's `settings.json` exists, and a status line you set yourself is left alone.
+
 ## 0.2.0
 
 - VS Code, VS Code Insiders, VSCodium, Cursor, Windsurf, Antigravity IDE, and Antigravity get live workbench, syntax, and terminal colors scoped to their Modern themes. Settings edits preserve the surrounding JSONC.

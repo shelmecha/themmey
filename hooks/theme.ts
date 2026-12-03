@@ -877,6 +877,35 @@ export function updateClaudeSettings(text: string, preference: string): string {
   return matchStyle(text, JSON.stringify(settings, null, 2))
 }
 
+/** The colors the Antigravity CLI (agy) status line draws with, taken from the Claude Code theme tokens. */
+export const AGY_COLOR_KEYS = ['claude', 'autoAccept', 'planMode', 'warning', 'inactive', 'text'] as const
+export function toAgyColors(theme: Theme): Record<string, string> {
+  const { overrides } = toClaudeTheme(theme)
+  return Object.fromEntries(AGY_COLOR_KEYS.map(key => [key, overrides[key] ?? '']))
+}
+
+/**
+ * Points agy's settings.json at Themmey's status line. A statusLine that is not Themmey's is the person's own
+ * and stays. Returns undefined when nothing changes, the text is not JSON, or the file is not an object.
+ */
+export function updateAgySettings(text: string, command: string): string | undefined {
+  let settings: Record<string, unknown>
+  try {
+    const parsed = JSON.parse(text) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+    settings = parsed as Record<string, unknown>
+  } catch {
+    return undefined
+  }
+  const line = settings.statusLine as { command?: unknown; enabled?: unknown } | undefined
+  if (line !== undefined) {
+    if (typeof line !== 'object' || line === null || typeof line.command !== 'string' || !line.command.includes('agy-statusline.mjs')) return undefined
+    if (line.command === command && line.enabled !== false) return undefined
+  }
+  settings.statusLine = { type: 'command', command, enabled: true }
+  return matchStyle(text, JSON.stringify(settings, null, 2))
+}
+
 /** The theme's name for the status line's `--theme` argument: lower-case letters, digits and dashes only. */
 export const statusLineSlug = (theme: Theme): string =>
   preferenceOf(theme)

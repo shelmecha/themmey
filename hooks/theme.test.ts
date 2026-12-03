@@ -39,6 +39,8 @@ import {
   statusLineSlug,
   updateClaudeSettings,
   updateStatusLineTheme,
+  updateAgySettings,
+  toAgyColors,
   updateWtSettings,
   windowStart,
   parseJsonc,
@@ -663,4 +665,22 @@ test('Warp and Orca recognize absolute POSIX paths', () => {
     expect(nextWarpFile(`theme = { custom = { path="${dir}/themmey-b.yaml" } }`)).toBe('themmey-a.yaml')
   }
   expect(orcaCandidates('/usr/local/bin:/opt/homebrew/bin')).toEqual(['/usr/local/bin/orca', '/opt/homebrew/bin/orca'])
+})
+
+test('agy status line: colors come from the theme, and only Themmey own statusLine entry is written', async () => {
+  const colors = toAgyColors(dark)
+  expect(Object.keys(colors).sort()).toEqual(['autoAccept', 'claude', 'inactive', 'planMode', 'text', 'warning'])
+  for (const hex of Object.values(colors)) expect(hex).toMatch(/^#[0-9a-f]{6}$/i)
+  const cmd = 'node "C:/u/.claude/themmey/agy-statusline.mjs"'
+  // No statusLine yet: added, other keys kept.
+  const added = JSON.parse(updateAgySettings('{"model":"m"}', cmd)!)
+  expect(added).toEqual({ model: 'm', statusLine: { type: 'command', command: cmd, enabled: true } })
+  // Already ours: no write. Ours but off or with an old path: fixed.
+  expect(updateAgySettings(JSON.stringify(added), cmd)).toBeUndefined()
+  expect(JSON.parse(updateAgySettings(JSON.stringify({ statusLine: { type: 'command', command: cmd, enabled: false } }), cmd)!).statusLine.enabled).toBe(true)
+  expect(JSON.parse(updateAgySettings(JSON.stringify({ statusLine: { command: 'node D:/old/agy-statusline.mjs' } }), cmd)!).statusLine.command).toBe(cmd)
+  // The person's own status line, bad JSON, a non-object: untouched.
+  expect(updateAgySettings('{"statusLine":{"type":"command","command":"mine.exe"}}', cmd)).toBeUndefined()
+  expect(updateAgySettings('not json', cmd)).toBeUndefined()
+  expect(updateAgySettings('[]', cmd)).toBeUndefined()
 })
