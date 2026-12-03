@@ -85,6 +85,7 @@ A pick updates the configured apps on your machine.
 |---|---|
 | **Claude Code** | On your first pick, select **Themmey &lt;theme&gt; (picker)** in `/theme` once. If Themmey asks for a restart, restart Claude Code once. |
 | **IDEs** | VS Code, VS Code Insiders, VSCodium, Cursor, Windsurf, Antigravity IDE, and Antigravity. Colors apply to **Default Dark Modern / Dark Modern** or **Default Light Modern / Light Modern**. Switch to a different IDE theme to use that theme's own colors. Themmey preserves `//` comments in `settings.json` outside its three managed values. |
+| **Antigravity CLI (agy)** | If agy is installed, Themmey adds a status line (mode, model, context, and the `/rename` title in your theme's accent) and recolors it on every pick. A status line you configured yourself is never replaced. It needs Node on your `PATH`. |
 | **Terminals** | Windows Terminal (the active profile or the default profile), Ghostty, Kitty, Alacritty, iTerm2, Warp, Herdr, and Orca. Windows Terminal settings containing `//` comments are skipped. |
 
 Themmey also styles short reply labels and headings such as `FYI:` and `Done`.

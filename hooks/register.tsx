@@ -19,6 +19,7 @@ import {
   stamp,
   DEFAULT_THEME,
   statusLineSlug,
+  toAgyColors,
   swatchCells,
   toAccent,
   toAlacrittyTheme,
@@ -39,6 +40,7 @@ import {
   updateHerdrTuiConfig,
   updateKittyConfig,
   updateStatusLineTheme,
+  updateAgySettings,
   updateWtSettings,
   updateVscodeSettings,
   nextWarpFile,
@@ -254,6 +256,7 @@ const BACKUP_SECTIONS = {
   itermProfile: 'settings/iterm2',
   herdrSettings: 'settings/herdr',
   herdrTuiConfig: 'settings/herdr-terminal',
+  agySettings: 'settings/agy',
   theme: 'themes',
 } as const
 type BackupSection = keyof typeof BACKUP_SECTIONS
@@ -648,6 +651,9 @@ async function applyOutside($: EngineInterface, root: string, theme: Theme): Pro
 
   // 5. The status line: a new `--theme` argument makes every open session run it again with the new accent.
   notes.push(...(await redrawStatusLine($, root, theme)))
+
+  // 6. The Antigravity CLI (agy) status line: its colors, and its settings.json entry when agy is installed.
+  notes.push(...(await syncAgy($, root, theme)))
   return notes
 }
 
@@ -732,6 +738,33 @@ async function redrawStatusLine($: EngineInterface, root: string, theme: Theme):
     return ['status line theme']
   } catch (error) {
     return [`status line skipped (${String(error).slice(0, 80)})`]
+  }
+}
+
+/**
+ * Themes the Antigravity CLI's status line (mode, model, context and the /rename title). Does nothing when agy
+ * has no settings file. The script is copied out of the plugin, like the Orca worker, because the plugin's own
+ * folder changes with each update. An agy statusLine that is not Themmey's is left alone.
+ */
+async function syncAgy($: EngineInterface, root: string, theme: Theme): Promise<string[]> {
+  const settings = `${root}/.gemini/antigravity-cli/settings.json`
+  try {
+    const text = await readOr($, settings)
+    if (text === undefined) return []
+    const dir = `${root}/.claude/themmey`
+    const script = await readOr($, `${$.plugin.root.replace(/\\/g, '/')}/agy-statusline/statusline.mjs`)
+    if (script === undefined) return []
+    if ((await readOr($, `${dir}/agy-statusline.mjs`)) !== script) await $.fs.write(`${dir}/agy-statusline.mjs`, script)
+    // The colors file sits beside the script.
+    const colors = JSON.stringify(toAgyColors(theme), null, 2) + '\n'
+    if ((await readOr($, `${dir}/agy-colors.json`)) !== colors) await $.fs.write(`${dir}/agy-colors.json`, colors)
+    const next = updateAgySettings(text, `node "${dir}/agy-statusline.mjs"`)
+    if (next === undefined) return ['agy status line colors']
+    await backup($, root, 'agySettings', 'settings.json', text)
+    await $.fs.write(settings, next)
+    return ['agy status line']
+  } catch (error) {
+    return [`agy status line skipped (${String(error).slice(0, 80)})`]
   }
 }
 
