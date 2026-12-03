@@ -10,12 +10,24 @@ process.stdin.on('error', () => {})
 
 const FALLBACK = { claude: '#ff79c6', autoAccept: '#bd93f9', planMode: '#8be9fd', warning: '#f1fa8c', inactive: '#8a8fb0', text: '#f8f8f2' }
 
+const dir = dirname(fileURLToPath(import.meta.url))
+
 function colors() {
   try {
-    const found = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'agy-colors.json'), 'utf8'))
+    const found = JSON.parse(readFileSync(join(dir, 'agy-colors.json'), 'utf8'))
     if (found && typeof found === 'object') return { ...FALLBACK, ...found }
   } catch {}
   return FALLBACK
+}
+
+function sessionColor(cid) {
+  if (!cid) return ''
+  try {
+    const found = JSON.parse(readFileSync(join(dir, 'agy-session-colors.json'), 'utf8'))
+    const hex = found?.[cid]
+    if (typeof hex === 'string' && /^#?[0-9a-f]{6}$/i.test(hex)) return hex.startsWith('#') ? hex : `#${hex}`
+  } catch {}
+  return ''
 }
 
 const fg = (hex, s) => {
@@ -36,6 +48,9 @@ try {
 } catch {}
 
 const c = colors()
+const cid = typeof st.conversation_id === 'string' && st.conversation_id ? st.conversation_id : typeof st.session_id === 'string' ? st.session_id : ''
+const customHex = sessionColor(cid)
+if (customHex) c.claude = customHex
 const left = [] // [plain, colored]
 const add = (plain, hex) => left.push([plain, fg(hex, plain)])
 
@@ -49,6 +64,12 @@ if (st.model?.display_name) add(`${left.length ? ' · ' : ''}${st.model.display_
 const used = st.context_window?.used_percentage
 if (typeof used === 'number' && Number.isFinite(used)) add(` · ctx ${Math.round(used)}%`, c.inactive)
 if (st.task_count) add(` · ${st.task_count} task${st.task_count > 1 ? 's' : ''}`, c.inactive)
+
+if (customHex) {
+  const dot = fg(c.claude, '●')
+  if (left.length) left.unshift(['● ', `${dot} `])
+  else left.push(['●', dot])
+}
 
 const leftPlain = left.map(p => p[0]).join('')
 const leftColored = left.map(p => p[1]).join('')
