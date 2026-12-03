@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
+
+- VS Code, VS Code Insiders, VSCodium, Cursor, Windsurf, Antigravity IDE, and Antigravity get live workbench, syntax, and terminal colors scoped to their Modern themes. Settings edits preserve the surrounding JSONC.
+- Added Ghostty, Kitty, Alacritty, and iTerm2 sync. Warp, Herdr, and Orca now discover macOS and Linux installs.
+- The glyph regression test covers the Windows Cascadia Mono, Linux DejaVu Sans Mono, and macOS Menlo / Meslo LG allowlist.
 
 - Picker: one list with DARK, LIGHT and ♥ favorites tabs (Tab); ↑↓ try each theme on in every app, Enter keeps it and Esc undoes, quick keys `r` random, `f` favorite and `/` search; favorites are kept across sessions. Icons now need no Nerd Font.
 - Terminals: they change only once Claude Code shows the picked theme, and a pick that turns them between dark and light asks first, since other open Claude Code windows keep their old colors until they restart. A try-on never turns them.

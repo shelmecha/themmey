@@ -211,13 +211,13 @@ export function toOrcaRequest(theme: Theme) {
   return { name: theme.label, mode: theme.dark ? 'dark' : 'light', terminal } as const
 }
 
-/** Where orca.exe can be: one path per folder of a Windows PATH value, in its order. */
-export function orcaCandidates(path: string | undefined): string[] {
+/** Orca executable candidates in PATH order. */
+export function orcaCandidates(path: string | undefined, windows = path !== undefined && (path.includes(';') || /^[a-zA-Z]:[\\/]/.test(path))): string[] {
   return (path ?? '')
-    .split(';')
-    .map(dir => dir.trim().replace(/^"|"$/g, '').replace(/\\/g, '/').replace(/\/+$/, ''))
+    .split(windows ? ';' : ':')
+    .map(dir => dir.trim().replace(/^"|"$/g, '').replace(/\\/g, '/'))
     .filter(Boolean)
-    .map(dir => `${dir}/orca.exe`)
+    .map(dir => `${dir.replace(/\/+$/, '')}/${windows ? 'orca.exe' : 'orca'}`)
 }
 
 // Warp's custom theme files in %APPDATA%\warp\Warp\data\themes. Warp does not reload a theme file that changes,
@@ -227,7 +227,9 @@ export const warpThemeName = (theme: Theme) => `Themmey: ${theme.label}`
 
 /** The theme file the next pick writes: the one settings.toml does not name now. */
 export function nextWarpFile(settings: string | undefined): (typeof WARP_FILES)[number] {
-  return settings?.includes(`path = "${WARP_FILES[0]}"`) ? WARP_FILES[1] : WARP_FILES[0]
+  const first = new RegExp(`path\\s*=\\s*"(?:[^"\\\\]*[\\\\/])?${WARP_FILES[0].replace('.', '\\.')}"`)
+  const active = (settings ?? '').split(/\r?\n/).some(line => !/^\s*#/.test(line) && first.test(line))
+  return active ? WARP_FILES[1] : WARP_FILES[0]
 }
 
 /** Warp's settings.toml with [appearance.themes] set to the custom theme in `file`; other lines stay as they are. */
@@ -365,6 +367,387 @@ export function updateHerdrTuiConfig(text: string | undefined, theme: Theme): st
   const body = kept.join('\n').replace(/\s*$/, '')
   const custom = Object.entries(toHerdrTuiColors(theme)).map(([key, value]) => `${key} = "${value}"`)
   return `${body}${body ? '\n\n' : ''}[theme]\nname = "terminal"\n\n[theme.custom]\n${custom.join('\n')}\n`
+}
+
+export const VSCODE_IDES = [
+  { dir: 'Code', label: 'VS Code', slug: 'code' },
+  { dir: 'Code - Insiders', label: 'VS Code Insiders', slug: 'code-insiders' },
+  { dir: 'VSCodium', label: 'VSCodium', slug: 'vscodium' },
+  { dir: 'Cursor', label: 'Cursor', slug: 'cursor' },
+  { dir: 'Windsurf', label: 'Windsurf', slug: 'windsurf' },
+  { dir: 'Antigravity IDE', label: 'Antigravity IDE', slug: 'antigravity-ide' },
+  { dir: 'Antigravity', label: 'Antigravity', slug: 'antigravity' },
+] as const
+
+export const VSCODE_DARK_THEME = 'Default Dark Modern'
+export const VSCODE_LIGHT_THEME = 'Default Light Modern'
+export const VSCODE_DARK_SCOPE = '[Default Dark Modern][Dark Modern]'
+export const VSCODE_LIGHT_SCOPE = '[Default Light Modern][Light Modern]'
+
+const ANSI_NAMES = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'] as const
+const capitalized = (name: string) => name[0]!.toUpperCase() + name.slice(1)
+const ANSI_KEYS = ['', 'bright'].flatMap(prefix =>
+  ANSI_NAMES.map(name => {
+    const key = name === 'magenta' ? 'purple' : name
+    return prefix ? prefix + capitalized(key) : key
+  }),
+)
+
+function terminalPalette(theme: Theme) {
+  const s = toWtScheme(theme)
+  const hex = (key: string) => s[key]!.toLowerCase()
+  return {
+    bg: hex('background'), fg: hex('foreground'), cursor: hex('cursorColor'),
+    selection: hex('selectionBackground'), ansi: ANSI_KEYS.map(hex),
+  }
+}
+
+export function toVscodeColors(theme: Theme): Record<string, string> {
+  const c = theme.colors
+  const t = terminalPalette(theme)
+  const lc = (hex: string) => hex.toLowerCase()
+  const editor = lc(c.bg)
+  const sidebar = lc(c.sidebar ?? c.widget)
+  const frame = lc(c.frame ?? c.widget)
+  const widget = lc(c.popup ?? c.widget)
+  const hoverBg = lc(c.hover ?? lightness(c.bg, theme.dark ? 0.07 : -0.07))
+  const border = lc(c.border ?? c.muted)
+  const input = lc(c.input ?? c.widget)
+  const button = lc(c.button ?? c.accent)
+  const accent = lc(c.accent)
+  const selection = lc(c.selection)
+  const role = (bg: string, color = c.fg, min = ROLE_CONTRAST) => {
+    const ink = readableOn(bg, color, min)
+    if (contrast(bg, ink) >= min) return lc(ink)
+    return contrast(bg, '#000000') > contrast(bg, '#ffffff') ? '#000000' : '#ffffff'
+  }
+  const ansi = t.ansi.map((hex, i) => {
+    const name = capitalized(ANSI_NAMES[i % 8]!)
+    return [`terminal.ansi${i < 8 ? '' : 'Bright'}${name}`, hex]
+  })
+  return {
+    'terminal.background': t.bg,
+    'terminal.foreground': t.fg,
+    'terminalCursor.foreground': t.cursor,
+    'terminal.selectionBackground': t.selection + '80',
+    ...Object.fromEntries(ansi),
+    'editor.background': editor,
+    'editor.foreground': role(editor, c.fg, TEXT_CONTRAST),
+    'editorCursor.foreground': role(editor, c.cursor),
+    'editor.selectionBackground': selection + '66',
+    'editor.lineHighlightBackground': hoverBg + '80',
+    'editorLineNumber.foreground': role(editor, c.subtle, SUBTLE_CONTRAST),
+    'editorLineNumber.activeForeground': role(editor, c.accent),
+    'editorWidget.background': widget,
+    'editorWidget.border': border,
+    'sideBar.background': sidebar,
+    'sideBar.foreground': role(sidebar),
+    'sideBar.border': border,
+    'sideBarSectionHeader.background': widget,
+    'sideBarSectionHeader.foreground': role(widget),
+    'activityBar.background': frame,
+    'activityBar.foreground': role(frame),
+    'activityBar.inactiveForeground': role(frame, c.muted),
+    'activityBar.border': border,
+    'activityBarBadge.background': accent,
+    'activityBarBadge.foreground': role(accent, c.bg),
+    'titleBar.activeBackground': frame,
+    'titleBar.activeForeground': role(frame),
+    'titleBar.inactiveBackground': frame,
+    'titleBar.inactiveForeground': role(frame, c.muted),
+    'titleBar.border': border,
+    'statusBar.background': frame,
+    'statusBar.foreground': role(frame),
+    'statusBar.border': border,
+    'editorGroupHeader.tabsBackground': frame,
+    'tab.activeBackground': editor,
+    'tab.activeForeground': role(editor),
+    'tab.activeBorderTop': accent,
+    'tab.inactiveBackground': frame,
+    'tab.inactiveForeground': role(frame, c.muted, SUBTLE_CONTRAST),
+    'tab.border': border,
+    'panel.background': editor,
+    'panel.border': border,
+    'panelTitle.activeForeground': role(editor, c.accent),
+    'panelTitle.activeBorder': accent,
+    'input.background': input,
+    'input.foreground': role(input),
+    'input.border': border,
+    focusBorder: accent,
+    'button.background': button,
+    'button.foreground': role(button, c.fg),
+    'list.activeSelectionBackground': selection,
+    'list.activeSelectionForeground': role(selection),
+    'list.hoverBackground': hoverBg,
+  }
+}
+
+export function toVscodeTokenColors(theme: Theme) {
+  const c = theme.colors
+  const ink = (hex: string, min = ROLE_CONTRAST) => readableOn(c.bg, hex, min).toLowerCase()
+  return {
+    comments: ink(c.subtle, LIGHT_SUBTLE_CONTRAST),
+    strings: ink(c.green),
+    keywords: ink(c.purple),
+    functions: ink(c.func),
+    types: ink(c.cls),
+    numbers: ink(c.constant),
+    variables: ink(c.fg, TEXT_CONTRAST),
+    textMateRules: [
+      { scope: ['constant.language', 'constant.Language'], settings: { foreground: ink(c.bool) } },
+      { scope: ['variable.other.property', 'support.type.property-name', 'entity.name.type.interface'], settings: { foreground: ink(c.interface) } },
+      { scope: ['entity.name.tag', 'invalid'], settings: { foreground: ink(c.red) } },
+    ],
+  }
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+
+function jsoncTokens(text: string) {
+  const pattern = /"(?:\\[\s\S]|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\/|[{}\[\]:,]|[ \t\r\n]+|\uFEFF|[^"\/\uFEFF{}\[\]:, \t\r\n]+|./gs
+  return [...text.matchAll(pattern)]
+    .filter(m => !(m.index === 0 && m[0] === '\uFEFF') && !/^(?:[ \t\r\n]|\/\/|\/\*)/.test(m[0]))
+    .map(m => ({ value: m[0], start: m.index!, end: m.index! + m[0].length }))
+}
+
+function jsoncObject(tokens: ReturnType<typeof jsoncTokens>): Record<string, unknown> {
+  const values = tokens.map(token => token.value)
+  const json = values.filter((value, i) => !(
+    value === ',' && /^[}\]]$/.test(values[i + 1] ?? '') && !/^[{[:,]$/.test(values[i - 1] ?? '')
+  )).join(' ')
+  const parsed: unknown = JSON.parse(json)
+  if (!isObject(parsed)) throw new Error('Expected a JSONC object')
+  return parsed
+}
+
+export function parseJsonc(text: string): Record<string, unknown> {
+  return jsoncObject(jsoncTokens(text))
+}
+
+export function updateVscodeSettings(text: string | undefined, theme: Theme): string {
+  const base = text?.trim() ? text : '{\n}\n'
+  const tokens = jsoncTokens(base)
+  const settings = jsoncObject(tokens)
+  const active = theme.dark ? VSCODE_DARK_SCOPE : VSCODE_LIGHT_SCOPE
+  const inactive = theme.dark ? VSCODE_LIGHT_SCOPE : VSCODE_DARK_SCOPE
+  const scoped = (key: string, value: unknown) => {
+    const old = settings[key]
+    const next = isObject(old) ? { ...old } : {}
+    delete next[inactive]
+    return { ...next, [active]: value }
+  }
+  const updates = new Map<string, unknown>([
+    ['workbench.colorTheme', theme.dark ? VSCODE_DARK_THEME : VSCODE_LIGHT_THEME],
+    ['workbench.colorCustomizations', scoped('workbench.colorCustomizations', toVscodeColors(theme))],
+    ['editor.tokenColorCustomizations', scoped('editor.tokenColorCustomizations', toVscodeTokenColors(theme))],
+  ])
+
+  const eol = base.includes('\r\n') ? '\r\n' : '\n'
+  const linePrefix = (start: number) => base.slice(base.lastIndexOf('\n', start - 1) + 1, start)
+  const close = tokens.at(-1)!
+  const closePrefix = linePrefix(close.start)
+  const closeIndent = /^[ \t]*$/.test(closePrefix) ? closePrefix : ''
+  const firstIndent = linePrefix(tokens[1]!.start)
+  const indent = /^[ \t]+$/.test(firstIndent) && tokens[1] !== close
+    ? firstIndent.slice(closeIndent.length) || '  '
+    : /^[ \t]+(?=")/m.exec(base)?.[0] ?? '  '
+  const propertyIndent = closeIndent + indent
+  const serialize = (value: unknown, leading: string) => JSON.stringify(value, null, indent)
+    .replace(/\n/g, eol + leading)
+
+  const edits: { start: number; end: number; value: string }[] = []
+  const seen = new Set<string>()
+  let lastEnd = 0
+  let trailing = false
+  // The parsed object is valid. Each pass consumes one root property, skipping any nested values.
+  for (let i = 1; i < tokens.length - 1;) {
+    const property = tokens[i]!
+    const key = JSON.parse(property.value) as string
+    i += 2
+    const start = tokens[i]!.start
+    let depth = 0
+    do {
+      const token = tokens[i++]!
+      if (token.value === '{' || token.value === '[') depth++
+      if (token.value === '}' || token.value === ']') depth--
+      lastEnd = token.end
+    } while (depth > 0)
+    if (updates.has(key)) {
+      seen.add(key)
+      const leading = /^[ \t]*/.exec(linePrefix(property.start))![0]
+      edits.push({ start, end: lastEnd, value: serialize(updates.get(key), leading) })
+    }
+    trailing = tokens[i]!.value === ','
+    if (trailing) i++
+  }
+
+  const missing = [...updates].filter(([key]) => !seen.has(key))
+  if (missing.length) {
+    if (lastEnd && !trailing) edits.push({ start: lastEnd, end: lastEnd, value: ',' })
+    const at = close.start - closeIndent.length
+    const lines = missing.map(([key, value]) => `${propertyIndent}${JSON.stringify(key)}: ${serialize(value, propertyIndent)}`)
+    const separator = base[at - 1] === '\n' ? '' : eol
+    edits.push({ start: at, end: at, value: separator + lines.join(',' + eol) + (trailing ? ',' : '') + eol })
+  }
+  let out = base
+  for (const { start, end, value } of edits.reverse()) out = out.slice(0, start) + value + out.slice(end)
+  parseJsonc(out)
+  return out
+}
+
+
+export const GHOSTTY_THEME = 'themmey'
+export const KITTY_THEME_FILE = 'themmey.conf'
+export const ALACRITTY_THEME_FILE = 'themmey.toml'
+
+export function toGhosttyTheme(theme: Theme): string {
+  const t = terminalPalette(theme)
+  return [
+    `# Themmey ${theme.label}, written by themmey.`,
+    `background = ${t.bg}`, `foreground = ${t.fg}`,
+    `cursor-color = ${t.cursor}`, `cursor-text = ${t.bg}`,
+    `selection-background = ${t.selection}`, `selection-foreground = ${t.fg}`,
+    ...t.ansi.map((hex, i) => `palette = ${i}=${hex}`),
+    '',
+  ].join('\n')
+}
+
+function appendConfig(text: string, addition: string): string {
+  const eol = text.includes('\r\n') ? '\r\n' : '\n'
+  return text + (text && !text.endsWith('\n') ? eol : '') + addition.replace(/\n/g, eol) + eol
+}
+
+export function updateGhosttyConfig(text = '', name = GHOSTTY_THEME): string {
+  const line = `theme = ${name}`
+  let replaced = false
+  const next = text.replace(/^[ \t]*theme[ \t]*=[^\r\n]*(\r?\n|$)/gm, (_old, ending: string) => {
+    if (replaced) return ''
+    replaced = true
+    return line + ending
+  })
+  return replaced ? next : appendConfig(text, line)
+}
+
+export function toKittyTheme(theme: Theme): string {
+  const t = terminalPalette(theme)
+  return [
+    `# Themmey ${theme.label}, written by themmey.`,
+    `background ${t.bg}`, `foreground ${t.fg}`,
+    `cursor ${t.cursor}`, `cursor_text_color ${t.bg}`,
+    `selection_background ${t.selection}`, `selection_foreground ${t.fg}`,
+    ...t.ansi.map((hex, i) => `color${i} ${hex}`),
+    '',
+  ].join('\n')
+}
+
+export function updateKittyConfig(text = '', file = KITTY_THEME_FILE): string {
+  const directive = `include ${file}`
+  const isManaged = (line: string) => /^[ \t]*include[ \t]+/.test(line) &&
+    line.trim().replace(/^include[ \t]+/, '') === file
+  const affectsColors = /^[ \t]*(?:(?:glob|env)?include|color\d+|background|foreground|cursor|[\w]+_(?:background|foreground|color))[ \t]+/
+  const last = text.split(/\r?\n/).filter(line => affectsColors.test(line)).at(-1)
+  if (last !== undefined && isManaged(last)) return text
+  const kept = text.replace(/^[^\r\n]*(?:\r?\n|$)/gm, line => isManaged(line) ? '' : line)
+  return appendConfig(kept, directive)
+}
+
+export function toAlacrittyTheme(theme: Theme): string {
+  const t = terminalPalette(theme)
+  const table = (name: string, colors: readonly string[]) => [
+    `[colors.${name}]`,
+    ...ANSI_NAMES.map((key, i) => `${key} = "${colors[i]}"`),
+    '',
+  ]
+  return [
+    '[colors.primary]', `background = "${t.bg}"`, `foreground = "${t.fg}"`, '',
+    '[colors.cursor]', `cursor = "${t.cursor}"`, `text = "${t.bg}"`, '',
+    '[colors.selection]', `background = "${t.selection}"`, `text = "${t.fg}"`, '',
+    ...table('normal', t.ansi.slice(0, 8)),
+    ...table('bright', t.ansi.slice(8)),
+  ].join('\n')
+}
+
+// Mask TOML strings and comments while keeping offsets and line boundaries. Brackets in
+// strings, comments and multiline values cannot be confused with table headers.
+const TOML_LITERALS = /"""(?:\\[\s\S]|[^"\\]|"(?!"")|""(?!"))*"{3,5}|'''(?:[^']|'(?!'')|''(?!'))*'{3,5}|"(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*'|#[^\r\n]*/g
+
+export function updateAlacrittyConfig(text: string | undefined, importPath: string): string {
+  const base = text ?? ''
+  const masked = base.replace(TOML_LITERALS, token => token.replace(/[^\r\n]/g, ' '))
+  const headers: { start: number; end: number; general: boolean }[] = []
+  let depth = 0
+  for (const { 0: line, index: start } of masked.matchAll(/^[^\r\n]+/gm)) {
+    if (depth === 0 && /^[ \t]*\[.*\][ \t]*$/.test(line)) {
+      const original = base.slice(start, start + line.length)
+      const general = /^[ \t]*\[[ \t]*(?:general|"general"|'general')[ \t]*\][ \t]*(?:#.*)?$/.test(original)
+      headers.push({ start, end: start + line.length, general })
+      continue
+    }
+    for (const ch of line.match(/[{}\[\]]/g) ?? []) depth += ch === '[' || ch === '{' ? 1 : -1
+  }
+
+  const generalIndex = headers.findIndex(header => header.general)
+  const general = headers[generalIndex]
+  const start = general?.end ?? 0
+  const end = headers[generalIndex + 1]?.start ?? base.length
+  const section = base.slice(start, end)
+  const imports = [...section.matchAll(/^[ \t]*(?:(general|"general"|'general')[ \t]*\.[ \t]*)?(?:import|"import"|'import')[ \t]*=[ \t]*/gm)]
+    .filter(match => (!general || !match[1]) && masked[start + match.index! + match[0].lastIndexOf('=')] === '=')
+  const managed = imports.find(match => match[1]) ?? imports[0]
+  const path = JSON.stringify(importPath)
+  const eol = base.includes('\r\n') ? '\r\n' : '\n'
+  if (managed) {
+    const open = start + managed.index! + managed[0].length
+    if (masked[open] !== '[') throw new Error('Expected an Alacritty import array')
+    const close = masked.indexOf(']', open + 1)
+    if (close < 0 || close >= end) throw new Error('Unclosed Alacritty import array')
+    if (/[^,\s]/.test(masked.slice(open + 1, close))) throw new Error('Expected string paths in Alacritty import array')
+    const items = [...base.slice(open + 1, close).matchAll(TOML_LITERALS)].filter(m => !m[0].startsWith('#'))
+    if (items.some(([item]) => item === path || item === `'${importPath}'`)) return base
+    if (!items.length) return base.slice(0, close) + path + base.slice(close)
+    const last = items.at(-1)!
+    const lastEnd = open + 1 + last.index! + last[0].length
+    const trailing = masked.slice(lastEnd, close).includes(',')
+    const closeLine = base.lastIndexOf('\n', close - 1) + 1
+    if (closeLine <= lastEnd || !/^[ \t]*$/.test(base.slice(closeLine, close))) {
+      return base.slice(0, lastEnd) + ', ' + path + base.slice(lastEnd)
+    }
+    const itemStart = open + 1 + last.index!
+    const indent = /^[ \t]*/.exec(base.slice(base.lastIndexOf('\n', itemStart - 1) + 1, itemStart))![0]
+    const comma = trailing ? '' : ','
+    return base.slice(0, lastEnd) + comma + base.slice(lastEnd, closeLine) + indent + path + ',' + eol + base.slice(closeLine)
+  }
+
+  const directive = `import = [${path}]`
+  if (!general) {
+    const rootGeneral = [...section.matchAll(/^[ \t]*(?:general|"general"|'general')[ \t]*([.=])/gm)]
+      .find(match => masked[start + match.index! + match[0].length - 1] === match[1])
+    if (rootGeneral?.[1] === '=') throw new Error('Cannot add an import to an inline Alacritty general table')
+    if (rootGeneral) return appendConfig(section, 'general.' + directive) + base.slice(end)
+    return appendConfig(base, '[general]\n' + directive)
+  }
+  if (general.end === base.length) return appendConfig(base, directive)
+  const lineEnd = base.indexOf('\n', general.end) + 1
+  return base.slice(0, lineEnd) + directive + eol + base.slice(lineEnd)
+}
+
+export function toItermDynamicProfile(theme: Theme): string {
+  const t = terminalPalette(theme)
+  const color = (hex: string) => {
+    const [red, green, blue] = parse(hex).map(byte => Number((byte / 255).toFixed(6)))
+    return { 'Color Space': 'sRGB', 'Red Component': red, 'Green Component': green, 'Blue Component': blue }
+  }
+  const ansi = Object.fromEntries(t.ansi.map((hex, i) => [`Ansi ${i} Color`, color(hex)]))
+  return JSON.stringify({
+    Profiles: [{
+      Name: 'Themmey', Guid: 'themmey-dynamic-profile',
+      'Background Color': color(t.bg), 'Foreground Color': color(t.fg),
+      'Cursor Color': color(t.cursor), 'Cursor Text Color': color(t.bg),
+      'Selection Color': color(t.selection), 'Selected Text Color': color(t.fg),
+      ...ansi,
+    }],
+  }, null, 2) + '\n'
 }
 
 export function toAccent(theme: Theme): Accent {

@@ -1,6 +1,6 @@
 {
   "name": "themmey",
-  "description": "/themmey: browse 167 color themes (dark and light) in a pane with a preview. Enter or a click applies the theme to Claude Code, Windows Terminal, Warp, Herdr and Orca. Windows only.",
+  "description": "/themmey: preview and apply 167 dark and light color themes to Claude Code, VS Code-family IDEs, and terminals on Windows, Mac, and Linux.",
   "owner": {
     "name": "shelmecha",
     "url": "https://github.com/shelmecha"
@@ -9,7 +9,9 @@
     {
       "name": "themmey",
       "source": "./",
-      "description": "/themmey: browse 167 color themes (dark and light) in a pane with a preview. Enter or a click applies the theme to Claude Code, Windows Terminal, Warp, Herdr and Orca. Windows only."
+      "version": "0.2.0",
+      "description": "/themmey: preview and apply 167 dark and light color themes to Claude Code, VS Code-family IDEs, and terminals on Windows, Mac, and Linux.",
+      "keywords": ["theme", "themes", "windows-terminal", "warp", "herdr", "orca", "vscode", "cursor", "ghostty", "kitty", "alacritty", "iterm2", "macos", "linux", "mod"]
     }
   ]
 }

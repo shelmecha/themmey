@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { EngineInterface, On, UiKeyInput } from 'claude-code'
 import { FLIP_NO, FLIP_QUESTION, FLIP_YES, openPicker, pickerKey } from './register'
-import { DEFAULT_THEME, ordered, preferenceOf, toOrcaRequest } from './theme'
+import { DEFAULT_THEME, ordered, parseJsonc, preferenceOf, toOrcaRequest, VSCODE_DARK_SCOPE } from './theme'
 
 const list = ordered()
 const fallback = DEFAULT_THEME
@@ -32,20 +32,27 @@ const norm = (path: string) => path.replace(/\//g, '\\')
 
 /** Paths keyed as the engine hands them (backslashes on Windows), looked up either way. */
 class Files extends Map<string, string> {
+  constructor(readonly normalize = norm) {
+    super()
+  }
+
   override get(path: string) {
-    return super.get(norm(path))
+    return super.get(this.normalize(path))
   }
   override has(path: string) {
-    return super.has(norm(path))
+    return super.has(this.normalize(path))
   }
   override set(path: string, text: string) {
-    return super.set(norm(path), text)
+    return super.set(this.normalize(path), text)
   }
 }
 
 /** A file system in memory and a log of everything the plugin asked the outside world for. */
-function world(on: On, env: Record<string, string> = {}, extraExists?: (path: string) => boolean, extraRead?: (path: string) => string | undefined) {
-  const files = new Files([
+function world(on: On, env: Record<string, string> = {}, extraExists?: (path: string) => boolean, extraRead?: (path: string) => string | undefined, windows = true) {
+  // The Windows test engine prepends the current drive to absolute POSIX paths.
+  const normalize = windows ? norm : (path: string) => norm(path).replace(/^[A-Za-z]:(?=\\)/, '')
+  const files = new Files(normalize)
+  for (const [path, text] of [
     // Another local mod, so ~/.claude/mods exists and the accent file is written.
     [`${HOME}/.claude/mods/other-mod/hooks.json`, '{}'],
     [SETTINGS, JSON.stringify({ env: { A: '1' }, theme: preferenceOf(fallback) }, null, 2)],
@@ -56,15 +63,15 @@ function world(on: On, env: Record<string, string> = {}, extraExists?: (path: st
         profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback) }] },
       }),
     ],
-  ])
+  ] as const) files.set(path, text)
   const log = { toasts: [] as string[], config: [] as unknown[], opened: [] as unknown[], closed: [] as string[], asked: [] as string[], answer: FLIP_YES }
   // Paths the engine keeps closed to a plugin's write.
   const sealed = new Set<string>()
   mock.store(on)
-  mock.env(on, { USERPROFILE: HOME, LOCALAPPDATA: 'C:/local', ...env })
+  mock.env(on, windows ? { USERPROFILE: HOME, LOCALAPPDATA: 'C:/local', ...env } : env)
   // A path exists when it is a file, or a folder that holds one.
   on('fs.exists', async (_$, e) => ({
-    value: files.has(e.path) || [...files.keys()].some(k => k.startsWith(`${norm(e.path)}\\`)) || extraExists?.(e.path) === true,
+    value: files.has(e.path) || [...files.keys()].some(k => k.startsWith(`${normalize(e.path)}\\`)) || extraExists?.(e.path) === true,
   }))
   on('fs.read', async (_$, e) => {
     const text = files.get(e.path) ?? extraRead?.(e.path)
@@ -749,4 +756,139 @@ test('a pick recolors the Herdr terminal: config.toml theme tables set, other li
   const copies = [...files.keys()].filter(k => k.startsWith(norm(`${HOME}/.claude/backups/settings/herdr-terminal/config.toml.`)))
   expect(copies.length).toBe(1)
   expect(files.get(copies[0]!)).toBe(old)
+})
+
+function expectIde(files: Files, path: string) {
+  const settings = parseJsonc(files.get(path)!)
+  expect(settings['workbench.colorTheme']).toBe('Default Dark Modern')
+  expect(settings['workbench.colorCustomizations']).toMatchObject({
+    [VSCODE_DARK_SCOPE]: { 'terminal.background': ansi.colors.bg.toLowerCase() },
+  })
+}
+
+test('a Windows pick updates existing IDE User configs, preserving JSONC and backing up only existing files', async ($, on) => {
+  const base = 'C:/roaming'
+  const code = `${base}/Code/User/settings.json`
+  const cursor = `${base}/Cursor/User/settings.json`
+  const installed = `${base}/Antigravity IDE/User`
+  const absent = `${base}/Antigravity`
+  const broken = `${base}/Windsurf/User/settings.json`
+  const { files } = world(on, { APPDATA: base }, path => [installed, absent].map(norm).includes(norm(path)))
+  const old = '{\r\n    // keep my comment\r\n    "editor.fontSize": 15,\r\n}\r\n'
+  files.set(code, old)
+  files.set(cursor, '{}')
+  files.set(broken, '{broken')
+  files.set(`${base}/alacritty/alacritty.yml`, 'legacy: true')
+  await $.session.start(START)
+  const done = await $.command.run({ ...RUN, args: ansi.slug })
+  for (const path of [code, cursor, `${installed}/settings.json`]) expectIde(files, path)
+  expect(files.get(code)).toContain('    // keep my comment\r\n    "editor.fontSize": 15,\r\n')
+  expect(files.has(`${absent}/User/settings.json`)).toBe(false)
+  expect(files.has(`${base}/VSCodium/User/settings.json`)).toBe(false)
+  expect(files.has(`${base}/alacritty/alacritty.toml`)).toBe(false)
+  expect(files.get(broken)).toBe('{broken')
+  expect(done.text).toContain('VS Code theme')
+  expect(done.text).toContain('Antigravity IDE theme')
+  expect(done.text).toContain('Windsurf skipped')
+  const backups = [...files.keys()].filter(path => path.startsWith(norm(`${HOME}/.claude/backups/settings/vscode/`)))
+  expect(backups).toHaveLength(2)
+  expect(files.get(backups.find(path => path.includes('code-settings.json.'))!)).toBe(old)
+})
+
+const posixStart = (home: string) => ({ ...START, cwd: home })
+
+function recordProcesses(on: On) {
+  const ran: string[][] = []
+  on('process.run', async (_$, event) => {
+    ran.push([...event.argv])
+    const exitCode = event.argv[0] === 'pkill' ? 1 : 0
+    return { value: { exitCode, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  return ran
+}
+
+test('a HOME-only macOS session syncs terminals, IDEs, and Orca and uses a POSIX preview prompt', async ($, on) => {
+  const home = '/Users/alice'
+  const support = `${home}/Library/Application Support`
+  const xdg = `${home}/.config`
+  const ghostty = `${support}/com.mitchellh.ghostty`
+  const orca = `${home}/orcasync`
+  const { files } = world(on, { HOME: home, PATH: '/usr/local/bin:/opt/homebrew/bin', THEMMEY_ORCA_SYNC_DIR: orca }, undefined, undefined, false)
+  const ran = recordProcesses(on)
+  files.set(`${home}/.claude/settings.json`, JSON.stringify({ theme: preferenceOf(fallback) }))
+  files.set(`${ghostty}/config`, '# keep\ntheme = old\n')
+  files.set(`${xdg}/ghostty/config`, '# second config\n')
+  files.set(`${xdg}/kitty/kitty.conf`, 'font_size 14\n')
+  files.set(`${xdg}/alacritty/alacritty.toml`, 'live_config_reload = true\n')
+  files.set(`${support}/iTerm2/other`, '')
+  files.set(`${home}/.warp/settings.toml`, '[other]\nkeep = true\n')
+  for (const ide of ['Code', 'Cursor']) files.set(`${support}/${ide}/User/settings.json`, '{}')
+  files.set('/opt/homebrew/bin/orca', '')
+  files.set('/Applications/Orca.app/Contents/Resources/bin/orca', '')
+  files.set(`${orca}/orca-plugin.json`, '{}')
+  await $.session.start(posixStart(home))
+  await $.command.run({ ...RUN, args: '' })
+  const ui = await mount($)
+  expect(await ui.find({ type: 'Text', text: '~/projects $ claude' })).toBeDefined()
+  await ui.unmount()
+  const done = await $.command.run({ ...RUN, args: ansi.slug })
+  const bg = ansi.colors.bg.toLowerCase()
+  expect(done.text).toContain('Ghostty theme')
+  expect(files.get(`${ghostty}/config`)).toBe('# keep\ntheme = themmey\n')
+  expect(files.get(`${ghostty}/themes/themmey`)).toContain(`background = ${bg}`)
+  expect(files.get(`${xdg}/ghostty/themes/themmey`)).toContain(`background = ${bg}`)
+  expect(files.get(`${xdg}/kitty/kitty.conf`)).toBe('font_size 14\ninclude themmey.conf\n')
+  expect(files.get(`${xdg}/kitty/themmey.conf`)).toContain(`background ${bg}`)
+  expect(files.get(`${xdg}/alacritty/alacritty.toml`)).toContain(`import = ["${xdg}/alacritty/themmey.toml"]`)
+  expect(files.get(`${xdg}/alacritty/themmey.toml`)).toContain(`background = "${bg}"`)
+  expect(JSON.parse(files.get(`${support}/iTerm2/DynamicProfiles/themmey.json`)!).Profiles[0].Name).toBe('Themmey')
+  expect(files.get(`${home}/.warp/themes/themmey-a.yaml`)).toContain(bg.toUpperCase())
+  expect(files.get(`${home}/.warp/settings.toml`)).toContain(`path = "${home}/.warp/themes/themmey-a.yaml"`)
+  for (const ide of ['Code', 'Cursor']) expectIde(files, `${support}/${ide}/User/settings.json`)
+  expect(ran.filter(argv => argv[0] === 'pkill')).toEqual([
+    ['pkill', '-USR2', '-x', 'ghostty'], ['pkill', '-USR1', '-x', 'kitty'],
+  ])
+  expect(ran.some(argv => argv[0] === '/opt/homebrew/bin/orca')).toBe(true)
+  expect(ran.some(argv => argv[0]?.startsWith('/Applications/'))).toBe(false)
+  expect(done.text).toContain('iTerm2 dynamic profile')
+  const ghosttyBackups = [...files.keys()].filter(key => key.startsWith(norm(`${home}/.claude/backups/settings/ghostty/`)))
+  expect(ghosttyBackups.map(key => files.get(key)).sort()).toEqual(['# keep\ntheme = old\n', '# second config\n'])
+})
+
+test('Linux picks honor XDG directories and reload the installed terminals', async ($, on) => {
+  const home = '/home/alice'
+  const config = `${home}/custom-config`
+  const data = `${home}/custom-data`
+  const kitty = `${home}/custom-kitty`
+  const env = { HOME: home, XDG_CONFIG_HOME: config + '/', XDG_DATA_HOME: data, KITTY_CONFIG_DIRECTORY: kitty }
+  const { files } = world(on, env, undefined, undefined, false)
+  const ran = recordProcesses(on)
+  files.set(`${home}/.claude/settings.json`, JSON.stringify({ theme: preferenceOf(fallback) }))
+  files.set(`${data}/warp-terminal/other`, '')
+  files.set(`${config}/ghostty/config`, '# existing\n')
+  files.set(`${kitty}/kitty.conf`, 'font_size 14\n')
+  files.set(`${config}/alacritty/alacritty.toml`, '[general]\n')
+  files.set(`${config}/herdr/config.toml`, 'onboarding = false\n')
+  files.set(`${config}/herdr-app/settings.json`, '{"zoom":1}')
+  files.set(`${home}/.config/herdr-app/settings.json`, '{"zoom":2}')
+  for (const ide of ['Code', 'VSCodium']) files.set(`${config}/${ide}/User/settings.json`, '{}')
+  await $.session.start(posixStart(home))
+  const done = await $.command.run({ ...RUN, args: ansi.slug })
+  const bg = ansi.colors.bg.toLowerCase()
+  expect(done.text).toContain('Warp theme')
+  expect(files.get(`${data}/warp-terminal/themes/themmey-a.yaml`)).toContain(bg.toUpperCase())
+  expect(files.get(`${config}/warp-terminal/settings.toml`)).toContain(`path = "${data}/warp-terminal/themes/themmey-a.yaml"`)
+  expect(files.get(`${config}/ghostty/themes/themmey`)).toContain(bg)
+  expect(files.get(`${kitty}/themmey.conf`)).toContain(bg)
+  expect(files.get(`${config}/alacritty/themmey.toml`)).toContain(bg)
+  expect(files.get(`${config}/herdr/config.toml`)).toContain(`panel_bg = "${bg}"`)
+  expect(ran).toContainEqual(['herdr', 'server', 'reload-config'])
+  expect(ran).toContainEqual(['pkill', '-USR2', '-x', 'ghostty'])
+  expect(ran).toContainEqual(['pkill', '-USR1', '-x', 'kitty'])
+  expect(done.text).toContain('Herdr terminal theme')
+  expect(JSON.parse(files.get(`${config}/herdr-app/settings.json`)!).colors.background).toBe(bg)
+  expect(JSON.parse(files.get(`${home}/.config/herdr-app/settings.json`)!).colors.background).toBe(bg)
+  for (const ide of ['Code', 'VSCodium']) expectIde(files, `${config}/${ide}/User/settings.json`)
+  await $.command.run({ ...RUN, args: pick.slug })
+  expect(files.get(`${config}/warp-terminal/settings.toml`)).toContain('themmey-b.yaml')
 })

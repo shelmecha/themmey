@@ -26,3 +26,5 @@ jobs:
         run: node --test orca-sync/src/worker.test.mjs
       - name: Test the site data
         run: node --test scripts/build-site-data.test.mjs
+      - name: Check Windows, Linux, and macOS terminal glyphs
+        run: node --test scripts/icons.test.mjs
