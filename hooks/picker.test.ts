@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { EngineInterface, On, UiKeyInput } from 'claude-code'
 import { FLIP_NO, FLIP_QUESTION, FLIP_YES, openPicker, pickerKey } from './register'
-import { DEFAULT_THEME, ordered, parseJsonc, preferenceOf, toOrcaRequest, VSCODE_DARK_SCOPE } from './theme'
+import { DEFAULT_THEME, ordered, parseJsonc, preferenceOf, toAgyColors, toLiveTheme, toOrcaRequest, VSCODE_DARK_SCOPE } from './theme'
 
 const list = ordered()
 const fallback = DEFAULT_THEME
@@ -891,4 +891,101 @@ test('Linux picks honor XDG directories and reload the installed terminals', asy
   for (const ide of ['Code', 'VSCodium']) expectIde(files, `${config}/${ide}/User/settings.json`)
   await $.command.run({ ...RUN, args: pick.slug })
   expect(files.get(`${config}/warp-terminal/settings.toml`)).toContain('themmey-b.yaml')
+})
+
+test('agy status line and live theme file update on picks, /theme follow, and try-on; a custom statusLine is kept', async ($, on) => {
+  const fromPlugin = (path: string) => !norm(path).startsWith(norm(HOME)) && norm(path).endsWith('\\agy-statusline\\statusline.mjs')
+  const { files } = world(on, {}, fromPlugin, path => (fromPlugin(path) ? '// bundled agy statusline\n' : undefined))
+  const clock = mock.clock(on)
+  on('prompt.submit', async (_$, e) => ({ text: e.text }))
+  // Cover machines without ~/.claude/mods as well.
+  files.delete(norm(`${HOME}/.claude/mods/other-mod/hooks.json`))
+  const agySettings = `${HOME}/.gemini/antigravity-cli/settings.json`
+  const agyScript = `${HOME}/.claude/themmey/agy-statusline.mjs`
+  const agyColors = `${HOME}/.claude/themmey/agy-colors.json`
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  await $.session.start(START)
+
+  // No agy settings.json yet: nothing written for agy.
+  const withoutAgy = await $.command.run({ ...RUN, args: nearby.slug })
+  expect(withoutAgy.text).not.toContain('agy')
+  expect(files.has(agyColors)).toBe(false)
+
+  // Public agy setup (no statusLine yet): copies script, writes colors and live theme, backs up and updates settings.json.
+  const oldAgy = JSON.stringify({ model: 'm' }, null, 2)
+  files.set(agySettings, oldAgy)
+  const first = await $.command.run({ ...RUN, args: pick.slug })
+  expect(first.text).toContain('agy status line')
+  expect(files.get(agyScript)).toBe('// bundled agy statusline\n')
+  expect(JSON.parse(files.get(agyColors)!)).toEqual(toAgyColors(pick))
+  expect(JSON.parse(files.get(LIVE_FILE)!)).toEqual(toLiveTheme(pick))
+  expect(JSON.parse(files.get(agySettings)!)).toEqual({
+    model: 'm',
+    statusLine: { type: 'command', command: `node "${agyScript}"`, enabled: true },
+  })
+  const agyBackups = () => [...files.keys()].filter(k => k.startsWith(norm(`${HOME}/.claude/backups/settings/agy/settings.json.`)))
+  expect(agyBackups()).toHaveLength(1)
+  expect(files.get(agyBackups()[0]!)).toBe(oldAgy)
+
+  // Custom statusLine (e.g. statusline-doki.exe): settings.json is untouched while both color files still update.
+  const customAgy = JSON.stringify({ statusLine: { type: 'command', command: `${HOME}/.gemini/antigravity-cli/statusline-doki.exe`, enabled: true } }, null, 2)
+  files.set(agySettings, customAgy)
+  const second = await $.command.run({ ...RUN, args: nearby.slug })
+  expect(second.text).toContain('agy status line colors')
+  expect(files.get(agySettings)).toBe(customAgy)
+  expect(agyBackups()).toHaveLength(1)
+  expect(JSON.parse(files.get(agyColors)!)).toEqual(toAgyColors(nearby))
+  expect(JSON.parse(files.get(LIVE_FILE)!)).toEqual(toLiveTheme(nearby))
+
+  // /theme follow: rewrites both ~/.claude/themes/themmey.json and agy-colors.json, and stays idempotent on later prompts.
+  files.set(SETTINGS, JSON.stringify({ theme: preferenceOf(ansi) }, null, 2))
+  await $.prompt.submit(typed('follow after /theme'))
+  expect(JSON.parse(files.get(LIVE_FILE)!)).toEqual(toLiveTheme(ansi))
+  expect(JSON.parse(files.get(agyColors)!)).toEqual(toAgyColors(ansi))
+  const before = backups(files)
+  await $.prompt.submit(typed('already in step'))
+  expect(backups(files)).toBe(before)
+
+  // Live try-on: resting on another dark card rewrites both themmey.json and agy-colors.json quietly.
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  await $.session.start(START)
+  await $.command.run({ ...RUN, args: '' })
+  const ui = await mount($)
+  await $.ui.scroll({ ...pane, offset: 1, by: 1, bodyRows: 30, contentRows: 40, pointer: { column: 4, row: 8 }, origin: person })
+  await clock.advance(500)
+  const tried = list[list.indexOf(ansi) + 1]!
+  expect(JSON.parse(files.get(LIVE_FILE)!)).toEqual(toLiveTheme(tried))
+  expect(JSON.parse(files.get(agyColors)!)).toEqual(toAgyColors(tried))
+  await ui.unmount()
+})
+
+test('starting on a light theme updates themmey.json and agy-colors.json on light try-on and asks before flipping dark', async ($, on) => {
+  const fromPlugin = (path: string) => !norm(path).startsWith(norm(HOME)) && norm(path).endsWith('\\agy-statusline\\statusline.mjs')
+  const { files, log } = world(on, {}, fromPlugin, path => (fromPlugin(path) ? '// bundled agy statusline\n' : undefined))
+  const clock = mock.clock(on)
+  const nextLight = list[list.indexOf(light) + 1]!
+  const agyColors = `${HOME}/.claude/themmey/agy-colors.json`
+  files.set(`${HOME}/.gemini/antigravity-cli/settings.json`, '{}')
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(light), null, 2) + '\n')
+
+  await $.session.start(START)
+  await $.command.run({ ...RUN, args: '' })
+  const ui = await mount($)
+  await $.ui.scroll({ ...pane, offset: 1, by: 1, bodyRows: 30, contentRows: 40, pointer: { column: 4, row: 8 }, origin: person })
+  await clock.advance(500)
+  expect(log.asked).toEqual([])
+  expect(JSON.parse(files.get(LIVE_FILE)!)).toEqual(toLiveTheme(nextLight))
+  expect(JSON.parse(files.get(agyColors)!)).toEqual(toAgyColors(nextLight))
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe(scheme(nextLight))
+
+  await ui.press({ key: 'card-' + nextLight.slug })
+  await clock.advance(1)
+  expect(log.asked).toEqual([])
+
+  // Flipping from light to dark asks first.
+  await $.command.run({ ...RUN, args: pick.slug })
+  expect(log.asked).toEqual([FLIP_QUESTION])
+  await ui.unmount()
 })

@@ -667,10 +667,16 @@ test('Warp and Orca recognize absolute POSIX paths', () => {
   expect(orcaCandidates('/usr/local/bin:/opt/homebrew/bin')).toEqual(['/usr/local/bin/orca', '/opt/homebrew/bin/orca'])
 })
 
-test('agy status line: colors come from the theme, and only Themmey own statusLine entry is written', async () => {
-  const colors = toAgyColors(dark)
-  expect(Object.keys(colors).sort()).toEqual(['autoAccept', 'claude', 'inactive', 'planMode', 'text', 'warning'])
-  for (const hex of Object.values(colors)) expect(hex).toMatch(/^#[0-9a-f]{6}$/i)
+test('agy status line: colors come from every theme, and only Themmey own statusLine entry is written', async () => {
+  for (const t of THEMES) {
+    const colors = toAgyColors(t)
+    const { overrides } = toClaudeTheme(t)
+    expect(Object.keys(colors).sort()).toEqual(['autoAccept', 'claude', 'inactive', 'planMode', 'text', 'warning'])
+    for (const [key, hex] of Object.entries(colors)) {
+      expect(hex, `${t.slug}.${key}`).toMatch(/^#[0-9a-f]{6}$/i)
+      expect(hex).toBe(overrides[key])
+    }
+  }
   const cmd = 'node "C:/u/.claude/themmey/agy-statusline.mjs"'
   // No statusLine yet: added, other keys kept.
   const added = JSON.parse(updateAgySettings('{"model":"m"}', cmd)!)
