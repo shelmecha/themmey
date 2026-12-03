@@ -4,6 +4,7 @@
 
 <p align="center">
   <b>Pick a pretty palette once and every app wears it.</b><br>
+  made by <a href="https://github.com/shelmecha">shelmecha</a><br>
   <a href="https://shelmecha.github.io/themmey/">Browse all 167 themes on the site ♥</a>
 </p>
 
