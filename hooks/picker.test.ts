@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { EngineInterface, On, UiKeyInput } from 'claude-code'
-import { FLIP_NO, FLIP_QUESTION, FLIP_YES, openPicker, pickerKey } from './register'
+import { FLIP_NO, FLIP_QUESTION, FLIP_YES, openPicker, pickerKey, TRY_ON_MS } from './register'
 import { DEFAULT_THEME, ordered, parseJsonc, preferenceOf, toAgyColors, toLiveTheme, toOrcaRequest, VSCODE_DARK_SCOPE } from './theme'
 
 const list = ordered()
@@ -279,12 +279,16 @@ test('moving tries each theme on in every app once it rests; Esc puts back the t
   await open($)
   const ui = await mount($)
   const wheel = () => $.ui.scroll({ ...pane, offset: 1, by: 1, bodyRows: 30, contentRows: 40, pointer: { column: 4, row: 8 }, origin: person })
+  const before = files.get(LIVE_FILE)
   await wheel()
   await clock.advance(100)
   await wheel()
-  // Only the theme the highlight rests on is tried on, quietly, in every app.
-  await clock.advance(500)
+  // Only the theme the highlight rests on is tried on, quietly, in every app: nothing changes while it moves.
+  await clock.advance(TRY_ON_MS - 1)
+  expect(files.get(LIVE_FILE)).toBe(before)
+  await clock.advance(1)
   const tried = list[list.indexOf(fallback) + 2]!
+  expect(TRY_ON_MS).toBeLessThanOrEqual(200)
   expect(JSON.parse(files.get(LIVE_FILE)!).name).toBe(liveName(tried))
   expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe(scheme(tried))
   expect(log.toasts).toEqual([])
@@ -646,6 +650,43 @@ test('a pick passes the palette through the Orca CLI with a one second limit', a
   expect(calls[0]!.timeoutMs).toBeLessThanOrEqual(1000)
 })
 
+test('a try-on does not wait for the Orca CLI, and a theme the highlight left is not sent to Orca', async ($, on) => {
+  const { files } = world(on, { ...ORCA_PATH, THEMMEY_ORCA_SYNC_DIR: ORCA_DIR })
+  files.set(ORCA_EXE, '')
+  files.set(`${ORCA_DIR}/orca-plugin.json`, '{}')
+  const clock = mock.clock(on)
+  const sent: unknown[] = []
+  const answers: (() => void)[] = []
+  // Orca's CLI answers only when the test lets it.
+  on('process.run', (_$, e) => new Promise(resolve => {
+    sent.push(JSON.parse(e.argv[7]!))
+    answers.push(() => resolve({ value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  }))
+  await open($)
+  const ui = await mount($)
+  const wheel = () => $.ui.scroll({ ...pane, offset: 1, by: 1, bodyRows: 30, contentRows: 40, pointer: { column: 4, row: 8 }, origin: person })
+  const at = (steps: number) => list[list.indexOf(fallback) + steps]!
+  for (const steps of [1, 2, 3]) {
+    await wheel()
+    await clock.advance(TRY_ON_MS)
+    // Each try-on shows in the other apps while Orca's first call still has no answer.
+    expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe(scheme(at(steps)))
+    expect(sent).toEqual([toOrcaRequest(at(1))])
+  }
+  // The person keeps the theme while Orca still works: the pick waits for Orca's answer.
+  const kept = $.command.run({ ...RUN, args: at(3).slug })
+  await clock.advance(1)
+  // Orca answers: it gets the theme the highlight rests on, not the one it passed over.
+  answers[0]!()
+  await clock.advance(1)
+  expect(sent).toEqual([toOrcaRequest(at(1)), toOrcaRequest(at(3))])
+  answers[1]!()
+  // The kept theme is the one the try-on sent: one call serves both.
+  expect((await kept).text).toContain('Orca terminal theme')
+  expect(sent).toHaveLength(2)
+  await ui.unmount()
+})
+
 test('no Orca, or no plugin folder: nothing is run; a failing Orca never stops the pick', async ($, on) => {
   const { files } = world(on, { ...ORCA_PATH, THEMMEY_ORCA_SYNC_DIR: ORCA_DIR })
   let runs = 0
@@ -845,7 +886,8 @@ test('a HOME-only macOS session syncs terminals, IDEs, and Orca and uses a POSIX
   expect(files.get(`${home}/.warp/themes/themmey-a.yaml`)).toContain(bg.toUpperCase())
   expect(files.get(`${home}/.warp/settings.toml`)).toContain(`path = "${home}/.warp/themes/themmey-a.yaml"`)
   for (const ide of ['Code', 'Cursor']) expectIde(files, `${support}/${ide}/User/settings.json`)
-  expect(ran.filter(argv => argv[0] === 'pkill')).toEqual([
+  // The apps are written together: the two reloads come in either order.
+  expect(ran.filter(argv => argv[0] === 'pkill').sort((a, b) => a[3]!.localeCompare(b[3]!))).toEqual([
     ['pkill', '-USR2', '-x', 'ghostty'], ['pkill', '-USR1', '-x', 'kitty'],
   ])
   expect(ran.some(argv => argv[0] === '/opt/homebrew/bin/orca')).toBe(true)
