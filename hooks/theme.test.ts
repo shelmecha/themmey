@@ -6,6 +6,10 @@ import {
   PROTECTED_TOKEN,
   DEFAULT_ACCENT,
   ROLE_CONTRAST,
+  SUBTLE_CONTRAST,
+  PANEL_MIN_STEP,
+  PANEL_STEP,
+  difference,
   TEXT_CONTRAST,
   THEMES,
   DEFAULT_THEME,
@@ -420,7 +424,7 @@ test('Herdr gets every UI color, the 16 terminal colors and the matching appeara
     const file = JSON.parse(toHerdrTheme(t))
     expect(file.ansi).toHaveLength(16)
     expect(file.colors.chrome).toBe(colors.chrome)
-    const panels = { chrome: 'sidebar', canvas: 'frame', border: 'border', hover: 'hover', input: 'input', popover: 'popup', raised: 'button' } as const
+    const panels = { canvas: 'frame', border: 'border', hover: 'hover', input: 'input', popover: 'popup', raised: 'button' } as const
     for (const [key, field] of Object.entries(panels)) {
       const hex = t.colors[field]
       if (hex) expect(colors[key]).toBe(hex.toLowerCase())
@@ -429,6 +433,49 @@ test('Herdr gets every UI color, the 16 terminal colors and the matching appeara
     expect(next).toMatchObject({ zoom: 1, theme: HERDR_THEME, appearance: t.dark ? 'dark' : 'light', colors })
   }
   expect(JSON.parse(updateHerdrSettings(undefined, fallback)).theme).toBe(HERDR_THEME)
+})
+
+test('Herdr shows a tab in every theme: bars stand apart from the background, and their rows and text stay clear', () => {
+  expect(difference('#1b1b1b', '#1b1b1b')).toBe(0)
+  expect(difference('#000000', '#0a0a0a')).toBeGreaterThanOrEqual(PANEL_MIN_STEP)
+  expect(difference('#3a141d', '#37131b')).toBeLessThan(PANEL_MIN_STEP)
+  let shaded = 0
+  for (const t of THEMES) {
+    const colors = toHerdrColors(t)
+    const own = (t.colors.sidebar ?? t.colors.widget).toLowerCase()
+    const step = difference(colors.background!, colors.chrome!)
+    // A palette bar color that shows stays; one that does not gives way to a shade of the background.
+    if (difference(colors.background!, own) >= PANEL_MIN_STEP) expect(colors.chrome).toBe(own)
+    else {
+      shaded++
+      expect(step).toBeGreaterThanOrEqual(PANEL_STEP)
+      expect(step).toBeLessThanOrEqual(PANEL_STEP * 3)
+    }
+    expect(step).toBeGreaterThanOrEqual(PANEL_MIN_STEP)
+    expect(toHerdrTuiColors(t).sidebar_bg).toBe(colors.chrome)
+    for (const row of ['hover', 'border'] as const) expect(difference(colors.chrome!, colors[row]!)).toBeGreaterThanOrEqual(PANEL_MIN_STEP)
+    for (const on of [colors.background!, colors.chrome!]) {
+      expect(contrast(on, colors.muted!)).toBeGreaterThanOrEqual(ROLE_CONTRAST)
+      expect(contrast(on, colors.dim!)).toBeGreaterThanOrEqual(SUBTLE_CONTRAST)
+    }
+  }
+  // The palettes whose sidebar is the background color: about half of the pack.
+  expect(shaded).toBe(87)
+  const cherry = toHerdrColors(THEMES.find(t => t.slug === 'cherry-jam')!)
+  expect([cherry.background, cherry.chrome]).toEqual(['#1b1b1b', '#121212'])
+  // Too near black to shade: the bar goes lighter.
+  const blackCherry = toHerdrColors(THEMES.find(t => t.slug === 'black-cherry')!)
+  expect(luminance(blackCherry.chrome!)).toBeGreaterThan(luminance(blackCherry.background!))
+  expect(toHerdrColors(THEMES.find(t => t.slug === 'amoled')!).chrome).toBe('#0a0a0a')
+})
+
+test('readableOn takes the direction it is given on a mid-tone background', () => {
+  // Orange Jam's shaded bar is just under mid luminance; its text must still go darker, as on the light background.
+  const orange = THEMES.find(t => t.slug === 'orange-jam')!
+  const colors = toHerdrColors(orange)
+  expect(luminance(colors.chrome!)).toBeLessThan(0.5)
+  expect(luminance(colors.muted!)).toBeLessThan(luminance(colors.chrome!))
+  expect(readableOn('#f09d6b', '#733d2c', 4.5, false)).not.toBe('#ffffff')
 })
 
 test('the Herdr terminal config is valid and readable for every theme, and rewriting it twice changes nothing', () => {

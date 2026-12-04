@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Antigravity CLI (agy): a Themmey status line (mode, model, context and the `/rename` title in the theme's accent), recolored on every pick. It is set up only when agy's `settings.json` exists, and a status line you set yourself is left alone.
+- Herdr: the tab bar and sidebar always stand apart from the background, so the active tab shows as a tab in every theme. 87 of the 167 themes gave Herdr one flat color; those now get a slightly deeper bar, and the dim text stays readable on it. A palette that already sets its own bar color keeps it.
+- Picker: a try-on shows about three times sooner. The wait before it starts is 150 ms (it was 500 ms), the apps are written together and not one after the other, and a try-on no longer waits for Orca's CLI.
 
 ## 0.2.0
 

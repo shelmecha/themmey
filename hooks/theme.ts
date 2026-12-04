@@ -66,14 +66,33 @@ export function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05)
 }
 
+/** CIELAB color difference (ΔE 1976) between two #rrggbb colors. It counts hue as well as lightness; an eye sees a step from about 2.3. */
+export function difference(a: string, b: string): number {
+  const lab = (hex: string) => {
+    const [r, g, bl] = parse(hex).map(v => {
+      const s = v / 255
+      return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+    }) as Rgb
+    const f = (t: number) => (t > 216 / 24389 ? Math.cbrt(t) : ((24389 / 27) * t + 16) / 116)
+    const x = f((0.4124 * r + 0.3576 * g + 0.1805 * bl) / 0.95047)
+    const y = f(0.2126 * r + 0.7152 * g + 0.0722 * bl)
+    const z = f((0.0193 * r + 0.1192 * g + 0.9505 * bl) / 1.08883)
+    return [116 * y - 16, 500 * (x - y), 200 * (y - z)] as const
+  }
+  const A = lab(a)
+  const B = lab(b)
+  return Math.hypot(A[0] - B[0], A[1] - B[1], A[2] - B[2])
+}
+
 export const SUBTLE_CONTRAST = 2.5
 export const TEXT_CONTRAST = 7
 export const ROLE_CONTRAST = 4.5
 export const LIGHT_SUBTLE_CONTRAST = 3.5
 
-/** `color` darkened (light `bg`) or lightened (dark `bg`) in 1% steps until it reaches `min`; unchanged if it already does. */
-export function readableOn(bg: string, color: string, min: number): string {
-  const step = luminance(bg) < 0.5 ? 0.01 : -0.01
+/** `color` darkened (light `bg`) or lightened (dark `bg`) in 1% steps until it reaches `min`; unchanged if it already does.
+ *  `lighten` sets the direction for a `bg` near the middle, where its own luminance does not tell the theme's. */
+export function readableOn(bg: string, color: string, min: number, lighten = luminance(bg) < 0.5): string {
+  const step = lighten ? 0.01 : -0.01
   for (let i = 0; i <= 100; i++) {
     const c = i === 0 ? color : lightness(color, step * i)
     if (contrast(bg, c) >= min) return c
@@ -279,6 +298,32 @@ export function toWarpTheme(theme: Theme): string {
 // UI color to settings.json "colors": those apply on top of any theme, live, for terminals and panels alike.
 export const HERDR_THEME = 'themmey'
 
+// Herdr draws the active tab and each terminal card in "background" on bars and sidebars in "chrome": with the two
+// alike, a tab has no edge. PANEL_MIN_STEP is the least difference (CIELAB ΔE) that shows the edge; a palette color
+// at or above it stays. PANEL_STEP is the difference themmey makes when the palette has none.
+export const PANEL_MIN_STEP = 2.5
+export const PANEL_STEP = 4
+
+/** The bar and sidebar color: the palette's own when it stands apart from the background; else the background shaded
+ *  toward black, or toward the text color when the background is too near black to shade. A shade stays clear of
+ *  the `rows` colors (hover, selection, border, button) drawn on it, when one such shade exists. */
+export function panelChrome(theme: Theme, rows: readonly string[] = []): string {
+  const c = theme.colors
+  const own = c.sidebar ?? c.widget
+  if (difference(c.bg, own) >= PANEL_MIN_STEP) return own
+  for (const clear of [rows, []]) {
+    for (const to of ['#000000', c.fg]) {
+      for (let i = 1; i <= 100; i++) {
+        const shade = mix(c.bg, to, i / 100)
+        if (difference(c.bg, shade) < PANEL_STEP) continue
+        if (difference(c.bg, shade) > PANEL_STEP * 3) break
+        if (clear.every(row => difference(shade, row) >= PANEL_MIN_STEP)) return shade
+      }
+    }
+  }
+  return own
+}
+
 /** Every Herdr UI color by its theme name, from the same colors as the Windows Terminal scheme. */
 export function toHerdrColors(theme: Theme): Record<string, string> {
   const c = theme.colors
@@ -286,21 +331,27 @@ export function toHerdrColors(theme: Theme): Record<string, string> {
   const lc = (hex: string) => hex.toLowerCase()
   const step = (delta: number) => lc(lightness(c.bg, theme.dark ? delta : -delta))
   const ansi = ['black', 'red', 'green', 'yellow', 'blue', 'purple', 'cyan', 'white']
+  // Use the palette's panel colors when supplied, with background tints as fallbacks.
+  const raised = lc(c.button ?? step(0.05))
+  const hover = lc(c.hover ?? step(0.07))
+  const border = lc(c.border ?? step(0.1))
+  const chrome = panelChrome(theme, [hover, c.selection, border, raised])
+  // Tab names and sidebar text sit on chrome, terminal-side text on the background: readable on both.
+  const ink = (color: string, min: number) => readableOn(chrome, readableOn(c.bg, color, min, theme.dark), min, theme.dark)
   const colors: Record<string, string> = {
     background: lc(c.bg),
     surface: lc(c.bg),
-    // Use the palette's panel colors when supplied, with background tints as fallbacks.
     canvas: lc(c.frame ?? lightness(c.bg, -0.02)),
-    chrome: lc(c.sidebar ?? c.widget),
+    chrome: lc(chrome),
     popover: lc(c.popup ?? step(0.03)),
-    raised: lc(c.button ?? step(0.05)),
-    hover: lc(c.hover ?? step(0.07)),
+    raised,
+    hover,
     selected: lc(c.selection),
-    border: lc(c.border ?? step(0.1)),
+    border,
     input: lc(c.input ?? step(0.03)),
     foreground: lc(c.fg),
-    muted: lc(readableOn(c.bg, c.muted, ROLE_CONTRAST)),
-    dim: lc(readableOn(c.bg, c.subtle, SUBTLE_CONTRAST)),
+    muted: lc(ink(c.muted, ROLE_CONTRAST)),
+    dim: lc(ink(c.subtle, SUBTLE_CONTRAST)),
     accent: lc(c.accent),
     accent_foreground: contrast(c.accent, '#ffffff') >= contrast(c.accent, '#000000') ? '#ffffff' : '#000000',
     solid: lc(c.fg),

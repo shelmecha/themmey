@@ -134,7 +134,8 @@ async function matches($: EngineInterface, section: Tab, text: string) {
 
 // Live try-on: every app follows the highlight once it rests, Enter keeps it and Esc puts back the theme
 // the picker opened on. Module values: a reload mid-pick only forgets the undo, the files stay consistent.
-const TRY_ON_MS = 500
+// The rest is long enough to pass over a held arrow key or a turning wheel, and short enough to feel at once.
+export const TRY_ON_MS = 150
 let tryOn = 0 // bumped by each highlight change; a waiting try-on runs only while it is still the latest
 let opened = '' // the slug the picker opened on, for Esc
 let applying: Promise<unknown> = Promise.resolve() // applies run one at a time
@@ -444,43 +445,23 @@ async function applyOutsideAsked($: EngineInterface, root: string, theme: Theme,
     if (answer !== FLIP_YES) return ['terminals kept their colors']
   }
   await update($, outside, () => theme.slug)
-  return applyOutside($, root, theme)
+  return applyOutside($, root, theme, !quiet)
 }
 
-/** What Claude Code's own theme setting does not reach: the Windows Terminal scheme and the accent file. */
-async function applyOutside($: EngineInterface, root: string, theme: Theme): Promise<string[]> {
-  const notes: string[] = []
-  // 3. Windows Terminal: the scheme, set on the profile of the tab Claude Code runs in.
+/**
+ * What Claude Code's own theme setting does not reach: every terminal and editor, the accent file and the status
+ * lines. No two apps share a file, so the apps are written together: a pick costs the time of the slowest one, not
+ * the sum. The notes keep the order of the list. wait: false is a try-on, which does not wait for Orca's CLI.
+ */
+async function applyOutside($: EngineInterface, root: string, theme: Theme, wait = true): Promise<string[]> {
   const local = fsPath((await $.env.get('LOCALAPPDATA')) || '')
-  let wtPath = ''
-  let wt: string | undefined
-  for (const candidate of local ? WT_SETTINGS : []) {
-    wt = await readOr($, `${local}/${candidate}`)
-    if (wt !== undefined) {
-      wtPath = `${local}/${candidate}`
-      break
-    }
-  }
-  if (wt !== undefined) {
-    try {
-      const next = updateWtSettings(wt, toWtScheme(theme), await $.env.get('WT_PROFILE_ID'))
-      await backup($, root, 'wtSettings', 'wt-settings.json', wt)
-      await $.fs.write(wtPath, next)
-      notes.push('Windows Terminal scheme')
-    } catch (error) {
-      notes.push(`Windows Terminal skipped (${String(error).slice(0, 80)})`)
-    }
-  } else {
-    notes.push('Windows Terminal not found, skipped')
-  }
-
-
   const appData = fsPath((await $.env.get('APPDATA')) || '')
   const xdgConfig = fsPath((await $.env.get('XDG_CONFIG_HOME')) || `${root}/.config`)
   const xdgData = fsPath((await $.env.get('XDG_DATA_HOME')) || `${root}/.local/share`)
   const appSupport = `${root}/Library/Application Support`
 
-  const attempt = async (label: string, sync: () => Promise<void>) => {
+  type Notes = string[]
+  const attempt = async (notes: Notes, label: string, sync: () => Promise<void>) => {
     try {
       await sync()
     } catch (error) {
@@ -503,69 +484,108 @@ async function applyOutside($: EngineInterface, root: string, theme: Theme): Pro
     }
   }
 
-  const ideRoots = [appData || xdgConfig]
-  await attempt('VS Code-family macOS discovery', async () => {
-    if (await $.fs.exists(appSupport)) ideRoots.push(appSupport)
-  })
-  for (const ide of VSCODE_IDES) {
-    for (const base of new Set(ideRoots)) {
-      await attempt(ide.label, async () => {
-        const dir = `${base}/${ide.dir}/User`
-        const path = `${dir}/settings.json`
-        const old = await readConfig(path)
-        if (old === undefined && !(await $.fs.exists(dir))) return
-        const next = updateVscodeSettings(old, theme)
-        if (next !== old) await writeConfig(path, 'vscodeSettings', `${ide.slug}-settings.json`, old, next)
-        notes.push(`${ide.label} theme`)
-      })
+  // 3. Windows Terminal: the scheme, set on the profile of the tab Claude Code runs in.
+  const windowsTerminal = async (notes: Notes) => {
+    let wtPath = ''
+    let wt: string | undefined
+    for (const candidate of local ? WT_SETTINGS : []) {
+      wt = await readOr($, `${local}/${candidate}`)
+      if (wt !== undefined) {
+        wtPath = `${local}/${candidate}`
+        break
+      }
+    }
+    if (wt === undefined) {
+      notes.push('Windows Terminal not found, skipped')
+      return
+    }
+    try {
+      const next = updateWtSettings(wt, toWtScheme(theme), await $.env.get('WT_PROFILE_ID'))
+      await backup($, root, 'wtSettings', 'wt-settings.json', wt)
+      await $.fs.write(wtPath, next)
+      notes.push('Windows Terminal scheme')
+    } catch (error) {
+      notes.push(`Windows Terminal skipped (${String(error).slice(0, 80)})`)
     }
   }
 
-  // Warp watches settings.toml, so switch between two files on each pick.
-  const syncWarp = async (dir: string, tomlPath: string, absolute: boolean) => {
-    const old = await readConfig(tomlPath)
-    const file = nextWarpFile(old)
-    const path = `${dir}/${file}`
-    await $.fs.write(path, toWarpTheme(theme))
-    await writeConfig(tomlPath, 'warpTheme', 'settings.toml', old, updateWarpSettings(old, absolute ? path : file, warpThemeName(theme)))
-    notes.push('Warp theme')
-  }
-  if (appData) {
-    await attempt('Warp', async () => {
-      const dir = `${appData}/warp/Warp`
-      if (local && await $.fs.exists(dir)) await syncWarp(`${dir}/data/themes`, `${local}/warp/Warp/config/settings.toml`, false)
+  // The VS Code family. One editor's folders are written in turn: their backups share a name.
+  const ideRoots = [appData || xdgConfig]
+  const ides = async (notes: Notes) => {
+    await attempt(notes, 'VS Code-family macOS discovery', async () => {
+      if (await $.fs.exists(appSupport)) ideRoots.push(appSupport)
     })
-  } else {
-    await attempt('Warp', async () => {
+    const each = VSCODE_IDES.map(async ide => {
+      const mine: Notes = []
+      for (const base of new Set(ideRoots)) {
+        await attempt(mine, ide.label, async () => {
+          const dir = `${base}/${ide.dir}/User`
+          const path = `${dir}/settings.json`
+          const old = await readConfig(path)
+          if (old === undefined && !(await $.fs.exists(dir))) return
+          const next = updateVscodeSettings(old, theme)
+          if (next !== old) await writeConfig(path, 'vscodeSettings', `${ide.slug}-settings.json`, old, next)
+          mine.push(`${ide.label} theme`)
+        })
+      }
+      return mine
+    })
+    notes.push(...(await allDone(each)).flat())
+  }
+
+  // Warp watches settings.toml, so switch between two files on each pick.
+  const warp = async (notes: Notes) => {
+    const syncWarp = async (dir: string, tomlPath: string, absolute: boolean) => {
+      const old = await readConfig(tomlPath)
+      const file = nextWarpFile(old)
+      const path = `${dir}/${file}`
+      await $.fs.write(path, toWarpTheme(theme))
+      await writeConfig(tomlPath, 'warpTheme', 'settings.toml', old, updateWarpSettings(old, absolute ? path : file, warpThemeName(theme)))
+      notes.push('Warp theme')
+    }
+    if (appData) {
+      await attempt(notes, 'Warp', async () => {
+        const dir = `${appData}/warp/Warp`
+        if (local && await $.fs.exists(dir)) await syncWarp(`${dir}/data/themes`, `${local}/warp/Warp/config/settings.toml`, false)
+      })
+      return
+    }
+    await attempt(notes, 'Warp', async () => {
       const dir = `${root}/.warp`
       if (await $.fs.exists(dir)) await syncWarp(`${dir}/themes`, `${dir}/settings.toml`, true)
     })
-    await attempt('Warp', async () => {
+    await attempt(notes, 'Warp', async () => {
       const config = `${xdgConfig}/warp-terminal`
       const data = `${xdgData}/warp-terminal`
       if (await $.fs.exists(config) || await $.fs.exists(data)) {
         await syncWarp(`${data}/themes`, `${config}/settings.toml`, true)
       }
     })
+  }
 
-    let ghostty = false
+  // Ghostty, Kitty and iTerm2: macOS and Linux only.
+  const ghostty = async (notes: Notes) => {
+    if (appData) return
+    let found = false
     for (const dir of new Set([`${xdgConfig}/ghostty`, `${appSupport}/com.mitchellh.ghostty`])) {
-      await attempt('Ghostty', async () => {
+      await attempt(notes, 'Ghostty', async () => {
         const path = `${dir}/config`
         const old = await readConfig(path)
         if (old === undefined && !(await $.fs.exists(dir))) return
         await $.fs.write(`${dir}/themes/${GHOSTTY_THEME}`, toGhosttyTheme(theme))
         const next = updateGhosttyConfig(old)
         if (next !== old) await writeConfig(path, 'ghosttyConfig', 'config', old, next)
-        ghostty = true
+        found = true
       })
     }
-    if (ghostty) {
+    if (found) {
       await reload('-USR2', 'ghostty')
       notes.push('Ghostty theme')
     }
-
-    await attempt('Kitty', async () => {
+  }
+  const kitty = async (notes: Notes) => {
+    if (appData) return
+    await attempt(notes, 'Kitty', async () => {
       const dir = fsPath((await $.env.get('KITTY_CONFIG_DIRECTORY')) || `${xdgConfig}/kitty`)
       const path = `${dir}/kitty.conf`
       const old = await readConfig(path)
@@ -576,8 +596,10 @@ async function applyOutside($: EngineInterface, root: string, theme: Theme): Pro
       await reload('-USR1', 'kitty')
       notes.push('Kitty theme')
     })
-
-    await attempt('iTerm2', async () => {
+  }
+  const iterm = async (notes: Notes) => {
+    if (appData) return
+    await attempt(notes, 'iTerm2', async () => {
       const dir = `${appSupport}/iTerm2`
       if (!(await $.fs.exists(dir))) return
       const path = `${dir}/DynamicProfiles/themmey.json`
@@ -586,75 +608,104 @@ async function applyOutside($: EngineInterface, root: string, theme: Theme): Pro
     })
   }
 
-  await attempt('Alacritty', async () => {
-    const dir = `${appData || xdgConfig}/alacritty`
-    const path = `${dir}/alacritty.toml`
-    const old = await readConfig(path)
-    if (old === undefined && (!(await $.fs.exists(dir)) || await $.fs.exists(`${dir}/alacritty.yml`))) return
-    const importPath = `${dir}/${ALACRITTY_THEME_FILE}`
-    const next = updateAlacrittyConfig(old, importPath)
-    await $.fs.write(importPath, toAlacrittyTheme(theme))
-    // Rewrite the config to trigger the watcher even when its import is already set.
-    await writeConfig(path, 'alacrittyConfig', 'alacritty.toml', old, next)
-    notes.push('Alacritty theme')
-  })
-
-  // Herdr's settings colors apply even when the theme menu overrides the theme name.
-  for (const dir of new Set([`${root}/.config/herdr-app`, `${xdgConfig}/herdr-app`])) {
-    await attempt('Herdr', async () => {
-      if (!(await $.fs.exists(dir))) return
-      const path = `${dir}/settings.json`
+  const alacritty = async (notes: Notes) => {
+    await attempt(notes, 'Alacritty', async () => {
+      const dir = `${appData || xdgConfig}/alacritty`
+      const path = `${dir}/alacritty.toml`
       const old = await readConfig(path)
-      const next = updateHerdrSettings(old, theme)
-      await $.fs.write(`${dir}/themes/${HERDR_THEME}.json`, toHerdrTheme(theme))
-      await writeConfig(path, 'herdrSettings', 'settings.json', old, next)
-      notes.push('Herdr theme')
+      if (old === undefined && (!(await $.fs.exists(dir)) || await $.fs.exists(`${dir}/alacritty.yml`))) return
+      const importPath = `${dir}/${ALACRITTY_THEME_FILE}`
+      const next = updateAlacrittyConfig(old, importPath)
+      await $.fs.write(importPath, toAlacrittyTheme(theme))
+      // Rewrite the config to trigger the watcher even when its import is already set.
+      await writeConfig(path, 'alacrittyConfig', 'alacritty.toml', old, next)
+      notes.push('Alacritty theme')
     })
   }
 
-  // Herdr's running terminal server reads the new colors on config reload.
-  try {
-    const dir = `${appData || xdgConfig}/herdr`
-    if (await $.fs.exists(dir)) {
-      const path = `${dir}/config.toml`
-      const toml = await readOr($, path)
-      if (toml !== undefined) await backup($, root, 'herdrTuiConfig', 'config.toml', toml)
-      await $.fs.write(path, updateHerdrTuiConfig(toml, theme))
-      // Herdr does not watch config.toml: ask the running server to read it again. No server, no harm.
-      let reloaded = false
-      try {
-        const exe = local ? `${local}/Programs/herdr/herdr.exe` : undefined
-        const cli = exe && (await $.fs.exists(exe)) ? exe : 'herdr'
-        reloaded = (await $.process.run([cli, 'server', 'reload-config'], { timeoutMs: HERDR_WAIT_MS })).exitCode === 0
-      } catch {
-        reloaded = false
-      }
-      notes.push(reloaded ? 'Herdr terminal theme' : 'Herdr terminal theme (shows at its next start)')
+  // Herdr's settings colors apply even when the theme menu overrides the theme name.
+  const herdr = async (notes: Notes) => {
+    for (const dir of new Set([`${root}/.config/herdr-app`, `${xdgConfig}/herdr-app`])) {
+      await attempt(notes, 'Herdr', async () => {
+        if (!(await $.fs.exists(dir))) return
+        const path = `${dir}/settings.json`
+        const old = await readConfig(path)
+        const next = updateHerdrSettings(old, theme)
+        await $.fs.write(`${dir}/themes/${HERDR_THEME}.json`, toHerdrTheme(theme))
+        await writeConfig(path, 'herdrSettings', 'settings.json', old, next)
+        notes.push('Herdr theme')
+      })
     }
-  } catch (error) {
-    notes.push(`Herdr terminal skipped (${String(error).slice(0, 80)})`)
+  }
+
+  // Herdr's running terminal server reads the new colors on config reload.
+  const herdrTerminal = async (notes: Notes) => {
+    try {
+      const dir = `${appData || xdgConfig}/herdr`
+      if (await $.fs.exists(dir)) {
+        const path = `${dir}/config.toml`
+        const toml = await readOr($, path)
+        if (toml !== undefined) await backup($, root, 'herdrTuiConfig', 'config.toml', toml)
+        await $.fs.write(path, updateHerdrTuiConfig(toml, theme))
+        // Herdr does not watch config.toml: ask the running server to read it again. No server, no harm.
+        let reloaded = false
+        try {
+          const exe = local ? `${local}/Programs/herdr/herdr.exe` : undefined
+          const cli = exe && (await $.fs.exists(exe)) ? exe : 'herdr'
+          reloaded = (await $.process.run([cli, 'server', 'reload-config'], { timeoutMs: HERDR_WAIT_MS })).exitCode === 0
+        } catch {
+          reloaded = false
+        }
+        notes.push(reloaded ? 'Herdr terminal theme' : 'Herdr terminal theme (shows at its next start)')
+      }
+    } catch (error) {
+      notes.push(`Herdr terminal skipped (${String(error).slice(0, 80)})`)
+    }
   }
 
   // 3c. Orca: sends the palette to the bundled worker. Skipped unless Orca and the plugin folder are there.
-  notes.push(...(await syncOrca($, theme)))
+  const orca = async (notes: Notes) => {
+    const sent = queueOrca($, theme)
+    if (wait) notes.push(...(await sent))
+  }
 
   // 4. The accent other mods draw with. Written only when ~/.claude/mods already exists, so a
   // person without local mods gets no extra folder.
-  try {
-    if (await $.fs.exists(`${root}/.claude/mods`)) {
-      await $.fs.write(`${root}/.claude/mods/theme-accent.json`, JSON.stringify(toAccent(theme), null, 2) + '\n')
-      notes.push('accent file')
+  const accent = async (notes: Notes) => {
+    try {
+      if (await $.fs.exists(`${root}/.claude/mods`)) {
+        await $.fs.write(`${root}/.claude/mods/theme-accent.json`, JSON.stringify(toAccent(theme), null, 2) + '\n')
+        notes.push('accent file')
+      }
+    } catch (error) {
+      notes.push(`accent file skipped (${String(error).slice(0, 80)})`)
     }
-  } catch (error) {
-    notes.push(`accent file skipped (${String(error).slice(0, 80)})`)
   }
 
   // 5. The status line: a new `--theme` argument makes every open session run it again with the new accent.
-  notes.push(...(await redrawStatusLine($, root, theme)))
+  const statusLine = async (notes: Notes) => void notes.push(...(await redrawStatusLine($, root, theme)))
 
   // 6. The Antigravity CLI (agy) status line: its colors, and its settings.json entry when agy is installed.
-  notes.push(...(await syncAgy($, root, theme)))
-  return notes
+  const agy = async (notes: Notes) => void notes.push(...(await syncAgy($, root, theme)))
+
+  const apps = [windowsTerminal, ides, warp, ghostty, kitty, iterm, alacritty, herdr, herdrTerminal, orca, accent, statusLine, agy]
+  const written = await allDone(apps.map(async app => {
+    const notes: Notes = []
+    await app(notes)
+    return notes
+  }))
+  return written.flat()
+}
+
+/** Waits for every one, then fails with the first failure: no write is still on its way when the pick ends. */
+async function allDone<T>(work: Promise<T>[]): Promise<T[]> {
+  const done = await Promise.allSettled(work)
+  const values: T[] = []
+  for (const one of done) {
+    if (one.status === 'rejected') throw one.reason
+    values.push(one.value)
+  }
+  return values
 }
 
 /** Orca's CLI: an explicit override, a PATH entry, or the macOS app bundle. */
@@ -717,6 +768,33 @@ async function syncOrca($: EngineInterface, theme: Theme): Promise<string[]> {
   } catch (error) {
     return [`Orca skipped (${String(error).slice(0, 80)})`]
   }
+}
+
+// Orca's CLI takes 0.3 to 1 second for each call. One call runs at a time, and a theme that a later one replaced
+// while it waited is not sent: a try-on sends its theme here and goes on, a kept theme waits for the answer.
+let orcaWanted: Theme | undefined // the last theme asked for
+let orcaSent: Theme | undefined // the theme of the call that runs now or ran last
+let orcaWaiting = 0 // calls that wait or run
+let orcaCalls: Promise<string[]> = Promise.resolve([])
+
+function queueOrca($: EngineInterface, theme: Theme): Promise<string[]> {
+  // Asked while an earlier call still waits or runs: when that call sent this theme, its answer serves both.
+  const repeat = orcaWaiting > 0
+  orcaWanted = theme
+  orcaWaiting++
+  orcaCalls = orcaCalls.then(async last => {
+    try {
+      if (orcaWanted !== theme || (repeat && orcaSent === theme)) return last
+      orcaSent = theme
+      return await syncOrca($, theme)
+    } catch {
+      // No failure stops the calls that come after this one.
+      return ['Orca skipped']
+    } finally {
+      orcaWaiting--
+    }
+  })
+  return orcaCalls
 }
 
 /**
