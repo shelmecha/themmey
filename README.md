@@ -4,17 +4,31 @@
 
 <p align="center">
   <b>Pick a pretty palette once and every app wears it.</b><br>
-  made by <a href="https://github.com/shelmecha">shelmecha</a><br>
-  <a href="https://shelmecha.github.io/themmey/">Browse all 167 themes on the site ♥</a>
+  made by <a href="https://github.com/shelmecha">shelmecha</a>
 </p>
 
 <p align="center">
-  <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-e594bf?style=for-the-badge&labelColor=2b252b">
-  <img alt="167 themes" src="https://img.shields.io/badge/themes-167-9b6bdf?style=for-the-badge&labelColor=2b252b">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-e594bf?style=for-the-badge&labelColor=2b252b"></a>
+  <a href="https://shelmecha.github.io/themmey/"><img alt="167 themes" src="https://img.shields.io/badge/themes-167-9b6bdf?style=for-the-badge&labelColor=2b252b"></a>
+  <a href="#install"><img alt="Claude Code plugin" src="https://img.shields.io/badge/Claude%20Code-plugin-efa554?style=for-the-badge&labelColor=2b252b"></a>
   <img alt="Windows · macOS · Linux" src="https://img.shields.io/badge/platform-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-cbb1c5?style=for-the-badge&labelColor=2b252b">
 </p>
 
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#use">Use</a> ·
+  <a href="#what-a-pick-changes">What a pick changes</a> ·
+  <a href="#setup-notes">Setup notes</a> ·
+  <a href="https://shelmecha.github.io/themmey/">Browse the themes ♥</a>
+</p>
+
 Themmey is a theme picker for Claude Code on Windows, macOS, and Linux. Browse 167 palettes as color cards in three tabs, **DARK**, **LIGHT** and **♥ favorites**, and preview each one before applying it. One pick can recolor Claude Code, your IDE, and your terminal together.
+
+<p align="center">
+  <a href="https://shelmecha.github.io/themmey/">
+    <img src="assets/gallery.png" alt="The Themmey theme gallery: every palette as a card with its /themmey command" width="100%">
+  </a>
+</p>
 
 ## Install
 
@@ -27,23 +41,51 @@ In Claude Code, run these commands and restart Claude Code.
 
 ## Use
 
-Type `/themmey` to open the picker. Tab (and Shift+Tab) switches between DARK, LIGHT and ♥ favorites, ↑ and ↓ choose a theme and every app tries it on as you go, Enter or a mouse click keeps it, and Esc puts back the theme you had. Press `r` for a random theme, `f` to add or remove a favorite, and `/` to search by name (Esc clears the search). The picker glyphs use a Windows, macOS, and Linux terminal font allowlist. Type `/themmey <name>` to apply a theme directly.
+Type `/themmey` to open the picker.
+
+| Key | What it does |
+|---|---|
+| `Tab` / `Shift+Tab` | Switch between DARK, LIGHT and ♥ favorites |
+| `↑` / `↓` | Choose a theme. Every app tries it on as you go |
+| `Enter` or a mouse click | Keep the theme |
+| `Esc` | Put back the theme you had |
+| `r` | Pick a random theme |
+| `f` | Add or remove a favorite |
+| `/` | Search by name (`Esc` clears the search) |
+
+Type `/themmey <name>` to apply a theme directly.
 
 The terminals are shared by every Claude Code window, and each window keeps its colors until it restarts. So a pick that turns the terminals from dark to light (or back) asks first, and a try-on leaves them as they are.
 
+The picker glyphs use a Windows, macOS, and Linux terminal font allowlist.
+
+## What a pick changes
+
 A pick updates the configured apps on your machine.
 
-- **Claude Code:** On your first pick, select **Themmey &lt;theme&gt; (picker)** in `/theme` once. If Themmey asks for a restart, restart Claude Code once.
-- **IDEs:** VS Code, VS Code Insiders, VSCodium, Cursor, Windsurf, Antigravity IDE, and Antigravity. Colors apply to **Default Dark Modern / Dark Modern** or **Default Light Modern / Light Modern**. Switch to a different IDE theme to use that theme's own colors. Themmey preserves `//` comments in `settings.json` outside its three managed values.
-- **Terminals:** Windows Terminal (the active profile or the default profile), Ghostty, Kitty, Alacritty, iTerm2, Warp, Herdr, and Orca. Windows Terminal settings containing `//` comments are skipped.
+| App | What happens |
+|---|---|
+| **Claude Code** | On your first pick, select **Themmey &lt;theme&gt; (picker)** in `/theme` once. If Themmey asks for a restart, restart Claude Code once. |
+| **IDEs** | VS Code, VS Code Insiders, VSCodium, Cursor, Windsurf, Antigravity IDE, and Antigravity. Colors apply to **Default Dark Modern / Dark Modern** or **Default Light Modern / Light Modern**. Switch to a different IDE theme to use that theme's own colors. Themmey preserves `//` comments in `settings.json` outside its three managed values. |
+| **Terminals** | Windows Terminal (the active profile or the default profile), Ghostty, Kitty, Alacritty, iTerm2, Warp, Herdr, and Orca. Windows Terminal settings containing `//` comments are skipped. |
 
 Themmey also styles short reply labels and headings such as `FYI:` and `Done`.
 
-## iTerm2 setup (macOS)
+## Setup notes
+
+<details>
+<summary><b>iTerm2 (macOS)</b></summary>
+
+<br>
 
 Pick a theme once, then select **Themmey** in **Settings → Profiles → Other Actions → Set as Default**. Subsequent picks update the dynamic profile live.
 
-## Orca setup
+</details>
+
+<details>
+<summary><b>Orca</b></summary>
+
+<br>
 
 Use Orca 1.4.251 or later.
 
@@ -58,7 +100,12 @@ To load from a shell, run `orca plugin dev load "$env:USERPROFILE/.claude/themme
 
 Themmey finds `orca.exe` or `orca` on your `PATH` and also checks the standard macOS app bundle. Set `ORCA_CLI` to specify the executable and `THEMMEY_ORCA_SYNC_DIR` to use your own copy of the worker.
 
-## Uninstall
+</details>
+
+<details>
+<summary><b>Uninstall</b></summary>
+
+<br>
 
 Choose your preferred theme in each app, then run `/plugin uninstall themmey@themmey` in Claude Code. If you loaded the Orca worker, remove it from **Settings → Plugins → Development folders** and delete `~/.claude/themmey`.
 
@@ -67,6 +114,8 @@ Choose your preferred theme in each app, then run `/plugin uninstall themmey@the
 - Remove `themmey*.json` from `~/.claude/themes`, the **Themmey** schemes from Windows Terminal, the two Themmey YAML files from Warp, and `themmey.json` from the Herdr app's themes folder. Use the Herdr settings backups to restore earlier color overrides and terminal theme tables.
 
 Backups of settings changed by the picker are under `~/.claude/backups`.
+
+</details>
 
 ## Development
 
@@ -83,6 +132,8 @@ The showcase site is the static page in `docs/`. Its theme data, `docs/data.js`,
 ```powershell
 node scripts/build-site-data.mjs
 ```
+
+## Credits
 
 Palette credits: [CREDITS.md](CREDITS.md)
 
