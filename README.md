@@ -15,6 +15,24 @@
 </p>
 
 <p align="center">
+  <sub><b>WORKS WITH</b></sub><br>
+  <a href="#what-a-pick-changes"><img alt="Claude Code" src="https://img.shields.io/badge/Claude%20Code-4a3547?style=flat-square"></a>
+  <a href="#what-a-pick-changes"><img alt="VS Code" src="https://img.shields.io/badge/VS%20Code-4a3547?style=flat-square"></a>
+  <a href="#what-a-pick-changes"><img alt="VSCodium" src="https://img.shields.io/badge/VSCodium-4a3547?style=flat-square"></a>
+  <a href="#what-a-pick-changes"><img alt="Cursor" src="https://img.shields.io/badge/Cursor-4a3547?style=flat-square"></a>
+  <a href="#what-a-pick-changes"><img alt="Windsurf" src="https://img.shields.io/badge/Windsurf-4a3547?style=flat-square"></a>
+  <a href="#what-a-pick-changes"><img alt="Antigravity" src="https://img.shields.io/badge/Antigravity-4a3547?style=flat-square"></a><br>
+  <a href="#what-a-pick-changes"><img alt="Windows Terminal" src="https://img.shields.io/badge/Windows%20Terminal-4a3547?style=flat-square"></a>
+  <a href="#what-a-pick-changes"><img alt="Ghostty" src="https://img.shields.io/badge/Ghostty-4a3547?style=flat-square"></a>
+  <a href="#what-a-pick-changes"><img alt="Kitty" src="https://img.shields.io/badge/Kitty-4a3547?style=flat-square"></a>
+  <a href="#what-a-pick-changes"><img alt="Alacritty" src="https://img.shields.io/badge/Alacritty-4a3547?style=flat-square"></a>
+  <a href="#what-a-pick-changes"><img alt="iTerm2" src="https://img.shields.io/badge/iTerm2-4a3547?style=flat-square"></a>
+  <a href="#what-a-pick-changes"><img alt="Warp" src="https://img.shields.io/badge/Warp-4a3547?style=flat-square"></a>
+  <a href="#what-a-pick-changes"><img alt="Herdr" src="https://img.shields.io/badge/Herdr-4a3547?style=flat-square"></a>
+  <a href="#what-a-pick-changes"><img alt="Orca" src="https://img.shields.io/badge/Orca-4a3547?style=flat-square"></a>
+</p>
+
+<p align="center">
   <a href="#install">Install</a> ·
   <a href="#use">Use</a> ·
   <a href="#what-a-pick-changes">What a pick changes</a> ·
