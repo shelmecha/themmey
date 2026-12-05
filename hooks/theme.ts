@@ -961,6 +961,12 @@ export function matchStyle(original: string, text: string): string {
  * The profile: `current` (Windows Terminal's WT_PROFILE_ID, the tab Claude Code runs in), else the
  * default profile (a guid or a name), else Windows PowerShell.
  */
+/** Color schemes Windows Terminal ships; they never appear in settings.json "schemes". */
+export const WT_BUILTIN_SCHEMES: readonly string[] = [
+  'Campbell', 'Campbell Powershell', 'Vintage', 'One Half Dark', 'One Half Light', 'Solarized Dark',
+  'Solarized Light', 'Tango Dark', 'Tango Light', 'Dark+', 'CGA', 'IBM 5153', 'Ottosson',
+]
+
 export function updateWtSettings(text: string, scheme: WtScheme, current?: string | null): string {
   const settings = JSON.parse(text) as {
     defaultProfile?: unknown
@@ -976,6 +982,19 @@ export function updateWtSettings(text: string, scheme: WtScheme, current?: strin
   const schemes = (settings.schemes ?? []).filter(s => s.name !== scheme.name)
   settings.schemes = [...schemes, scheme]
   profile.colorScheme = scheme.name
+  // A profile naming a scheme that no longer exists makes Windows Terminal show an error dialog on
+  // every launch. Point such dangling names at the scheme just applied.
+  const known = new Set([...WT_BUILTIN_SCHEMES, ...settings.schemes.map(s => s.name)])
+  const fix = (name: unknown) => (typeof name === 'string' && !known.has(name) ? scheme.name : name)
+  const defaults = (settings.profiles as { defaults?: Record<string, unknown> } | undefined)?.defaults
+  for (const p of [defaults, ...list]) {
+    const cs = p?.colorScheme
+    if (!p || cs === undefined) continue
+    if (cs && typeof cs === 'object') {
+      const pair = cs as { light?: unknown; dark?: unknown }
+      p.colorScheme = { ...pair, light: fix(pair.light), dark: fix(pair.dark) }
+    } else p.colorScheme = fix(cs)
+  }
   return matchStyle(text, JSON.stringify(settings, null, 4))
 }
 
