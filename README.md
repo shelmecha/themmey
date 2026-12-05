@@ -75,6 +75,8 @@ Type `/themmey <name>` to apply a theme directly.
 
 The terminals are shared by every Claude Code window, and each window keeps its colors until it restarts. So a pick that turns the terminals from dark to light (or back) asks first, and a try-on leaves them as they are.
 
+On the first run, while Claude Code is still on one of its own themes, a highlight shows in the picker only. `Enter` applies the theme everywhere, and from then on each highlight is tried on live.
+
 The picker glyphs use a Windows, macOS, and Linux terminal font allowlist.
 
 ## What a pick changes

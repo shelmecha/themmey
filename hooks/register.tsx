@@ -166,8 +166,15 @@ function queueApply($: EngineInterface, theme: Theme, quiet: boolean, made?: Set
   }).catch(error => $.ui.toast(`Could not apply ${theme.name}: ${String(error)}`))
 }
 
+/**
+ * The picker opened on a theme that is not Themmey's (the first run, or a built-in theme): Esc has no theme to put
+ * back. A highlight then shows in the pane only, and Enter makes the first write.
+ */
+const paneOnly = () => !!pick && !findTheme(pick.opened)
+
 function scheduleTryOn($: EngineInterface) {
   const mine = ++tryOn
+  if (paneOnly()) return
   const set = pick?.backups
   $.clock.after(TRY_ON_MS, async () => {
     if (mine !== tryOn) return
@@ -1018,7 +1025,8 @@ export const register: Register = on => {
       }
     }
     const opened = await openPicker($)
-    return { text: opened.isPlaced ? 'Theme picker opened: ↑↓ to try on, Enter to keep, Esc to undo.' : 'Theme picker is waiting for room.' }
+    const keys = paneOnly() ? '↑↓ to preview, Enter to apply, Esc to close.' : '↑↓ to try on, Enter to keep, Esc to undo.'
+    return { text: opened.isPlaced ? `Theme picker opened: ${keys}` : 'Theme picker is waiting for room.' }
   })
 
   // Claude Code's /theme writes settings.json only and raises no event (seen live 2026-10-06): check at each prompt.

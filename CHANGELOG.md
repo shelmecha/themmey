@@ -14,6 +14,7 @@
 - Warp and Herdr: a config table header with a comment after it is found, so the theme lines go into that table and no second table is added.
 - With no home folder set, a pick stops with a clear message and writes nothing.
 - Backups: a prompt that follows `/theme` while a try-on still writes makes its own backup of each file it changes.
+- Picker: when it opens on a theme that is not Themmey's (the first run), a highlight shows in the pane only and Enter makes the first write. Esc then leaves every app as it was; before, the tried theme stayed in the terminals and editors.
 
 ## 0.2.0
 
