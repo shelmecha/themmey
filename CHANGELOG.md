@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
+- Windows Terminal: no more "invalid colorScheme" error dialog on launch. When a profile (or the profile defaults) names a color scheme that was deleted, applying a theme now points it at the Themmey scheme. Built-in schemes such as IBM 5153 are kept.
 - Light themes: every terminal color now reads on its own background. A light theme keeps its palette's hues, darkened until each of the 16 ANSI colors, the cursor and the plain text show; before, 24 light themes sent the same dark-tuned colors to the terminals, where cyan sat at 1.05 to 1.66 to 1 against the background. A light palette whose own black is a background tint prints black as its text color.
 - Light themes: the palettes adapted from other projects now carry that project's own colors. Catppuccin Latte, Gruvbox Light, Ayu Light, Flexoki Light, Rosé Pine Dawn and Cute Pink Light bring the 16 terminal colors their source ships, and the slots that held another color of the palette (Catppuccin's cyan and magenta, Gruvbox's blue, Ayu's cyan, Flexoki's blue, Everforest's yellow and blue, Solarized's blue) now hold the right one.
 - Terminals: the text drawn on the cursor and on a selection now reads there. In 61 themes the cursor text or the selected text was the background's or the text's own color on a surface of the same tone (High Contrast's white selection with white text was 1 to 1); Ghostty, Kitty, Alacritty and iTerm2 now get an ink that shows.

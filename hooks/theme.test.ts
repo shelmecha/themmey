@@ -387,6 +387,22 @@ test('settings updates change only what they should', async () => {
   expect(next.profiles.list[0].colorScheme).toBe(schemeName)
   expect(() => updateWtSettings(JSON.stringify({ profiles: { list: [] } }), toWtScheme(fallback))).toThrow('not found')
 
+  // Dangling scheme names (deleted schemes) are repointed; built-in and existing names are kept.
+  const dangling = JSON.parse(updateWtSettings(JSON.stringify({
+    schemes: [{ name: 'Mine' }],
+    profiles: {
+      defaults: { colorScheme: 'Doki Konata' },
+      list: [
+        { name: 'Windows PowerShell', guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}' },
+        { name: 'cmd', colorScheme: 'IBM 5153' },
+        { name: 'b', colorScheme: { light: 'Mine', dark: 'Gone' } },
+      ],
+    },
+  }), toWtScheme(dark)))
+  expect(dangling.profiles.defaults.colorScheme).toBe(schemeName)
+  expect(dangling.profiles.list[1].colorScheme).toBe('IBM 5153')
+  expect(dangling.profiles.list[2].colorScheme).toEqual({ light: 'Mine', dark: schemeName })
+
   // The profile: the tab's WT_PROFILE_ID first, then defaultProfile (a guid or a name), then Windows PowerShell.
   const three = JSON.stringify({
     defaultProfile: 'Command Prompt',
