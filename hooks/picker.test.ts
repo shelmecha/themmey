@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { EngineInterface, On, UiKeyInput } from 'claude-code'
-import { FLIP_NO, FLIP_QUESTION, FLIP_YES, openPicker, pickerKey, TRY_ON_MS } from './register'
+import { FLIP_NO, FLIP_QUESTION, FLIP_YES, idle, NO_HOME, openPicker, pickerKey, TRY_ON_MS } from './register'
 import { DEFAULT_THEME, ordered, parseJsonc, preferenceOf, toAgyColors, toLiveTheme, toOrcaRequest, VSCODE_DARK_SCOPE } from './theme'
 
 const list = ordered()
@@ -18,6 +18,7 @@ const PLUGIN = 'themmey'
 const HOME = 'C:/home'
 const SETTINGS = `${HOME}/.claude/settings.json`
 const WT = 'C:/local/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json'
+const WT_PREVIEW = 'C:/local/Packages/Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe/LocalState/settings.json'
 
 const paneProps = (bodyRows: number) => ({
   title: 'Themmey themes',
@@ -64,7 +65,11 @@ function world(on: On, env: Record<string, string> = {}, extraExists?: (path: st
       }),
     ],
   ] as const) files.set(path, text)
-  const log = { toasts: [] as string[], config: [] as unknown[], opened: [] as unknown[], closed: [] as string[], asked: [] as string[], answer: FLIP_YES }
+  const log = {
+    toasts: [] as string[], config: [] as unknown[], opened: [] as unknown[], closed: [] as string[], asked: [] as string[], answer: FLIP_YES,
+    // A slow disk: a write to this path ends only when the test lets it.
+    slow: undefined as { path: string; done: Promise<void> } | undefined,
+  }
   // Paths the engine keeps closed to a plugin's write.
   const sealed = new Set<string>()
   mock.store(on)
@@ -80,6 +85,7 @@ function world(on: On, env: Record<string, string> = {}, extraExists?: (path: st
   })
   on('fs.write', async (_$, e) => {
     if (sealed.has(norm(e.path))) throw new Error('a Claude Code settings file is not for plugins')
+    if (log.slow && norm(log.slow.path) === norm(e.path)) await log.slow.done
     files.set(e.path, e.text)
     return { value: undefined }
   })
@@ -159,6 +165,10 @@ const mount = ($: Engine, bodyRows = 30) =>
 const open = async ($: Engine) => {
   await $.session.start(START)
   await $.command.run({ ...RUN, args: '' })
+}
+// The engine runs its own copy of the plugin: its queue of applies is given time to empty, since idle() sees only this file's copy.
+const drained = async () => {
+  for (let i = 0; i < 2000; i++) await Promise.resolve()
 }
 const named = (theme: typeof fallback) => `${theme.label} · ${theme.dark ? 'dark' : 'light'}`
 
@@ -305,7 +315,151 @@ test('moving tries each theme on in every app once it rests; Esc puts back the t
   await keys.key('escape')
   expect(keys.closed).toEqual([PANE])
   await keys.timers[keys.timers.length - 1]!()
+  await idle()
   expect(JSON.parse(keys.written.get(LIVE_FILE)!).name).toBe(liveName(fallback))
+})
+
+test('a highlight that goes back to the theme in use while another try-on still writes puts every app back', async ($, on) => {
+  const { files, log } = world(on)
+  const clock = mock.clock(on)
+  await open($)
+  const ui = await mount($)
+  const wheel = (by: number) => $.ui.scroll({ ...pane, offset: 1, by, bodyRows: 30, contentRows: 40, pointer: { column: 4, row: 8 }, origin: person })
+  let finish = () => {}
+  log.slow = { path: WT, done: new Promise(resolve => { finish = resolve }) }
+  await wheel(1)
+  await clock.advance(TRY_ON_MS)
+  // The first try-on waits on Windows Terminal's file; the highlight goes back to the theme the picker opened on.
+  expect(JSON.parse(files.get(LIVE_FILE)!).name).toBe(liveName(nearby))
+  await wheel(-1)
+  await clock.advance(TRY_ON_MS)
+  finish()
+  await drained()
+  expect(JSON.parse(files.get(LIVE_FILE)!).name).toBe(liveName(fallback))
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe(scheme(fallback))
+  await ui.unmount()
+})
+
+test('/themmey <name> waits for a try-on that still writes, and no try-on runs after it; a failed apply does not stop the next', async ($, on) => {
+  const { files, log, sealed } = world(on)
+  const clock = mock.clock(on)
+  await open($)
+  const ui = await mount($)
+  const wheel = () => $.ui.scroll({ ...pane, offset: 1, by: 1, bodyRows: 30, contentRows: 40, pointer: { column: 4, row: 8 }, origin: person })
+  let finish = () => {}
+  log.slow = { path: WT, done: new Promise(resolve => { finish = resolve }) }
+  await wheel()
+  await clock.advance(TRY_ON_MS)
+  // The try-on still writes Windows Terminal's file when the named theme comes: every app ends on the named one.
+  const run = $.command.run({ ...RUN, args: pick.slug })
+  await clock.advance(1)
+  expect(JSON.parse(files.get(LIVE_FILE)!).name).toBe(liveName(nearby))
+  finish()
+  expect((await run).text).toContain(`Theme: ${pick.label}`)
+  expect(JSON.parse(files.get(LIVE_FILE)!).name).toBe(liveName(pick))
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe(scheme(pick))
+  // A try-on that still waited for the highlight to rest does not run after the named theme.
+  log.slow = undefined
+  await wheel()
+  const direct = await $.command.run({ ...RUN, args: ansi.slug })
+  expect(direct.text).toContain(`Theme: ${ansi.label}`)
+  await clock.advance(TRY_ON_MS)
+  await drained()
+  expect(JSON.parse(files.get(LIVE_FILE)!).name).toBe(liveName(ansi))
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe(scheme(ansi))
+  // A named theme that cannot be written answers with the failure, and the next one is applied.
+  sealed.add(norm(`${HOME}/.claude/themes/${themeFile(nearby)}`))
+  const failed = await $.command.run({ ...RUN, args: nearby.slug })
+  expect(failed.exitCode).toBe(1)
+  expect(failed.text).toContain(`Could not apply ${nearby.label}`)
+  const next = await $.command.run({ ...RUN, args: pick.slug })
+  expect(next.text).toContain(`Theme: ${pick.label}`)
+  expect(JSON.parse(files.get(LIVE_FILE)!).name).toBe(liveName(pick))
+  await ui.unmount()
+})
+
+test('a prompt that follows /theme while a try-on still writes makes its own backup', async ($, on) => {
+  const { files, log } = world(on)
+  on('prompt.submit', async (_$, e) => ({ text: e.text }))
+  const clock = mock.clock(on)
+  await open($)
+  const ui = await mount($)
+  const wheel = () => $.ui.scroll({ ...pane, offset: 1, by: 1, bodyRows: 30, contentRows: 40, pointer: { column: 4, row: 8 }, origin: person })
+  const copies = () => [...files.keys()].filter(k => k.includes(norm('/backups/settings/windows-terminal/'))).length
+  await wheel()
+  await clock.advance(TRY_ON_MS)
+  await drained()
+  expect(copies()).toBe(1)
+  // The second try-on waits on the accent file. Its Windows Terminal write is done: one backup for the pick.
+  let finish = () => {}
+  log.slow = { path: `${HOME}/.claude/mods/theme-accent.json`, done: new Promise(resolve => { finish = resolve }) }
+  await wheel()
+  await clock.advance(TRY_ON_MS)
+  await drained()
+  expect(copies()).toBe(1)
+  // Claude Code's /theme names another theme. The prompt's write is not the pick's: the file it changes is backed up.
+  files.set(SETTINGS, JSON.stringify({ theme: preferenceOf(ansi) }, null, 2))
+  const sent = $.prompt.submit(typed('hello'))
+  await drained()
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe(scheme(ansi))
+  expect(copies()).toBe(2)
+  finish()
+  await sent
+  await drained()
+  await ui.unmount()
+})
+
+test('a picker opened again before a kept theme is written opens on that theme, and its Esc keeps it', async () => {
+  const keys = keyWorld()
+  keys.state.set('current', fallback.slug)
+  await keys.open()
+  keys.state.set('highlight', pick.slug)
+  await keys.key('return')
+  // The pane is closed and the writes have not started: the picker opens again.
+  await keys.open()
+  expect(keys.state.get('highlight')).toBe(pick.slug)
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(JSON.parse(keys.written.get(LIVE_FILE)!).name).toBe(liveName(pick))
+  await keys.key('escape')
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(JSON.parse(keys.written.get(LIVE_FILE)!).name).toBe(liveName(pick))
+  // The same after an Esc that still puts the first theme back: the next picker opens on that one.
+  await keys.open()
+  keys.state.set('highlight', nearby.slug)
+  keys.state.set('current', nearby.slug)
+  await keys.key('escape')
+  await keys.open()
+  expect(keys.state.get('highlight')).toBe(pick.slug)
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  await keys.key('escape')
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(JSON.parse(keys.written.get(LIVE_FILE)!).name).toBe(liveName(pick))
+})
+
+test('the Store and Preview builds of Windows Terminal both get the scheme, each with its own backup', async ($, on) => {
+  const { files } = world(on)
+  files.set(WT_PREVIEW, files.get(WT)!)
+  await $.session.start(START)
+  const done = await $.command.run({ ...RUN, args: pick.slug })
+  expect(done.text).toContain('Windows Terminal scheme')
+  for (const path of [WT, WT_PREVIEW]) expect(JSON.parse(files.get(path)!).profiles.list[0].colorScheme).toBe(scheme(pick))
+  expect([...files.keys()].filter(k => k.includes(norm('/backups/settings/windows-terminal/'))).length).toBe(2)
+})
+
+test('no home folder: a named theme answers with the reason, and nothing is written', async ($, on) => {
+  const { files } = world(on, { USERPROFILE: '' })
+  on('prompt.submit', async (_$, e) => ({ text: e.text }))
+  const before = [...files.entries()]
+  await $.session.start(START)
+  const failed = await $.command.run({ ...RUN, args: pick.slug })
+  expect(failed.exitCode).toBe(1)
+  expect(failed.text).toContain(NO_HOME)
+  await $.prompt.submit(typed('hello'))
+  expect([...files.entries()]).toEqual(before)
 })
 
 test('a click applies the clicked card', async ($, on) => {
@@ -563,6 +717,7 @@ test('search accepts letters and spaces, keeps its query across tabs and passes 
   await key('return')
   expect(closed).toEqual([PANE])
   await timers[timers.length - 1]!()
+  await idle()
   expect(JSON.parse(written.get(LIVE_FILE)!).name).toBe(liveName(list[1]!))
 })
 
@@ -684,6 +839,33 @@ test('a try-on does not wait for the Orca CLI, and a theme the highlight left is
   // The kept theme is the one the try-on sent: one call serves both.
   expect((await kept).text).toContain('Orca terminal theme')
   expect(sent).toHaveLength(2)
+  await ui.unmount()
+})
+
+test('a kept theme whose try-on call Orca did not take is sent to Orca again', async ($, on) => {
+  const { files } = world(on, { ...ORCA_PATH, THEMMEY_ORCA_SYNC_DIR: ORCA_DIR })
+  files.set(ORCA_EXE, '')
+  files.set(`${ORCA_DIR}/orca-plugin.json`, '{}')
+  const clock = mock.clock(on)
+  const sent: unknown[] = []
+  const answers: ((exitCode: number) => void)[] = []
+  on('process.run', (_$, e) => new Promise(resolve => {
+    sent.push(JSON.parse(e.argv[7]!))
+    answers.push(exitCode => resolve({ value: { exitCode, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  }))
+  await open($)
+  const ui = await mount($)
+  await $.ui.scroll({ ...pane, offset: 1, by: 1, bodyRows: 30, contentRows: 40, pointer: { column: 4, row: 8 }, origin: person })
+  await clock.advance(TRY_ON_MS)
+  expect(sent).toEqual([toOrcaRequest(nearby)])
+  // The person keeps the theme while its try-on call still runs; Orca then fails that call.
+  const kept = $.command.run({ ...RUN, args: nearby.slug })
+  await clock.advance(1)
+  answers[0]!(1)
+  await clock.advance(1)
+  expect(sent).toEqual([toOrcaRequest(nearby), toOrcaRequest(nearby)])
+  answers[1]!(0)
+  expect((await kept).text).toContain('Orca terminal theme')
   await ui.unmount()
 })
 

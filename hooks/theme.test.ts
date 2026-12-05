@@ -9,6 +9,9 @@ import {
   SUBTLE_CONTRAST,
   PANEL_MIN_STEP,
   PANEL_STEP,
+  ROW_TEXT_CONTRAST,
+  rowOn,
+  tomlTable,
   difference,
   TEXT_CONTRAST,
   THEMES,
@@ -20,6 +23,7 @@ import {
   updateHerdrTuiConfig,
   findTheme,
   matchStyle,
+  lightness,
   luminance,
   ordered,
   preferenceOf,
@@ -399,6 +403,27 @@ test('Warp settings.toml points at the other theme file each pick and keeps the 
   expect(updateWarpSettings(undefined, WARP_FILES[0], 'Y')).toContain('[appearance.themes]\nsystem_theme = false\ntheme = ')
 })
 
+test('a TOML table header with spaces or a comment after it is still the table: Warp and Herdr keep one of each', () => {
+  expect(tomlTable('[appearance.themes] # mine')).toBe('appearance.themes')
+  expect(tomlTable('  [ theme . custom ]  ')).toBe('theme.custom')
+  expect(tomlTable('[[profiles]] # a list')).toBe('profiles')
+  expect(tomlTable('theme = ["a"]')).toBeUndefined()
+  expect(tomlTable('# [theme]')).toBeUndefined()
+  const count = (text: string, header: string) => text.split('\n').filter(line => tomlTable(line) === header).length
+  const warp = updateWarpSettings('[appearance.themes] # mine\ntheme = "Dark"\nopacity = 90\n[[tabs]] # kept\nname = "a"\n', WARP_FILES[0], 'X')
+  expect(count(warp, 'appearance.themes')).toBe(1)
+  expect(warp).toContain('[appearance.themes] # mine\nsystem_theme = false\ntheme = { custom = ')
+  expect(warp).not.toContain('theme = "Dark"')
+  expect(warp).toContain('opacity = 90\n\n[[tabs]] # kept\nname = "a"\n')
+  const herdr = updateHerdrTuiConfig('a = 1\n[theme] # mine\nname = "old"\n[theme.custom]   # colors\ntext = "#000000"\n[[panes]] # kept\nb = 2\n', fallback)
+  expect(count(herdr, 'theme')).toBe(1)
+  expect(count(herdr, 'theme.custom')).toBe(1)
+  expect(herdr).not.toContain('name = "old"')
+  expect(herdr).not.toContain('text = "#000000"')
+  expect(herdr).toContain('a = 1\n[[panes]] # kept\nb = 2\n\n[theme]\n')
+  expect(updateHerdrTuiConfig(herdr, fallback)).toBe(herdr)
+})
+
 test('the Warp theme is named after the pick and has the 16 terminal colors of the Windows Terminal scheme', () => {
   for (const t of THEMES) {
     const yaml = toWarpTheme(t)
@@ -440,6 +465,7 @@ test('Herdr shows a tab in every theme: bars stand apart from the background, an
   expect(difference('#000000', '#0a0a0a')).toBeGreaterThanOrEqual(PANEL_MIN_STEP)
   expect(difference('#3a141d', '#37131b')).toBeLessThan(PANEL_MIN_STEP)
   let shaded = 0
+  const moved = { selected: 0, raised: 0 }
   for (const t of THEMES) {
     const colors = toHerdrColors(t)
     const own = (t.colors.sidebar ?? t.colors.widget).toLowerCase()
@@ -453,7 +479,25 @@ test('Herdr shows a tab in every theme: bars stand apart from the background, an
     }
     expect(step).toBeGreaterThanOrEqual(PANEL_MIN_STEP)
     expect(toHerdrTuiColors(t).sidebar_bg).toBe(colors.chrome)
-    for (const row of ['hover', 'border'] as const) expect(difference(colors.chrome!, colors[row]!)).toBeGreaterThanOrEqual(PANEL_MIN_STEP)
+    for (const row of ['hover', 'border', 'selected', 'raised'] as const) expect(difference(colors.chrome!, colors[row]!)).toBeGreaterThanOrEqual(PANEL_MIN_STEP)
+    // The selected row and tab, and a button themmey shades itself, also show on the background; the terminal's
+    // text selection and a palette's own button stay as the palette has them.
+    expect(difference(colors.background!, colors.selected!)).toBeGreaterThanOrEqual(PANEL_MIN_STEP)
+    if (!t.colors.button) expect(difference(colors.background!, colors.raised!)).toBeGreaterThanOrEqual(PANEL_MIN_STEP)
+    else expect(colors.raised).toBe(t.colors.button.toLowerCase())
+    expect(colors.selection).toBe(t.colors.selection.toLowerCase())
+    const authored = { selected: t.colors.selection, raised: t.colors.button ?? lightness(t.colors.bg, t.dark ? 0.05 : -0.05) }
+    for (const row of ['selected', 'raised'] as const) {
+      const was = authored[row].toLowerCase()
+      if (colors[row] === was) continue
+      moved[row]++
+      // A row that moved does not show on the bar or the background as the palette has it, stays apart from the
+      // hover row, and keeps its text as readable as it was.
+      expect(Math.min(difference(colors.chrome!, was), difference(colors.background!, was))).toBeLessThan(PANEL_MIN_STEP)
+      expect(difference(colors.hover!, colors[row]!)).toBeGreaterThanOrEqual(PANEL_MIN_STEP)
+      expect(contrast(colors[row]!, colors.foreground!)).toBeGreaterThanOrEqual(Math.min(ROW_TEXT_CONTRAST, contrast(was, colors.foreground!)))
+    }
+    expect(toHerdrTuiColors(t).active_row_bg).toBe(colors.raised)
     for (const on of [colors.background!, colors.chrome!]) {
       expect(contrast(on, colors.muted!)).toBeGreaterThanOrEqual(ROLE_CONTRAST)
       expect(contrast(on, colors.dim!)).toBeGreaterThanOrEqual(SUBTLE_CONTRAST)
@@ -461,6 +505,12 @@ test('Herdr shows a tab in every theme: bars stand apart from the background, an
   }
   // The palettes whose sidebar is the background color: about half of the pack.
   expect(shaded).toBe(87)
+  // The rows that sat too near the bar: three palette selections and the buttons themmey shades.
+  expect(moved).toEqual({ selected: 3, raised: 78 })
+  // A row that shows stays; one that does not moves away from the background, or toward it when no such step exists.
+  expect(rowOn('#404040', ['#202020', '#101010'], [], '#ffffff', true)).toBe('#404040')
+  expect(luminance(rowOn('#222222', ['#202020', '#101010'], [], '#ffffff', true))).toBeGreaterThan(luminance('#222222'))
+  expect(luminance(rowOn('#fdfdfd', ['#ffffff'], [], '#000000', true))).toBeLessThan(luminance('#fdfdfd'))
   const cherry = toHerdrColors(THEMES.find(t => t.slug === 'cherry-jam')!)
   expect([cherry.background, cherry.chrome]).toEqual(['#1b1b1b', '#121212'])
   // Too near black to shade: the bar goes lighter.

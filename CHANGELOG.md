@@ -5,6 +5,15 @@
 - Antigravity CLI (agy): a Themmey status line (mode, model, context and the `/rename` title in the theme's accent), recolored on every pick. It is set up only when agy's `settings.json` exists, and a status line you set yourself is left alone.
 - Herdr: the tab bar and sidebar always stand apart from the background, so the active tab shows as a tab in every theme. 87 of the 167 themes gave Herdr one flat color; those now get a slightly deeper bar, and the dim text stays readable on it. A palette that already sets its own bar color keeps it.
 - Picker: a try-on shows about three times sooner. The wait before it starts is 150 ms (it was 500 ms), the apps are written together and not one after the other, and a try-on no longer waits for Orca's CLI.
+- Herdr: the selected row and the small buttons always show on the bar. In 78 of the 167 themes one of them was nearly the bar's or the background's color; it now sits a few shades away, and its text stays readable. A palette's own button color and the terminal's text selection color stay as they are.
+- Picker: a highlight that goes back to the theme in use is applied, also while an earlier try-on still writes.
+- Picker: when it is opened again before a kept theme is fully written, it opens on that theme and Esc goes back to it.
+- `/themmey <name>` waits for a pick that still writes, so every app ends on the named theme.
+- Orca: a kept theme is sent again when the try-on call for it failed.
+- Windows Terminal: every installed build (Stable, Preview, unpackaged) gets the scheme, not only the first one found.
+- Warp and Herdr: a config table header with a comment after it is found, so the theme lines go into that table and no second table is added.
+- With no home folder set, a pick stops with a clear message and writes nothing.
+- Backups: a prompt that follows `/theme` while a try-on still writes makes its own backup of each file it changes.
 
 ## 0.2.0
 

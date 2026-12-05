@@ -137,25 +137,76 @@ async function matches($: EngineInterface, section: Tab, text: string) {
 // The rest is long enough to pass over a held arrow key or a turning wheel, and short enough to feel at once.
 export const TRY_ON_MS = 150
 let tryOn = 0 // bumped by each highlight change; a waiting try-on runs only while it is still the latest
-let opened = '' // the slug the picker opened on, for Esc
 let applying: Promise<unknown> = Promise.resolve() // applies run one at a time
-let picking: Set<string> | undefined // backups made during this pick: one per file, not one per try-on
+/** One opening of the picker: the slug it opened on, for Esc, and the backups made since: one per file, not one per try-on. */
+type Picking = { opened: string; backups: Set<string> }
+let pick: Picking | undefined // the open picker
+let settling: { slug: string } | undefined // the theme a keep or an undo still writes: a picker that opens now opens on it
 
-function queueApply($: EngineInterface, theme: Theme, quiet: boolean, stillWanted: () => boolean = () => true) {
-  applying = applying.then(async () => {
-    if (!stillWanted()) return
-    try { await apply($, theme, quiet) } catch (error) { $.ui.toast(`Could not apply ${theme.name}: ${String(error)}`) }
-  })
-  return applying
+/** Resolves when no apply runs or waits. */
+export const idle = async () => {
+  let last: unknown
+  do {
+    last = applying
+    await last
+  } while (last !== applying)
+}
+
+/** Runs `work` after every apply before it. The queue goes on after a failure. */
+function queue<T>(work: () => Promise<T>): Promise<T> {
+  const run = applying.then(work)
+  applying = run.catch(() => undefined)
+  return run
+}
+
+/** made: the backup set of the pick this apply belongs to. An apply outside a pick has none, and shares none. */
+function queueApply($: EngineInterface, theme: Theme, quiet: boolean, made?: Set<string>, stillWanted: () => boolean | Promise<boolean> = () => true) {
+  return queue(async () => {
+    if (await stillWanted()) await apply($, theme, quiet, made)
+  }).catch(error => $.ui.toast(`Could not apply ${theme.name}: ${String(error)}`))
 }
 
 function scheduleTryOn($: EngineInterface) {
   const mine = ++tryOn
+  const set = pick?.backups
   $.clock.after(TRY_ON_MS, async () => {
     if (mine !== tryOn) return
     const theme = findTheme(await read($, highlight))
-    if (theme && theme.slug !== (await read($, current))) void queueApply($, theme, true, () => mine === tryOn)
+    // The theme in use is read when this try-on's turn comes: a try-on that still writes has not changed it yet.
+    if (theme) void queueApply($, theme, true, set, async () => mine === tryOn && theme.slug !== (await read($, current)))
   })
+}
+
+/**
+ * Enter and Esc: the pane closes first, so the key is released before file writes or terminal sync can exceed the
+ * 50 ms budget. The place in the queue is taken at once, and `slug` is named as the theme on its way: a picker
+ * opened before the writes end opens on it, and its Esc goes back to it.
+ */
+async function settle($: EngineInterface, slug: string | undefined, work: (made: Set<string> | undefined) => Promise<void>) {
+  tryOn++
+  const mine = pick
+  pick = undefined
+  const token = slug ? (settling = { slug }) : undefined
+  let release = () => {}
+  const released = new Promise<void>(resolve => { release = resolve })
+  void queue(async () => {
+    await released
+    try {
+      await work(mine?.backups)
+    } finally {
+      if (token && settling === token) settling = undefined
+    }
+  }).catch(error => $.ui.toast(`Could not apply the theme: ${String(error)}`))
+  try {
+    await $.ui.close({ id: PANE })
+  } finally {
+    // Without a timer the writes start now: a place in the queue that is never given up stops every later pick.
+    try {
+      $.clock.after(1, release)
+    } catch {
+      release()
+    }
+  }
 }
 
 async function setHighlight($: EngineInterface, slug: string) {
@@ -177,24 +228,26 @@ async function changeQuery($: EngineInterface, text: string, active = true) {
 
 /** Enter: keep the theme (the full apply, with its toast and first-pick help). */
 async function keep($: EngineInterface, theme: Theme) {
-  tryOn++
-  await $.ui.close({ id: PANE })
-  // Release the key before file writes or terminal sync can exceed the 50 ms budget.
-  $.clock.after(1, async () => { await queueApply($, theme, false); picking = undefined })
+  await settle($, theme.slug, async made => {
+    try {
+      await apply($, theme, false, made)
+    } catch (error) {
+      $.ui.toast(`Could not apply ${theme.name}: ${String(error)}`)
+    }
+  })
 }
 
 /** Esc: put back the theme the picker opened on, if a try-on changed it. */
 async function undo($: EngineInterface) {
-  tryOn++
-  await $.ui.close({ id: PANE })
-  const back = findTheme(opened)
-  $.clock.after(1, async () => {
-    await applying
-    if (back && back.slug !== (await read($, current))) {
-      await queueApply($, back, true)
+  const back = findTheme(pick?.opened ?? '')
+  await settle($, back?.slug, async made => {
+    if (!back || back.slug === (await read($, current))) return
+    try {
+      await apply($, back, true, made)
       $.ui.toast(`Theme: back to ${back.label}`)
+    } catch (error) {
+      $.ui.toast(`Could not apply ${back.name}: ${String(error)}`)
     }
-    picking = undefined
   })
 }
 
@@ -266,22 +319,23 @@ type BackupSection = keyof typeof BACKUP_SECTIONS
  * Copies a user file to ~/.claude/backups/<section>/<name>.<stamp> before it is changed.
  * $.fs.write makes the section folder when it is not there.
  */
-async function backup($: EngineInterface, root: string, section: BackupSection, name: string, text: string, source = name): Promise<string> {
+async function backup($: EngineInterface, root: string, section: BackupSection, name: string, text: string, made: Set<string> | undefined, source = name): Promise<string> {
   const key = `${section}/${source}`
-  if (picking?.has(key)) return ''
+  if (made?.has(key)) return ''
   const base = `${root}/.claude/backups/${BACKUP_SECTIONS[section]}/${name}.${stamp(new Date())}`
   let target = base
   if (source !== name) {
     for (let i = 1; await $.fs.exists(target); i++) target = `${base}.${i}`
   }
   await $.fs.write(target, text)
-  picking?.add(key)
+  made?.add(key)
   return target
 }
 
 /** The theme preference in the user settings.json, as a custom theme preference; undefined when there is none. */
 async function currentPreference($: EngineInterface): Promise<unknown> {
-  const settings = await readOr($, `${await home($)}/.claude/settings.json`)
+  const root = await home($)
+  const settings = root ? await readOr($, `${root}/.claude/settings.json`) : undefined
   try {
     return (JSON.parse(settings ?? '{}') as { theme?: unknown }).theme
   } catch {
@@ -318,9 +372,10 @@ async function observe($: EngineInterface): Promise<unknown> {
 async function flushPending($: EngineInterface): Promise<void> {
   const slug = await read($, pending)
   const theme = slug ? ordered().find(t => t.slug === slug) : undefined
-  if (!theme) return
+  const root = await home($)
+  if (!theme || !root) return
   await update($, pending, () => '')
-  await applyOutsideAsked($, await home($), theme, false)
+  await applyOutsideAsked($, root, theme, false, undefined)
 }
 
 /** Opens Claude Code's /theme for the person, after the hook that made the pick has returned. */
@@ -344,8 +399,10 @@ async function openThemeDialog($: EngineInterface): Promise<void> {
 
 /** Writes the theme everywhere it shows: Claude Code, Windows Terminal, the shared accent file. */
 /** quiet: a try-on from the picker, so no toast and no /theme dialog until the person keeps a theme. */
-async function apply($: EngineInterface, theme: Theme, quiet = false): Promise<string[]> {
+async function apply($: EngineInterface, theme: Theme, quiet = false, made?: Set<string>): Promise<string[]> {
   const root = await home($)
+  // With no home folder every path would start at the drive root: nothing is written there.
+  if (!root) throw new Error(NO_HOME)
   const notes: string[] = []
   await observe($)
 
@@ -358,7 +415,7 @@ async function apply($: EngineInterface, theme: Theme, quiet = false): Promise<s
   ] as const) {
     const path = `${root}/.claude/themes/${file}`
     const old = await readOr($, path)
-    if (old !== undefined) await backup($, root, 'theme', file, old)
+    if (old !== undefined) await backup($, root, 'theme', file, old, made)
     await $.fs.write(path, JSON.stringify(content, null, 2) + '\n')
     notes.push(`theme file ${path}`)
   }
@@ -384,7 +441,7 @@ async function apply($: EngineInterface, theme: Theme, quiet = false): Promise<s
       notes.push('settings.json theme')
     } else if ((JSON.parse(settings) as { theme?: unknown }).theme !== preference) {
       const next = updateClaudeSettings(settings, preference)
-      await backup($, root, 'claudeSettings', 'settings.json', settings)
+      await backup($, root, 'claudeSettings', 'settings.json', settings, made)
       await $.fs.write(settingsPath, next)
       notes.push('settings.json theme')
     }
@@ -407,7 +464,7 @@ async function apply($: EngineInterface, theme: Theme, quiet = false): Promise<s
     notes.push('terminals wait until Claude Code shows the theme')
   } else {
     await update($, pending, () => '')
-    notes.push(...(await applyOutsideAsked($, root, theme, quiet)))
+    notes.push(...(await applyOutsideAsked($, root, theme, quiet, made)))
   }
 
   await update($, followed, () => theme.slug)
@@ -422,6 +479,7 @@ async function apply($: EngineInterface, theme: Theme, quiet = false): Promise<s
   return notes
 }
 
+export const NO_HOME = 'no home folder (HOME and USERPROFILE are not set)'
 export const FLIP_QUESTION = 'Other open Claude Code windows keep their old colors until they restart, and their text can be hard to read on the new terminal background. Change the terminals too?'
 export const FLIP_YES = 'Change the terminals'
 export const FLIP_NO = 'Only this Claude Code'
@@ -430,7 +488,7 @@ export const FLIP_NO = 'Only this Claude Code'
  * The terminals are shared by every Claude Code window, and each window keeps its own theme until it restarts.
  * A pick that turns the terminals from dark to light (or back) asks first; a try-on never flips them.
  */
-async function applyOutsideAsked($: EngineInterface, root: string, theme: Theme, quiet: boolean): Promise<string[]> {
+async function applyOutsideAsked($: EngineInterface, root: string, theme: Theme, quiet: boolean, made: Set<string> | undefined): Promise<string[]> {
   const shown = await read($, outside)
   const was = ordered().find(t => t.slug === shown)
   const flips = was ? was.dark !== theme.dark : !theme.dark
@@ -445,7 +503,7 @@ async function applyOutsideAsked($: EngineInterface, root: string, theme: Theme,
     if (answer !== FLIP_YES) return ['terminals kept their colors']
   }
   await update($, outside, () => theme.slug)
-  return applyOutside($, root, theme, !quiet)
+  return applyOutside($, root, theme, made, !quiet)
 }
 
 /**
@@ -453,7 +511,7 @@ async function applyOutsideAsked($: EngineInterface, root: string, theme: Theme,
  * lines. No two apps share a file, so the apps are written together: a pick costs the time of the slowest one, not
  * the sum. The notes keep the order of the list. wait: false is a try-on, which does not wait for Orca's CLI.
  */
-async function applyOutside($: EngineInterface, root: string, theme: Theme, wait = true): Promise<string[]> {
+async function applyOutside($: EngineInterface, root: string, theme: Theme, made: Set<string> | undefined, wait = true): Promise<string[]> {
   const local = fsPath((await $.env.get('LOCALAPPDATA')) || '')
   const appData = fsPath((await $.env.get('APPDATA')) || '')
   const xdgConfig = fsPath((await $.env.get('XDG_CONFIG_HOME')) || `${root}/.config`)
@@ -473,7 +531,7 @@ async function applyOutside($: EngineInterface, root: string, theme: Theme, wait
     return $.fs.read(path)
   }
   const writeConfig = async (path: string, section: BackupSection, name: string, old: string | undefined, next: string) => {
-    if (old !== undefined && next !== old) await backup($, root, section, name, old, path)
+    if (old !== undefined && next !== old) await backup($, root, section, name, old, made, path)
     await $.fs.write(path, next)
   }
   const reload = async (signal: string, name: string) => {
@@ -485,28 +543,27 @@ async function applyOutside($: EngineInterface, root: string, theme: Theme, wait
   }
 
   // 3. Windows Terminal: the scheme, set on the profile of the tab Claude Code runs in.
+  // The Store, Preview and unpackaged builds each keep their own settings file, and nothing in the session tells
+  // which build the tab runs in: every installed build gets the scheme, as every installed editor does.
   const windowsTerminal = async (notes: Notes) => {
-    let wtPath = ''
-    let wt: string | undefined
+    let found = false
+    let written = false
     for (const candidate of local ? WT_SETTINGS : []) {
-      wt = await readOr($, `${local}/${candidate}`)
-      if (wt !== undefined) {
-        wtPath = `${local}/${candidate}`
-        break
+      const wtPath = `${local}/${candidate}`
+      const wt = await readOr($, wtPath)
+      if (wt === undefined) continue
+      found = true
+      try {
+        const next = updateWtSettings(wt, toWtScheme(theme), await $.env.get('WT_PROFILE_ID'))
+        await backup($, root, 'wtSettings', 'wt-settings.json', wt, made, wtPath)
+        await $.fs.write(wtPath, next)
+        written = true
+      } catch (error) {
+        notes.push(`Windows Terminal skipped (${String(error).slice(0, 80)})`)
       }
     }
-    if (wt === undefined) {
-      notes.push('Windows Terminal not found, skipped')
-      return
-    }
-    try {
-      const next = updateWtSettings(wt, toWtScheme(theme), await $.env.get('WT_PROFILE_ID'))
-      await backup($, root, 'wtSettings', 'wt-settings.json', wt)
-      await $.fs.write(wtPath, next)
-      notes.push('Windows Terminal scheme')
-    } catch (error) {
-      notes.push(`Windows Terminal skipped (${String(error).slice(0, 80)})`)
-    }
+    if (written) notes.push('Windows Terminal scheme')
+    else if (!found) notes.push('Windows Terminal not found, skipped')
   }
 
   // The VS Code family. One editor's folders are written in turn: their backups share a name.
@@ -645,7 +702,7 @@ async function applyOutside($: EngineInterface, root: string, theme: Theme, wait
       if (await $.fs.exists(dir)) {
         const path = `${dir}/config.toml`
         const toml = await readOr($, path)
-        if (toml !== undefined) await backup($, root, 'herdrTuiConfig', 'config.toml', toml)
+        if (toml !== undefined) await backup($, root, 'herdrTuiConfig', 'config.toml', toml, made)
         await $.fs.write(path, updateHerdrTuiConfig(toml, theme))
         // Herdr does not watch config.toml: ask the running server to read it again. No server, no harm.
         let reloaded = false
@@ -683,10 +740,10 @@ async function applyOutside($: EngineInterface, root: string, theme: Theme, wait
   }
 
   // 5. The status line: a new `--theme` argument makes every open session run it again with the new accent.
-  const statusLine = async (notes: Notes) => void notes.push(...(await redrawStatusLine($, root, theme)))
+  const statusLine = async (notes: Notes) => void notes.push(...(await redrawStatusLine($, root, theme, made)))
 
   // 6. The Antigravity CLI (agy) status line: its colors, and its settings.json entry when agy is installed.
-  const agy = async (notes: Notes) => void notes.push(...(await syncAgy($, root, theme)))
+  const agy = async (notes: Notes) => void notes.push(...(await syncAgy($, root, theme, made)))
 
   const apps = [windowsTerminal, ides, warp, ghostty, kitty, iterm, alacritty, herdr, herdrTerminal, orca, accent, statusLine, agy]
   const written = await allDone(apps.map(async app => {
@@ -764,7 +821,7 @@ async function syncOrca($: EngineInterface, theme: Theme): Promise<string[]> {
     const ran = await $.process.run([cli, 'plugin', 'dev', 'request', dir, 'apply', '--data', JSON.stringify(toOrcaRequest(theme)), '--timeout-ms', '900'], {
       timeoutMs: ORCA_WAIT_MS,
     })
-    return [ran.exitCode === 0 ? 'Orca terminal theme' : 'Orca not reached, skipped']
+    return [ran.exitCode === 0 ? ORCA_DONE : 'Orca not reached, skipped']
   } catch (error) {
     return [`Orca skipped (${String(error).slice(0, 80)})`]
   }
@@ -772,21 +829,27 @@ async function syncOrca($: EngineInterface, theme: Theme): Promise<string[]> {
 
 // Orca's CLI takes 0.3 to 1 second for each call. One call runs at a time, and a theme that a later one replaced
 // while it waited is not sent: a try-on sends its theme here and goes on, a kept theme waits for the answer.
+const ORCA_DONE = 'Orca terminal theme'
 let orcaWanted: Theme | undefined // the last theme asked for
 let orcaSent: Theme | undefined // the theme of the call that runs now or ran last
+let orcaAnswer: string[] = [] // what the call that ran last answered
 let orcaWaiting = 0 // calls that wait or run
 let orcaCalls: Promise<string[]> = Promise.resolve([])
 
 function queueOrca($: EngineInterface, theme: Theme): Promise<string[]> {
-  // Asked while an earlier call still waits or runs: when that call sent this theme, its answer serves both.
   const repeat = orcaWaiting > 0
   orcaWanted = theme
   orcaWaiting++
-  orcaCalls = orcaCalls.then(async last => {
+  orcaCalls = orcaCalls.then(async () => {
     try {
-      if (orcaWanted !== theme || (repeat && orcaSent === theme)) return last
+      // A later theme replaced this one while it waited: it is not sent, and no other call's answer is its own.
+      if (orcaWanted !== theme) return []
+      // Asked while the call that sent this same theme still ran, and Orca took it: that answer serves both.
+      // An answer that failed does not: the theme is sent again.
+      if (repeat && orcaSent === theme && orcaAnswer.includes(ORCA_DONE)) return orcaAnswer
       orcaSent = theme
-      return await syncOrca($, theme)
+      orcaAnswer = await syncOrca($, theme)
+      return orcaAnswer
     } catch {
       // No failure stops the calls that come after this one.
       return ['Orca skipped']
@@ -801,17 +864,17 @@ function queueOrca($: EngineInterface, theme: Theme): Promise<string[]> {
  * Sets the `--theme` argument of the statusLine command in settings.json, when the command has one.
  * Reads the file again just before the write, so a change another session or Claude Code made meanwhile is kept.
  */
-async function redrawStatusLine($: EngineInterface, root: string, theme: Theme): Promise<string[]> {
+async function redrawStatusLine($: EngineInterface, root: string, theme: Theme, made: Set<string> | undefined): Promise<string[]> {
   const path = `${root}/.claude/settings.json`
   const slug = statusLineSlug(theme)
   try {
     const text = await readOr($, path)
     if (text === undefined || updateStatusLineTheme(text, slug) === undefined) return []
-    await backup($, root, 'claudeSettings', 'settings.json', text)
+    await backup($, root, 'claudeSettings', 'settings.json', text, made)
     const fresh = await readOr($, path)
     const next = fresh === undefined ? undefined : updateStatusLineTheme(fresh, slug)
     if (fresh === undefined || next === undefined) return []
-    if (fresh !== text) await backup($, root, 'claudeSettings', 'settings.json', fresh)
+    if (fresh !== text) await backup($, root, 'claudeSettings', 'settings.json', fresh, made)
     await $.fs.write(path, next)
     return ['status line theme']
   } catch (error) {
@@ -824,7 +887,7 @@ async function redrawStatusLine($: EngineInterface, root: string, theme: Theme):
  * has no settings file. The script is copied out of the plugin, like the Orca worker, because the plugin's own
  * folder changes with each update. An agy statusLine that is not Themmey's is left alone.
  */
-async function syncAgy($: EngineInterface, root: string, theme: Theme): Promise<string[]> {
+async function syncAgy($: EngineInterface, root: string, theme: Theme, made: Set<string> | undefined): Promise<string[]> {
   const settings = `${root}/.gemini/antigravity-cli/settings.json`
   try {
     const text = await readOr($, settings)
@@ -838,7 +901,7 @@ async function syncAgy($: EngineInterface, root: string, theme: Theme): Promise<
     if ((await readOr($, `${dir}/agy-colors.json`)) !== colors) await $.fs.write(`${dir}/agy-colors.json`, colors)
     const next = updateAgySettings(text, `node "${dir}/agy-statusline.mjs"`)
     if (next === undefined) return ['agy status line colors']
-    await backup($, root, 'agySettings', 'settings.json', text)
+    await backup($, root, 'agySettings', 'settings.json', text, made)
     await $.fs.write(settings, next)
     return ['agy status line']
   } catch (error) {
@@ -854,6 +917,7 @@ async function follow($: EngineInterface, preference: unknown): Promise<string[]
   const theme = findTheme(slugOfPreference(preference))
   if (!theme) return []
   const root = await home($)
+  if (!root) return []
   const livePath = `${root}/.claude/themes/${LIVE_SLUG}.json`
   const oldLive = await readOr($, livePath)
   const nextLive = JSON.stringify(toLiveTheme(theme), null, 2) + '\n'
@@ -866,11 +930,11 @@ async function follow($: EngineInterface, preference: unknown): Promise<string[]
   if (liveOk && accentOk && agyOk) return []
   const notes: string[] = []
   if (oldLive !== nextLive) {
-    if (oldLive !== undefined) await backup($, root, 'theme', `${LIVE_SLUG}.json`, oldLive)
+    if (oldLive !== undefined) await backup($, root, 'theme', `${LIVE_SLUG}.json`, oldLive, undefined)
     await $.fs.write(livePath, nextLive)
     notes.push(`theme file ${livePath}`)
   }
-  notes.push(...(await applyOutside($, root, theme)))
+  notes.push(...(await applyOutside($, root, theme, undefined)))
   await update($, outside, () => theme.slug)
   await update($, followed, () => theme.slug)
   await update($, current, () => theme.slug)
@@ -878,12 +942,13 @@ async function follow($: EngineInterface, preference: unknown): Promise<string[]
 }
 
 export const openPicker = async ($: EngineInterface) => {
-  const now = (await read($, current)) || (await currentSlug($))
-  await update($, current, () => now)
+  const shown = (await read($, current)) || (await currentSlug($))
+  await update($, current, was => was || shown)
+  // A keep or an undo that still writes: its theme is the one this picker opens on.
+  const now = settling?.slug ?? shown
   const start = findTheme(now) ?? DEFAULT_THEME
   tryOn++
-  opened = now
-  picking = new Set()
+  pick = { opened: now, backups: new Set() }
   await Promise.all([
     $.state.set(HIGHLIGHT, start.slug), $.state.set(TAB, start.dark ? 'dark' : 'light'),
     $.state.set(QUERY, ''), $.state.set(SEARCHING, false),
@@ -943,8 +1008,14 @@ export const register: Register = on => {
     if (query) {
       const theme = findTheme(query)
       if (!theme) return { text: `No theme matches "${query}". Run /${COMMAND} to browse.`, exitCode: 1 }
-      const notes = await apply($, theme)
-      return { text: `Theme: ${theme.label} (${notes.join('; ')})` }
+      try {
+        // After a pick that still writes, and in place of a try-on that still waits: every app ends on this theme.
+        tryOn++
+        const notes = await queue(() => apply($, theme))
+        return { text: `Theme: ${theme.label} (${notes.join('; ')})` }
+      } catch (error) {
+        return { text: `Could not apply ${theme.label}: ${String(error)}`, exitCode: 1 }
+      }
     }
     const opened = await openPicker($)
     return { text: opened.isPlaced ? 'Theme picker opened: ↑↓ to try on, Enter to keep, Esc to undo.' : 'Theme picker is waiting for room.' }
