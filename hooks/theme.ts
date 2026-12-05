@@ -88,6 +88,8 @@ export const SUBTLE_CONTRAST = 2.5
 export const TEXT_CONTRAST = 7
 export const ROLE_CONTRAST = 4.5
 export const LIGHT_SUBTLE_CONTRAST = 3.5
+/** The least contrast a light theme's terminal color needs on its background: ANSI text and the cursor have to show. */
+export const TERMINAL_CONTRAST = 3
 
 /** `color` darkened (light `bg`) or lightened (dark `bg`) in 1% steps until it reaches `min`; unchanged if it already does.
  *  `lighten` sets the direction for a `bg` near the middle, where its own luminance does not tell the theme's. */
@@ -98,6 +100,14 @@ export function readableOn(bg: string, color: string, min: number, lighten = lum
     if (contrast(bg, c) >= min) return c
   }
   return step < 0 ? '#000000' : '#ffffff'
+}
+
+/** Text drawn on `surface`: `color` moved until it reads there, or black or white when no step of it does.
+ *  A mid-tone surface takes neither a light nor a dark ink far enough, so the better of the two ends wins. */
+export function inkOn(surface: string, color: string, min = ROLE_CONTRAST): string {
+  const ink = readableOn(surface, color, min)
+  if (contrast(surface, ink) >= min) return ink
+  return contrast(surface, '#000000') > contrast(surface, '#ffffff') ? '#000000' : '#ffffff'
 }
 
 export const preferenceOf = (theme: Theme): string => `custom:themmey-${theme.slug}`
@@ -136,6 +146,8 @@ export function toClaudeTheme(theme: Theme): ClaudeTheme {
   // Dark themes lift message backgrounds toward light; light themes push them toward dark.
   const lift = (d: number) => lightness(c.bg, theme.dark ? d : -d)
   const ink = (hex: string, min = ROLE_CONTRAST) => inkFor(theme, hex, min)
+  // A light theme draws its prompt border and its meter fill on the background: move them off it when the palette's own is too faint.
+  const edge = (hex: string) => (theme.dark ? hex : readableOn(c.bg, hex, TERMINAL_CONTRAST, false))
   return {
     name: `Themmey ${theme.label}`,
     base: theme.dark ? 'dark-daltonized' : 'light-daltonized',
@@ -150,7 +162,7 @@ export function toClaudeTheme(theme: Theme): ClaudeTheme {
       remember: ink(c.func),
       warning: ink(c.yellow),
       merged: ink(c.purple),
-      promptBorder: c.selection,
+      promptBorder: edge(c.selection),
       planMode: ink(c.cyan),
       autoAccept: ink(c.func),
       bashBorder: c.yellow,
@@ -161,8 +173,8 @@ export function toClaudeTheme(theme: Theme): ClaudeTheme {
       userMessageBackgroundHover: lift(0.065),
       bashMessageBackgroundColor: mix(c.bg, c.yellow, 0.03),
       memoryBackgroundColor: mix(c.bg, c.purple, 0.065),
-      selectionBg: c.selection,
-      rate_limit_fill: c.accent,
+      selectionBg: selectionBg(theme),
+      rate_limit_fill: edge(c.accent),
       rate_limit_empty: lift(0.08),
       briefLabelYou: ink(c.interface),
       briefLabelClaude: ink(c.accent),
@@ -170,54 +182,79 @@ export function toClaudeTheme(theme: Theme): ClaudeTheme {
   }
 }
 
-/** A text color as the theme shows it: light themes darken it to `min` contrast; dark themes keep the source color. */
+/** A text color as the theme shows it: light themes darken it to `min` contrast; dark themes keep the source color.
+ *  The direction is the theme's, not the background's: a light theme with a deep background still darkens its text. */
 function inkFor(theme: Theme, hex: string, min: number): string {
-  return theme.dark ? hex : readableOn(theme.colors.bg, hex, min)
+  return theme.dark ? hex : readableOn(theme.colors.bg, hex, min, false)
 }
 
 export type WtScheme = Record<string, string>
+
+/** A light theme's selection background: the palette's own, lightened toward the page until the theme's text reads on it.
+ *  A dark selection on a light page would otherwise paint the page's own dark text on itself. */
+function selectionBg(theme: Theme): string {
+  const c = theme.colors
+  if (theme.dark) return c.selection
+  for (let i = 0; i <= 100; i++) {
+    const hex = mix(c.selection, c.bg, i / 100)
+    if (contrast(hex, c.fg) >= ROLE_CONTRAST) return hex
+  }
+  return c.bg
+}
+
+/** The terminal cursor: the palette's own, or the nearest shade of it that shows on a light background. */
+function cursorColor(theme: Theme): string {
+  const c = theme.colors
+  return theme.dark ? c.cursor : readableOn(c.bg, c.cursor, TERMINAL_CONTRAST, false)
+}
 
 /** Windows Terminal scheme, using the full ANSI palette when available. */
 export function toWtScheme(theme: Theme): WtScheme {
   const c = theme.colors
   const up = (hex: string) => hex.toUpperCase()
+  // A light theme's terminal colors are the palette's own, darkened until each reads on its background;
+  // a dark theme keeps its palette as it is.
+  const slot = (hex: string) => up(theme.dark ? hex : readableOn(c.bg, hex, TERMINAL_CONTRAST, false))
+  // A light theme's plain text is the palette's, darkened until body text reads; a dark theme keeps its own.
+  const text = up(theme.dark ? c.fg : readableOn(c.bg, c.fg, ROLE_CONTRAST, false))
+  const head = {
+    name: `Themmey ${theme.label}`,
+    background: up(c.bg),
+    foreground: text,
+    cursorColor: up(cursorColor(theme)),
+    selectionBackground: up(c.selection),
+  }
   if (theme.ansi) {
-    // Light themes still print plain text in ANSI white (see below).
-    const text = theme.dark ? undefined : up(c.fg)
     return {
-      name: `Themmey ${theme.label}`,
-      background: up(c.bg),
-      foreground: up(c.fg),
-      cursorColor: up(c.cursor),
-      selectionBackground: up(c.selection),
-      ...Object.fromEntries(Object.entries(theme.ansi).map(([key, hex]) => [key, up(hex)])),
-      ...(text ? { white: text, brightWhite: text } : {}),
+      ...head,
+      // Light themes still print plain text in ANSI white (see below), and their black has to read as text, not as a tint.
+      ...Object.fromEntries(Object.entries(theme.ansi).map(([key, hex]) => {
+        if (!theme.dark && (key === 'white' || key === 'brightWhite')) return [key, text]
+        if (!theme.dark && key === 'black' && contrast(c.bg, hex) < TERMINAL_CONTRAST) return [key, up(c.fg)]
+        return [key, slot(hex)]
+      })),
     }
   }
   return {
-    name: `Themmey ${theme.label}`,
-    background: up(c.bg),
-    foreground: up(c.fg),
-    cursorColor: up(c.cursor),
-    selectionBackground: up(c.selection),
+    ...head,
     black: up(theme.dark ? c.widget : c.fg),
-    red: up(c.red),
-    green: up(c.green),
-    yellow: up(c.yellow),
-    blue: up(c.blue),
-    purple: up(c.func),
-    cyan: up(c.cyan),
+    red: slot(c.red),
+    green: slot(c.green),
+    yellow: slot(c.yellow),
+    blue: slot(c.blue),
+    purple: slot(c.func),
+    cyan: slot(c.cyan),
     // Light themes: shells print plain text in ANSI white (PSReadLine's default token is ESC[37m),
     // so white and brightWhite must be readable on the light background, not a background tint.
-    white: up(c.fg),
-    brightBlack: up(c.subtle),
-    brightRed: up(c.error),
-    brightGreen: up(c.constant),
-    brightYellow: up(c.cls),
-    brightBlue: up(c.purple),
-    brightPurple: up(c.bool),
-    brightCyan: up(c.interface),
-    brightWhite: theme.dark ? '#FFFFFF' : up(c.fg),
+    white: text,
+    brightBlack: slot(c.subtle),
+    brightRed: slot(c.error),
+    brightGreen: slot(c.constant),
+    brightYellow: slot(c.cls),
+    brightBlue: slot(c.purple),
+    brightPurple: slot(c.bool),
+    brightCyan: slot(c.interface),
+    brightWhite: theme.dark ? '#FFFFFF' : text,
   }
 }
 
@@ -368,6 +405,8 @@ export function toHerdrColors(theme: Theme): Record<string, string> {
   const raised = lc(c.button ?? row(step(0.05)))
   // Tab names and sidebar text sit on chrome, terminal-side text on the background: readable on both.
   const ink = (color: string, min: number) => readableOn(chrome, readableOn(c.bg, color, min, theme.dark), min, theme.dark)
+  // A light theme's accent marks the active tab and the bar: it has to show on both.
+  const accent = lc(theme.dark ? c.accent : ink(c.accent, TERMINAL_CONTRAST))
   const colors: Record<string, string> = {
     background: lc(c.bg),
     surface: lc(c.bg),
@@ -382,8 +421,8 @@ export function toHerdrColors(theme: Theme): Record<string, string> {
     foreground: lc(c.fg),
     muted: lc(ink(c.muted, ROLE_CONTRAST)),
     dim: lc(ink(c.subtle, SUBTLE_CONTRAST)),
-    accent: lc(c.accent),
-    accent_foreground: contrast(c.accent, '#ffffff') >= contrast(c.accent, '#000000') ? '#ffffff' : '#000000',
+    accent,
+    accent_foreground: contrast(accent, '#ffffff') >= contrast(accent, '#000000') ? '#ffffff' : '#000000',
     solid: lc(c.fg),
     solid_foreground: lc(c.bg),
     selection: lc(c.selection),
@@ -477,9 +516,13 @@ const ANSI_KEYS = ['', 'bright'].flatMap(prefix =>
 function terminalPalette(theme: Theme) {
   const s = toWtScheme(theme)
   const hex = (key: string) => s[key]!.toLowerCase()
+  const bg = hex('background'), fg = hex('foreground'), cursor = hex('cursorColor'), selection = hex('selectionBackground')
   return {
-    bg: hex('background'), fg: hex('foreground'), cursor: hex('cursorColor'),
-    selection: hex('selectionBackground'), ansi: ANSI_KEYS.map(hex),
+    bg, fg, cursor, selection,
+    // The text drawn on the cursor and on a selection has to read on those, not on the background.
+    cursorText: inkOn(cursor, bg).toLowerCase(),
+    selectedText: inkOn(selection, fg).toLowerCase(),
+    ansi: ANSI_KEYS.map(hex),
   }
 }
 
@@ -495,13 +538,10 @@ export function toVscodeColors(theme: Theme): Record<string, string> {
   const border = lc(c.border ?? c.muted)
   const input = lc(c.input ?? c.widget)
   const button = lc(c.button ?? c.accent)
-  const accent = lc(c.accent)
+  // A light theme's accent draws borders and badges on the editor: it has to show there.
+  const accent = lc(theme.dark ? c.accent : readableOn(editor, c.accent, TERMINAL_CONTRAST, false))
   const selection = lc(c.selection)
-  const role = (bg: string, color = c.fg, min = ROLE_CONTRAST) => {
-    const ink = readableOn(bg, color, min)
-    if (contrast(bg, ink) >= min) return lc(ink)
-    return contrast(bg, '#000000') > contrast(bg, '#ffffff') ? '#000000' : '#ffffff'
-  }
+  const role = (bg: string, color = c.fg, min = ROLE_CONTRAST) => lc(inkOn(bg, color, min))
   const ansi = t.ansi.map((hex, i) => {
     const name = capitalized(ANSI_NAMES[i % 8]!)
     return [`terminal.ansi${i < 8 ? '' : 'Bright'}${name}`, hex]
@@ -565,7 +605,7 @@ export function toVscodeColors(theme: Theme): Record<string, string> {
 
 export function toVscodeTokenColors(theme: Theme) {
   const c = theme.colors
-  const ink = (hex: string, min = ROLE_CONTRAST) => readableOn(c.bg, hex, min).toLowerCase()
+  const ink = (hex: string, min = ROLE_CONTRAST) => readableOn(c.bg, hex, min, theme.dark).toLowerCase()
   return {
     comments: ink(c.subtle, LIGHT_SUBTLE_CONTRAST),
     strings: ink(c.green),
@@ -687,8 +727,8 @@ export function toGhosttyTheme(theme: Theme): string {
   return [
     `# Themmey ${theme.label}, written by themmey.`,
     `background = ${t.bg}`, `foreground = ${t.fg}`,
-    `cursor-color = ${t.cursor}`, `cursor-text = ${t.bg}`,
-    `selection-background = ${t.selection}`, `selection-foreground = ${t.fg}`,
+    `cursor-color = ${t.cursor}`, `cursor-text = ${t.cursorText}`,
+    `selection-background = ${t.selection}`, `selection-foreground = ${t.selectedText}`,
     ...t.ansi.map((hex, i) => `palette = ${i}=${hex}`),
     '',
   ].join('\n')
@@ -715,8 +755,8 @@ export function toKittyTheme(theme: Theme): string {
   return [
     `# Themmey ${theme.label}, written by themmey.`,
     `background ${t.bg}`, `foreground ${t.fg}`,
-    `cursor ${t.cursor}`, `cursor_text_color ${t.bg}`,
-    `selection_background ${t.selection}`, `selection_foreground ${t.fg}`,
+    `cursor ${t.cursor}`, `cursor_text_color ${t.cursorText}`,
+    `selection_background ${t.selection}`, `selection_foreground ${t.selectedText}`,
     ...t.ansi.map((hex, i) => `color${i} ${hex}`),
     '',
   ].join('\n')
@@ -742,8 +782,8 @@ export function toAlacrittyTheme(theme: Theme): string {
   ]
   return [
     '[colors.primary]', `background = "${t.bg}"`, `foreground = "${t.fg}"`, '',
-    '[colors.cursor]', `cursor = "${t.cursor}"`, `text = "${t.bg}"`, '',
-    '[colors.selection]', `background = "${t.selection}"`, `text = "${t.fg}"`, '',
+    '[colors.cursor]', `cursor = "${t.cursor}"`, `text = "${t.cursorText}"`, '',
+    '[colors.selection]', `background = "${t.selection}"`, `text = "${t.selectedText}"`, '',
     ...table('normal', t.ansi.slice(0, 8)),
     ...table('bright', t.ansi.slice(8)),
   ].join('\n')
@@ -824,8 +864,8 @@ export function toItermDynamicProfile(theme: Theme): string {
     Profiles: [{
       Name: 'Themmey', Guid: 'themmey-dynamic-profile',
       'Background Color': color(t.bg), 'Foreground Color': color(t.fg),
-      'Cursor Color': color(t.cursor), 'Cursor Text Color': color(t.bg),
-      'Selection Color': color(t.selection), 'Selected Text Color': color(t.fg),
+      'Cursor Color': color(t.cursor), 'Cursor Text Color': color(t.cursorText),
+      'Selection Color': color(t.selection), 'Selected Text Color': color(t.selectedText),
       ...ansi,
     }],
   }, null, 2) + '\n'
