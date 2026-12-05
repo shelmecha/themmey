@@ -13,7 +13,9 @@ import {
   rowOn,
   tomlTable,
   difference,
+  inkOn,
   TEXT_CONTRAST,
+  TERMINAL_CONTRAST,
   THEMES,
   DEFAULT_THEME,
   orcaCandidates,
@@ -232,6 +234,77 @@ test('readableOn keeps a passing color and moves a faint one away from the backg
   expect(luminance(readableOn('#282A36', '#44475A', 4.5))).toBeGreaterThan(luminance('#44475A'))
 })
 
+test('inkOn keeps an ink that reads and ends at black or white on a mid-tone surface', () => {
+  expect(inkOn('#282A36', '#F8F8F2')).toBe('#F8F8F2')
+  // Neither a lighter nor a darker step of a light ink reaches the ratio on a mid-tone selection: the better end wins.
+  expect(inkOn('#A277FF', '#edecee')).toBe('#000000')
+  expect(contrast('#A277FF', inkOn('#A277FF', '#edecee'))).toBeGreaterThanOrEqual(ROLE_CONTRAST)
+  // A surface as light as the ink darkens the ink instead of leaving it invisible.
+  expect(inkOn('#FFFFFF', '#FFFFFF')).not.toBe('#FFFFFF')
+  expect(contrast('#FFFFFF', inkOn('#FFFFFF', '#FFFFFF'))).toBeGreaterThanOrEqual(ROLE_CONTRAST)
+})
+
+test('a light theme darkens every terminal color until it reads on its background', () => {
+  const names = [...ANSI, ...ANSI.map(n => `bright${n[0]!.toUpperCase()}${n.slice(1)}`)]
+  for (const t of THEMES.filter(t => !t.dark)) {
+    const scheme = toWtScheme(t)
+    const text = readableOn(t.colors.bg, t.colors.fg, ROLE_CONTRAST, false).toUpperCase()
+    expect(scheme.foreground, t.name).toBe(text)
+    expect(scheme.white, t.name).toBe(text)
+    expect(scheme.brightWhite, t.name).toBe(text)
+    for (const n of names) {
+      expect(contrast(scheme.background!, scheme[n]!), `${t.name}: ${n} ${scheme[n]}`).toBeGreaterThanOrEqual(TERMINAL_CONTRAST)
+      expect(scheme[n]!.toLowerCase(), `${t.name}: ${n}`).not.toBe(scheme.background!.toLowerCase())
+    }
+    // The cursor, the prompt border and the meter fill are drawn on the background; a selection keeps the text on it.
+    expect(contrast(scheme.background!, scheme.cursorColor!), `${t.name}: cursor`).toBeGreaterThanOrEqual(TERMINAL_CONTRAST)
+    const o = toClaudeTheme(t).overrides
+    expect(contrast(t.colors.bg, o.promptBorder!), `${t.name}: promptBorder`).toBeGreaterThanOrEqual(TERMINAL_CONTRAST)
+    expect(contrast(t.colors.bg, o.rate_limit_fill!), `${t.name}: rate_limit_fill`).toBeGreaterThanOrEqual(TERMINAL_CONTRAST)
+    expect(contrast(o.selectionBg!, o.text!), `${t.name}: selectionBg`).toBeGreaterThanOrEqual(ROLE_CONTRAST)
+  }
+  // A light theme whose palette black is a background tint prints black as its text color instead.
+  const tinted = THEMES.find(t => !t.dark && t.ansi && contrast(t.colors.bg, t.ansi.black) < TERMINAL_CONTRAST)!
+  expect(toWtScheme(tinted).black).toBe(readableOn(tinted.colors.bg, tinted.colors.fg, ROLE_CONTRAST, false).toUpperCase())
+})
+
+test('the text on the cursor and on a selection reads there, in every terminal file', () => {
+  for (const t of THEMES) {
+    const scheme = toWtScheme(t)
+    const cursorText = inkOn(scheme.cursorColor!, scheme.background!).toLowerCase()
+    const selectedText = inkOn(scheme.selectionBackground!, scheme.foreground!).toLowerCase()
+    expect(contrast(scheme.cursorColor!, cursorText), `${t.name}: cursor text`).toBeGreaterThanOrEqual(ROLE_CONTRAST)
+    expect(contrast(scheme.selectionBackground!, selectedText), `${t.name}: selected text`).toBeGreaterThanOrEqual(ROLE_CONTRAST)
+    expect(toGhosttyTheme(t), t.name).toContain(`cursor-text = ${cursorText}`)
+    expect(toGhosttyTheme(t), t.name).toContain(`selection-foreground = ${selectedText}`)
+    expect(toKittyTheme(t), t.name).toContain(`cursor_text_color ${cursorText}`)
+    expect(toKittyTheme(t), t.name).toContain(`selection_foreground ${selectedText}`)
+    expect(toAlacrittyTheme(t), t.name).toContain(`text = "${cursorText}"`)
+    expect(toAlacrittyTheme(t), t.name).toContain(`text = "${selectedText}"`)
+  }
+  // A selection as light as the text is the case the ink exists for.
+  expect(toWtScheme(THEMES.find(t => t.slug === 'high-contrast')!).selectionBackground).toBe('#FFFFFF')
+})
+
+test('the credited light palettes carry their own colors', () => {
+  const own = (slug: string) => THEMES.find(t => t.slug === slug)!
+  // The slots that held another color of the palette, or a color the palette does not have.
+  expect(own('catppuccin-latte').colors).toMatchObject({ cyan: '#179299', magenta: '#ea76cb', subtle: '#acb0be', widget: '#e6e9ef' })
+  expect(own('gruvbox-light').colors).toMatchObject({ red: '#cc241d', green: '#98971a', yellow: '#d79921', blue: '#458588', magenta: '#b16286', cyan: '#689d6a', subtle: '#a89984' })
+  expect(own('ayu-light').colors).toMatchObject({ red: '#f07171', error: '#e65050', cyan: '#4cbf99', func: '#eba400', cls: '#22a4e6', constant: '#a37acc' })
+  expect(own('flexoki-light').colors).toMatchObject({ blue: '#205ea6' })
+  expect(own('rose-pine-dawn').colors).toMatchObject({ fg: '#575279', subtle: '#797593', cyan: '#d7827e' })
+  expect(own('everforest-light').colors).toMatchObject({ yellow: '#dfa000', blue: '#3a94c5', magenta: '#df69ba', subtle: '#829181' })
+  expect(own('solarized-light').colors).toMatchObject({ blue: '#268bd2', subtle: '#93a1a1' })
+  expect(own('github-light').colors).toMatchObject({ subtle: '#818b98' })
+  expect(own('cute-pink-light').colors).toMatchObject({ cyan: '#0598bc' })
+  // The palettes that ship a terminal palette of their own bring all 16 colors.
+  const names = [...ANSI, ...ANSI.map(n => `bright${n[0]!.toUpperCase()}${n.slice(1)}`)].sort()
+  for (const slug of ['catppuccin-latte', 'gruvbox-light', 'ayu-light', 'flexoki-light', 'rose-pine-dawn', 'cute-pink-light']) {
+    expect(Object.keys(own(slug).ansi ?? {}).sort(), slug).toEqual(names)
+  }
+})
+
 test('every Windows Terminal scheme has the 16 ansi colors', async () => {
   for (const t of THEMES) {
     const scheme = toWtScheme(t)
@@ -239,13 +312,18 @@ test('every Windows Terminal scheme has the 16 ansi colors', async () => {
     expect(names).toHaveLength(16)
     for (const n of names) expect(scheme[n], `${t.name}: ${n}`).toMatch(/^#[0-9A-F]{6}$/)
     expect(scheme.name).toBe(`Themmey ${t.label}`)
+    const text = (t.dark ? t.colors.fg : readableOn(t.colors.bg, t.colors.fg, ROLE_CONTRAST, false)).toUpperCase()
     if (t.ansi) for (const [key, hex] of Object.entries(t.ansi)) {
-      const lightText = !t.dark && (key === 'white' || key === 'brightWhite')
-      expect(scheme[key], `${t.label}: ${key}`).toBe((lightText ? t.colors.fg : hex).toUpperCase())
+      // A light theme prints plain text in ANSI white, and its black has to read as text; every other slot is the
+      // palette's own color, darkened until it reads on the background.
+      if (!t.dark && (key === 'white' || key === 'brightWhite')) expect(scheme[key], `${t.label}: ${key}`).toBe(text)
+      else if (!t.dark && key === 'black' && contrast(t.colors.bg, hex) < TERMINAL_CONTRAST) expect(scheme[key], `${t.label}: black`).toBe(text)
+      else expect(scheme[key], `${t.label}: ${key}`).toBe((t.dark ? hex : readableOn(t.colors.bg, hex, TERMINAL_CONTRAST, false)).toUpperCase())
     }
     if (!t.dark) {
-      expect(scheme.white).toBe(t.colors.fg.toUpperCase())
-      expect(scheme.brightWhite).toBe(t.colors.fg.toUpperCase())
+      expect(scheme.foreground).toBe(text)
+      expect(scheme.white).toBe(text)
+      expect(scheme.brightWhite).toBe(text)
     }
   }
 })
@@ -504,9 +582,9 @@ test('Herdr shows a tab in every theme: bars stand apart from the background, an
     }
   }
   // The palettes whose sidebar is the background color: about half of the pack.
-  expect(shaded).toBe(87)
+  expect(shaded).toBe(88)
   // The rows that sat too near the bar: three palette selections and the buttons themmey shades.
-  expect(moved).toEqual({ selected: 3, raised: 78 })
+  expect(moved).toEqual({ selected: 3, raised: 76 })
   // A row that shows stays; one that does not moves away from the background, or toward it when no such step exists.
   expect(rowOn('#404040', ['#202020', '#101010'], [], '#ffffff', true)).toBe('#404040')
   expect(luminance(rowOn('#222222', ['#202020', '#101010'], [], '#ffffff', true))).toBeGreaterThan(luminance('#222222'))
@@ -743,8 +821,8 @@ test('iTerm2 produces one stable sRGB dynamic profile with the full terminal pal
   const names = ['black', 'red', 'green', 'yellow', 'blue', 'purple', 'cyan', 'white']
   const colors: Record<string, string> = {
     'Background Color': scheme.background!, 'Foreground Color': scheme.foreground!,
-    'Cursor Color': scheme.cursorColor!, 'Cursor Text Color': scheme.background!,
-    'Selection Color': scheme.selectionBackground!, 'Selected Text Color': scheme.foreground!,
+    'Cursor Color': scheme.cursorColor!, 'Cursor Text Color': inkOn(scheme.cursorColor!, scheme.background!),
+    'Selection Color': scheme.selectionBackground!, 'Selected Text Color': inkOn(scheme.selectionBackground!, scheme.foreground!),
   }
   names.forEach((name, i) => {
     colors[`Ansi ${i} Color`] = scheme[name]!
