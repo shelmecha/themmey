@@ -251,16 +251,22 @@ export function nextWarpFile(settings: string | undefined): (typeof WARP_FILES)[
   return active ? WARP_FILES[1] : WARP_FILES[0]
 }
 
+/** The table a TOML line opens (`[a.b]` or `[[a.b]]`, with spaces or a comment after it); undefined for any other line. */
+export function tomlTable(line: string): string | undefined {
+  const header = /^\s*\[\[?([^\[\]]*)\]\]?\s*(?:#.*)?$/.exec(line)
+  return header ? header[1]!.trim().replace(/\s*\.\s*/g, '.') : undefined
+}
+
 /** Warp's settings.toml with [appearance.themes] set to the custom theme in `file`; other lines stay as they are. */
 export function updateWarpSettings(settings: string | undefined, file: string, name: string): string {
   const line = `theme = { custom = { name = ${JSON.stringify(name)}, path = ${JSON.stringify(file)} } }`
   const lines = (settings ?? '').split(/\r?\n/)
-  const start = lines.findIndex(l => l.trim() === '[appearance.themes]')
+  const start = lines.findIndex(l => tomlTable(l) === 'appearance.themes')
   if (start < 0) {
     const body = (settings ?? '').replace(/\s*$/, '')
     return `${body}${body ? '\n\n' : ''}[appearance.themes]\nsystem_theme = false\n${line}\n`
   }
-  let end = lines.findIndex((l, i) => i > start && /^\s*\[/.test(l))
+  let end = lines.findIndex((l, i) => i > start && tomlTable(l) !== undefined)
   if (end < 0) end = lines.length
   const kept = lines.slice(start + 1, end).filter(l => l.trim() !== '' && !/^\s*(theme|system_theme)\s*=/.test(l))
   const out = [...lines.slice(0, start + 1), 'system_theme = false', line, ...kept]
@@ -324,6 +330,28 @@ export function panelChrome(theme: Theme, rows: readonly string[] = []): string 
   return own
 }
 
+// Herdr draws the selected row and tab, and its small buttons, on the bar. The text on a row that moves stays as
+// readable as it was, up to this ratio.
+export const ROW_TEXT_CONTRAST = 3.5
+
+/** A row color drawn on the bar: `color` when it shows on every one of `surfaces`; else its nearest 1% lightness step,
+ *  away from the background (toward it only when no such step exists), that shows on each, stays apart from the
+ *  `others` rows when it can and keeps `text` readable. */
+export function rowOn(color: string, surfaces: readonly string[], others: readonly string[], text: string, lighten: boolean): string {
+  const shows = (c: string, on: readonly string[]) => on.every(s => difference(s, c) >= PANEL_MIN_STEP)
+  if (shows(color, surfaces)) return color
+  const readable = Math.min(ROW_TEXT_CONTRAST, contrast(color, text))
+  for (const clear of [[...surfaces, ...others], surfaces]) {
+    for (const step of lighten ? [0.01, -0.01] : [-0.01, 0.01]) {
+      for (let i = 1; i <= 100; i++) {
+        const c = lightness(color, step * i)
+        if (shows(c, clear) && contrast(c, text) >= readable) return c
+      }
+    }
+  }
+  return color
+}
+
 /** Every Herdr UI color by its theme name, from the same colors as the Windows Terminal scheme. */
 export function toHerdrColors(theme: Theme): Record<string, string> {
   const c = theme.colors
@@ -332,10 +360,12 @@ export function toHerdrColors(theme: Theme): Record<string, string> {
   const step = (delta: number) => lc(lightness(c.bg, theme.dark ? delta : -delta))
   const ansi = ['black', 'red', 'green', 'yellow', 'blue', 'purple', 'cyan', 'white']
   // Use the palette's panel colors when supplied, with background tints as fallbacks.
-  const raised = lc(c.button ?? step(0.05))
   const hover = lc(c.hover ?? step(0.07))
   const border = lc(c.border ?? step(0.1))
-  const chrome = panelChrome(theme, [hover, c.selection, border, raised])
+  const chrome = panelChrome(theme, [hover, c.selection, border, lc(c.button ?? step(0.05))])
+  // The selected row and a button themmey shades itself show on the bar in every theme; a palette's own button stays.
+  const row = (color: string) => lc(rowOn(color, [chrome, c.bg], [hover], c.fg, theme.dark))
+  const raised = lc(c.button ?? row(step(0.05)))
   // Tab names and sidebar text sit on chrome, terminal-side text on the background: readable on both.
   const ink = (color: string, min: number) => readableOn(chrome, readableOn(c.bg, color, min, theme.dark), min, theme.dark)
   const colors: Record<string, string> = {
@@ -346,7 +376,7 @@ export function toHerdrColors(theme: Theme): Record<string, string> {
     popover: lc(c.popup ?? step(0.03)),
     raised,
     hover,
-    selected: lc(c.selection),
+    selected: row(c.selection),
     border,
     input: lc(c.input ?? step(0.03)),
     foreground: lc(c.fg),
@@ -411,8 +441,8 @@ export function updateHerdrTuiConfig(text: string | undefined, theme: Theme): st
   const kept: string[] = []
   let skipping = false
   for (const line of (text ?? '').split(/\r?\n/)) {
-    const header = /^\s*\[([^\]]+)\]\s*$/.exec(line)
-    if (header) skipping = header[1]!.trim() === 'theme' || header[1]!.trim().startsWith('theme.')
+    const table = tomlTable(line)
+    if (table !== undefined) skipping = table === 'theme' || table.startsWith('theme.')
     if (!skipping) kept.push(line)
   }
   const body = kept.join('\n').replace(/\s*$/, '')
