@@ -319,6 +319,33 @@ test('moving tries each theme on in every app once it rests; Esc puts back the t
   expect(JSON.parse(keys.written.get(LIVE_FILE)!).name).toBe(liveName(fallback))
 })
 
+test('a picker opened on a theme that is not ours shows a highlight in the pane only; Enter makes the first write', async ($, on) => {
+  const { files, log } = world(on)
+  // The first run: Claude Code draws one of its own themes, so Esc would have no theme to put back.
+  files.set(SETTINGS, JSON.stringify({ env: { A: '1' }, theme: 'dark' }, null, 2))
+  const clock = mock.clock(on)
+  await $.session.start(START)
+  const first = await $.command.run({ ...RUN, args: '' })
+  expect(first.text).toContain('↑↓ to preview, Enter to apply, Esc to close.')
+  const ui = await mount($)
+  const before = [...files]
+  await $.ui.scroll({ ...pane, offset: 1, by: 1, bodyRows: 30, contentRows: 40, pointer: { column: 4, row: 8 }, origin: person })
+  await clock.advance(500)
+  await drained()
+  // No file and no setting changed: Esc has nothing to undo.
+  expect([...files]).toEqual(before)
+  expect(log.config).toEqual([])
+  await ui.press({ key: 'card-' + nearby.slug })
+  await clock.advance(1)
+  await drained()
+  expect(JSON.parse(files.get(SETTINGS)!).theme).toBe(LIVE)
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe(scheme(nearby))
+  await ui.unmount()
+  // The kept theme is one of ours: the next picker tries a highlight on, and its Esc goes back to the kept theme.
+  const next = await $.command.run({ ...RUN, args: '' })
+  expect(next.text).toContain('↑↓ to try on, Enter to keep, Esc to undo.')
+})
+
 test('a highlight that goes back to the theme in use while another try-on still writes puts every app back', async ($, on) => {
   const { files, log } = world(on)
   const clock = mock.clock(on)
