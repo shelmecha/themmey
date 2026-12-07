@@ -30,6 +30,27 @@ function sessionColor(cid) {
   return ''
 }
 
+const luminance = hex => {
+  const n = parseInt(hex.replace(/^#/, ''), 16)
+  const chan = v => {
+    const s = v / 255
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+  }
+  return 0.2126 * chan((n >> 16) & 255) + 0.7152 * chan((n >> 8) & 255) + 0.0722 * chan(n & 255)
+}
+
+function readableSessionColor(hex, textHex) {
+  const clean = hex.startsWith('#') ? hex : `#${hex}`
+  const isLightTheme = /^#[0-9a-f]{6}$/i.test(textHex) && luminance(textHex) < 0.35
+  const lum = luminance(clean)
+  if (!isLightTheme && lum >= 0.22) return clean
+  if (isLightTheme && lum <= 0.28) return clean
+  const target = isLightTheme ? 0x22 : 0xf0
+  const n = parseInt(clean.slice(1), 16)
+  const mix = v => Math.round(v + (target - v) * 0.45).toString(16).padStart(2, '0')
+  return `#${mix((n >> 16) & 255)}${mix((n >> 8) & 255)}${mix(n & 255)}`
+}
+
 const fg = (hex, s) => {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex ?? '')
   if (!m) return s
@@ -50,13 +71,13 @@ try {
 const c = colors()
 const cid = typeof st.conversation_id === 'string' && st.conversation_id ? st.conversation_id : typeof st.session_id === 'string' ? st.session_id : ''
 const customHex = sessionColor(cid)
-if (customHex) c.claude = customHex
+if (customHex) c.claude = readableSessionColor(customHex, c.text)
 const left = [] // [plain, colored]
 const add = (plain, hex) => left.push([plain, fg(hex, plain)])
 
 if (st.cycle_mode) {
   const modeColor = st.cycle_mode === 'plan' ? c.planMode : st.cycle_mode === 'auto' ? c.warning : c.autoAccept
-  add(`⏵⏵ ${st.cycle_mode} mode on`, modeColor)
+  add(`\u00bb ${st.cycle_mode} mode on`, modeColor)
   add(' (shift+tab to cycle)', c.inactive)
 }
 if (st.agent_state && st.agent_state !== 'idle') add(`${left.length ? ' · ' : ''}${st.agent_state}`, c.claude)

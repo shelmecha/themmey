@@ -178,7 +178,7 @@
       aria-labelledby="tab-themes"
     >
       <div class="toolbar">
-        <div class="filter-group" role="group" aria-label="Filter themes by brightness">
+        <div class="filter-group" role="group" aria-label="Filter themes by section">
           <button class="filter-pill is-active" type="button" data-filter="all" aria-pressed="true">
             <span>All</span>
             <span id="count-all" class="pill-count"></span>
@@ -201,7 +201,33 @@
             <span>Light</span>
             <span id="count-light" class="pill-count"></span>
           </button>
+          <button class="filter-pill" type="button" data-filter="windows" aria-pressed="false">
+            <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true">
+              <rect width="20" height="16" x="2" y="4" rx="2"/>
+              <path d="M2 8h20"/>
+              <path d="m7 15 3-3-3-3"/>
+              <path d="M12 15h4"/>
+            </svg>
+            <span>Windows</span>
+            <span id="count-windows" class="pill-count"></span>
+          </button>
         </div>
+
+        <button
+          id="win-font-toggle"
+          class="retro-font-btn"
+          type="button"
+          aria-pressed="false"
+          title="Optional classic console font for Windows themes"
+        >
+          <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true">
+            <polyline points="4 7 4 4 20 4 20 7"/>
+            <line x1="9" x2="15" y1="20" y2="20"/>
+            <line x1="12" x2="12" y1="4" y2="20"/>
+          </svg>
+          <span>Retro font</span>
+          <span id="win-font-state" class="pill-count">OFF</span>
+        </button>
 
         <div class="search-wrap">
           <svg class="icon icon-sm search-icon" viewBox="0 0 24 24" aria-hidden="true">

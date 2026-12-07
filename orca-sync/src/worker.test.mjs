@@ -44,6 +44,25 @@ test('applies both modes using the current revision and returns the theme select
   }
 })
 
+test('forwards optional Windows chrome tokens when provided and rejects invalid tokens', async () => {
+  const { calls, apply } = worker()
+  const tokens = { '--background': '#000080', '--foreground': '#ffffff', '--sidebar': '#c0c0c0' }
+  await apply({ name, mode: 'dark', terminal, tokens })
+  const [, data] = calls[1]
+  assert.deepEqual(JSON.parse(data.app), { schemaVersion: 1, base: 'dark', tokens })
+  // Partial overrides preserve required --background and --foreground from terminal.
+  const partial = worker()
+  await partial.apply({ name, mode: 'dark', terminal, tokens: { '--sidebar': '#123456' } })
+  assert.deepEqual(JSON.parse(partial.calls[1][1].app).tokens, {
+    '--background': terminal.background,
+    '--foreground': terminal.foreground,
+    '--sidebar': '#123456',
+  })
+  for (const badTokens of [{}, { background: '#000000' }, { '--background': '#GGGGGG' }, 'bad']) {
+    await assert.rejects(apply({ name, mode: 'dark', terminal, tokens: badTokens }), { code: 'invalid_params' })
+  }
+})
+
 test('rejects invalid requests before calling the host', async () => {
   const { calls, apply } = worker()
   const valid = { name, mode: 'dark', terminal }
