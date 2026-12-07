@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- Single-source release manifest & CI hygiene: removed duplicate `plugins[].version` from `.claude-plugin/marketplace.json` so `.claude-plugin/plugin.json` is the single SemVer source, pinned GitHub Actions to 40-char commit SHAs with explicit top-level `permissions: contents: read`, and added `scripts/release-hygiene.test.mjs`.
+- Cross-OS test matrix: expanded GitHub Actions CI to run `windows-latest` and `ubuntu-latest`, and normalized POSIX test-runner path resolution for mocked Windows drive/UNC paths in `hooks/picker.test.ts` so all 156 plugin tests pass on Linux as well as Windows.
+
 ## 0.4.0
 
 - Windows section: a fourth `WINDOWS` tab in `/themmey` and on the showcase page with 8 classic Windows and DOS terminal themes (`Campbell`, `Command Prompt`, `MS-DOS`, `Phosphor Amber`, `PowerShell`, `QBasic`, `Command Silver`, and `Windows 3.1`), bringing the catalog to 175 themes. Windows Terminal gets matching classic titlebar chrome and cursor shapes (`vintage` or `filledBox`) without adding desktop wallpaper or OS chrome.
