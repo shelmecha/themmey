@@ -47,7 +47,7 @@ export type Accent = {
   subtle: string
 }
 
-export type Theme = { name: string; label: string; slug: string; dark: boolean; colors: ThemeColors; ansi?: Ansi16 }
+export type Theme = { name: string; label: string; slug: string; dark: boolean; windows?: boolean; colors: ThemeColors; ansi?: Ansi16 }
 
 declare module 'claude-code' {
   interface PluginState {
@@ -59,6 +59,6 @@ declare module 'claude-code' {
      * outside: the slug whose colors the terminals show now;
      * pending: the slug whose terminal colors wait until Claude Code draws the live file.
      */
-    'themmey': { highlight: string; tab: 'dark' | 'light' | 'favorites'; query: string; searching: boolean; current: string; followed: string; live: string; seen: string; asked: boolean; pending: string; outside: string }
+    'themmey': { highlight: string; tab: 'dark' | 'light' | 'windows' | 'favorites'; query: string; searching: boolean; current: string; appliedFont: boolean; followed: string; live: string; seen: string; asked: boolean; pending: string; outside: string }
   }
 }

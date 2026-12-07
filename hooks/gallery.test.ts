@@ -5,11 +5,17 @@ import { DEFAULT_THEME, ordered } from './theme'
 const themes = ordered()
 const dark = themes.filter(t => t.dark)
 const light = themes.filter(t => !t.dark)
+const windows = themes.filter(t => t.windows)
 
 test('tabs cycle both ways and search within each list by name or slug', () => {
   expect(nextTab('favorites', false)).toBe('dark')
   expect(nextTab('dark', true)).toBe('favorites')
+  expect(nextTab('light', false)).toBe('windows')
+  expect(nextTab('windows', false)).toBe('favorites')
+  expect(nextTab('favorites', true)).toBe('windows')
   expect(themesIn(themes, 'light', [])).toEqual(light)
+  expect(themesIn(themes, 'windows', [])).toEqual(windows)
+  expect(windows).toHaveLength(8)
   expect(themesIn(themes, 'dark', [], 'SAKURA FOG')).toContain(DEFAULT_THEME)
   expect(themesIn(themes, 'dark', [], 'KURA-FO')).toContain(DEFAULT_THEME)
   const favorites = toggleFavorite([], light[0]!.slug)

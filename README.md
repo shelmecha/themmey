@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="Themmey: 167 cute palettes for Claude Code" width="100%">
+  <img src="assets/banner.svg" alt="Themmey: 175 cute palettes for Claude Code" width="100%">
 </p>
 
 <p align="center">
@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-e594bf?style=for-the-badge&labelColor=2b252b"></a>
-  <a href="https://shelmecha.github.io/themmey/"><img alt="167 themes" src="https://img.shields.io/badge/themes-167-9b6bdf?style=for-the-badge&labelColor=2b252b"></a>
+  <a href="https://shelmecha.github.io/themmey/"><img alt="175 themes" src="https://img.shields.io/badge/themes-175-9b6bdf?style=for-the-badge&labelColor=2b252b"></a>
   <a href="#install"><img alt="Claude Code plugin" src="https://img.shields.io/badge/Claude%20Code-plugin-efa554?style=for-the-badge&labelColor=2b252b"></a>
   <img alt="Windows · macOS · Linux" src="https://img.shields.io/badge/platform-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-cbb1c5?style=for-the-badge&labelColor=2b252b">
 </p>
@@ -40,7 +40,7 @@
   <a href="https://shelmecha.github.io/themmey/">Browse the themes ♥</a>
 </p>
 
-Themmey is a theme picker for Claude Code on Windows, macOS, and Linux. Browse 167 palettes as color cards in three tabs, **DARK**, **LIGHT** and **♥ favorites**, and preview each one before applying it. One pick can recolor Claude Code, your IDE, and your terminal together.
+Themmey is a theme picker for Claude Code on Windows, macOS, and Linux. Browse 175 palettes as color cards in four tabs, **DARK**, **LIGHT**, **WINDOWS**, and **♥ favorites**, and preview each one before applying it. One pick can recolor Claude Code, your IDE, and your terminal together.
 
 <p align="center">
   <a href="https://shelmecha.github.io/themmey/">
@@ -63,15 +63,16 @@ Type `/themmey` to open the picker.
 
 | Key | What it does |
 |---|---|
-| `Tab` / `Shift+Tab` | Switch between DARK, LIGHT and ♥ favorites |
+| `Tab` / `Shift+Tab` | Switch between DARK, LIGHT, WINDOWS and ♥ favorites |
 | `↑` / `↓` | Choose a theme. Every app tries it on as you go |
 | `Enter` or a mouse click | Keep the theme |
 | `Esc` | Put back the theme you had |
 | `r` | Pick a random theme |
 | `f` | Add or remove a favorite |
+| `t` | Toggle optional classic console fonts in WINDOWS (default off) |
 | `/` | Search by name (`Esc` clears the search) |
 
-Type `/themmey <name>` to apply a theme directly.
+Type `/themmey <name>` to apply a theme directly (pass `--font` or `--no-font` to toggle optional classic fonts on Windows themes).
 
 The terminals are shared by every Claude Code window, and each window keeps its colors until it restarts. So a pick that turns the terminals from dark to light (or back) asks first, and a try-on leaves them as they are.
 
@@ -128,7 +129,7 @@ Themmey finds `orca.exe` or `orca` on your `PATH` and also checks the standard m
 
 <br>
 
-Choose your preferred theme in each app, then run `/plugin uninstall themmey@themmey` in Claude Code. If you loaded the Orca worker, remove it from **Settings → Plugins → Development folders** and delete `~/.claude/themmey`.
+First switch to a non-Windows theme (accepting any prompt to update the terminals) so retro window chrome, cursors, and fonts are restored cleanly from `retro-state.json` before deleting plugin files. Then choose your preferred theme in each app and run `/plugin uninstall themmey@themmey` in Claude Code. If you loaded the Orca worker, remove it from **Settings → Plugins → Development folders** and finally delete `~/.claude/themmey`.
 
 - In IDE settings, remove the Themmey-managed Modern theme scopes from `workbench.colorCustomizations` and `editor.tokenColorCustomizations`.
 - Remove the Ghostty theme directive, Kitty include, and Alacritty import for Themmey before deleting the corresponding theme files. Remove `DynamicProfiles/themmey.json` from iTerm2 after choosing a new default profile.

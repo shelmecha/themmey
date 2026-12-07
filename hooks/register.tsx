@@ -12,6 +12,7 @@ import {
   VSCODE_IDES,
   findTheme,
   liveName,
+  mergeRestoring,
   ordered,
   preferenceOf,
   slugOfLiveTheme,
@@ -33,20 +34,24 @@ import {
   toOrcaRequest,
   toWarpTheme,
   toWtScheme,
+  retroFontOf,
   updateAlacrittyConfig,
   updateClaudeSettings,
   updateGhosttyConfig,
+  updateHerdrFonts,
   updateHerdrSettings,
   updateHerdrTuiConfig,
   updateKittyConfig,
   updateStatusLineTheme,
   updateAgySettings,
-  updateWtSettings,
-  updateVscodeSettings,
+  updateVscodeSettingsWithState,
   nextWarpFile,
+  updateWarpFont,
   updateWarpSettings,
+  updateWtSettingsWithState,
   warpThemeName,
 } from './theme'
+import type { HerdrRetroState, RetroSlot, RetroState, WarpRetroState, WtRetroState } from './theme'
 import { cardLabel, cardRows, galleryLayout, moveIn, moveKeys, nextTab, tabs, themesIn, toggleFavorite } from './gallery'
 import type { MoveKey, Tab } from './gallery'
 import { splitBoxes, splitReply } from './labels'
@@ -70,6 +75,7 @@ const tab = atom(TAB, 'dark')
 const query = atom(QUERY, '')
 const searching = atom(SEARCHING, false)
 const current = atom({ plugin: 'themmey', key: 'current' } as const, '')
+const appliedFont = atom({ plugin: 'themmey', key: 'appliedFont' } as const, false)
 // The theme whose scheme and accent were last written, for follow() when there is no accent file.
 const followed = atom({ plugin: 'themmey', key: 'followed' } as const, '')
 // The theme preference Claude Code draws with now. It reads the preference only at start and from /theme
@@ -138,8 +144,8 @@ async function matches($: EngineInterface, section: Tab, text: string) {
 export const TRY_ON_MS = 150
 let tryOn = 0 // bumped by each highlight change; a waiting try-on runs only while it is still the latest
 let applying: Promise<unknown> = Promise.resolve() // applies run one at a time
-/** One opening of the picker: the slug it opened on, for Esc, and the backups made since: one per file, not one per try-on. */
-type Picking = { opened: string; backups: Set<string> }
+/** One opening of the picker: the slug and retro-font toggle it opened on, for Esc, and the backups made since: one per file, not one per try-on. */
+type Picking = { opened: string; openedFont: boolean; toggledFont: boolean; backups: Set<string> }
 let pick: Picking | undefined // the open picker
 let settling: { slug: string } | undefined // the theme a keep or an undo still writes: a picker that opens now opens on it
 
@@ -172,7 +178,7 @@ function queueApply($: EngineInterface, theme: Theme, quiet: boolean, made?: Set
  */
 const paneOnly = () => !!pick && !findTheme(pick.opened)
 
-function scheduleTryOn($: EngineInterface) {
+function scheduleTryOn($: EngineInterface, force = false) {
   const mine = ++tryOn
   if (paneOnly()) return
   const set = pick?.backups
@@ -180,7 +186,7 @@ function scheduleTryOn($: EngineInterface) {
     if (mine !== tryOn) return
     const theme = findTheme(await read($, highlight))
     // The theme in use is read when this try-on's turn comes: a try-on that still writes has not changed it yet.
-    if (theme) void queueApply($, theme, true, set, async () => mine === tryOn && theme.slug !== (await read($, current)))
+    if (theme) void queueApply($, theme, true, set, async () => mine === tryOn && (force || theme.slug !== (await read($, current))))
   })
 }
 
@@ -244,11 +250,19 @@ async function keep($: EngineInterface, theme: Theme) {
   })
 }
 
-/** Esc: put back the theme the picker opened on, if a try-on changed it. */
+/** Esc: put back the theme and retro-font toggle the picker opened on, if a try-on changed them. */
 async function undo($: EngineInterface) {
-  const back = findTheme(pick?.opened ?? '')
+  const mine = pick
+  const back = findTheme(mine?.opened ?? '')
+  const openedFont = mine?.openedFont
+  const toggledFont = mine?.toggledFont === true
   await settle($, back?.slug, async made => {
-    if (!back || back.slug === (await read($, current))) return
+    const storeFont = (await $.store.get('windowsFont')) === true
+    if (toggledFont && openedFont !== undefined && storeFont !== openedFont) await setWindowsFont($, openedFont)
+    const fontApplied = await read($, appliedFont)
+    const expectedFont = Boolean(back?.windows && (toggledFont ? openedFont : storeFont))
+    const fontDrifted = toggledFont && openedFont !== undefined && fontApplied !== expectedFont
+    if (!back || (!fontDrifted && back.slug === (await read($, current)))) return
     try {
       await apply($, back, true, made)
       $.ui.toast(`Theme: back to ${back.label}`)
@@ -282,6 +296,26 @@ async function favorite($: EngineInterface) {
     // Store reads, unlike state reads, do not subscribe the drawing.
     await $.ui.invalidate('ui.render')
     return
+  }
+}
+
+async function setWindowsFont($: EngineInterface, nextValue?: boolean): Promise<boolean> {
+  for (;;) {
+    const held = await $.store.get('windowsFont', { isVersioned: true })
+    const was = held.value === true
+    const next = nextValue ?? !was
+    if (!(await $.store.set('windowsFont', next, { ifVersion: held.version })).isSet) continue
+    return next
+  }
+}
+
+async function toggleWindowsFont($: EngineInterface) {
+  if (pick) pick.toggledFont = true
+  await setWindowsFont($)
+  await $.ui.invalidate('ui.render')
+  if (!paneOnly()) {
+    const theme = findTheme(await read($, highlight))
+    if (theme?.windows) scheduleTryOn($, true)
   }
 }
 
@@ -331,10 +365,21 @@ async function backup($: EngineInterface, root: string, section: BackupSection, 
   if (made?.has(key)) return ''
   const base = `${root}/.claude/backups/${BACKUP_SECTIONS[section]}/${name}.${stamp(new Date())}`
   let target = base
-  if (source !== name) {
-    for (let i = 1; await $.fs.exists(target); i++) target = `${base}.${i}`
+  for (let i = 0; ; i++) {
+    target = i === 0 ? base : `${base}.${i}`
+    if (await $.fs.exists(target)) continue
+    try {
+      const claim = await $.fs.write(target, text, { ifVersion: 0 })
+      if (!claim || claim.isSet) break
+    } catch (error) {
+      let exists = false
+      try {
+        exists = await $.fs.exists(target)
+      } catch {}
+      if (exists) continue
+      throw error
+    }
   }
-  await $.fs.write(target, text)
   made?.add(key)
   return target
 }
@@ -382,7 +427,9 @@ async function flushPending($: EngineInterface): Promise<void> {
   const root = await home($)
   if (!theme || !root) return
   await update($, pending, () => '')
-  await applyOutsideAsked($, root, theme, false, undefined)
+  const winFontAtApply = (await $.store.get('windowsFont')) === true
+  const outsideRes = await applyOutsideAsked($, root, theme, false, undefined, winFontAtApply)
+  if (outsideRes.didRun) await update($, appliedFont, () => outsideRes.appliedFont)
 }
 
 /** Opens Claude Code's /theme for the person, after the hook that made the pick has returned. */
@@ -466,16 +513,21 @@ async function apply($: EngineInterface, theme: Theme, quiet = false, made?: Set
 
   // 3 and 4. Windows Terminal and the accent file. While Claude Code still draws another theme, the terminals wait:
   // a light terminal under a dark Claude Code theme (or the other way) leaves the typed text unreadable.
+  const winFontAtApply = (await $.store.get('windowsFont')) === true
+  let appliedFontResult: boolean | undefined
   if (select) {
     if (!quiet) await update($, pending, () => theme.slug)
     notes.push('terminals wait until Claude Code shows the theme')
   } else {
     await update($, pending, () => '')
-    notes.push(...(await applyOutsideAsked($, root, theme, quiet, made)))
+    const outsideRes = await applyOutsideAsked($, root, theme, quiet, made, winFontAtApply)
+    notes.push(...outsideRes.notes)
+    if (outsideRes.didRun) appliedFontResult = outsideRes.appliedFont
   }
 
   await update($, followed, () => theme.slug)
   await update($, current, () => theme.slug)
+  if (appliedFontResult !== undefined) await update($, appliedFont, () => appliedFontResult)
   if (quiet) return notes
   if (select) {
     notes.push(`Claude Code: select "${liveName(theme)}" in /theme one time`)
@@ -491,26 +543,105 @@ export const FLIP_QUESTION = 'Other open Claude Code windows keep their old colo
 export const FLIP_YES = 'Change the terminals'
 export const FLIP_NO = 'Only this Claude Code'
 
+type RetroSlotGroup = 'wt' | 'herdr' | 'warp' | 'vscode'
+type RetroSlotMap = {
+  wt: WtRetroState
+  herdr: HerdrRetroState
+  warp: WarpRetroState
+  vscode: RetroSlot<string>
+}
+
+let retroChain: Promise<void> = Promise.resolve()
+
+const nonEmptySlot = <T,>(slot: T | undefined): T | undefined =>
+  slot && typeof slot === 'object' && !Object.keys(slot).length ? undefined : slot
+
+function setRetroSlot<K extends RetroSlotGroup>(
+  state: RetroState,
+  group: K,
+  path: string,
+  slot: RetroSlotMap[K] | undefined,
+): RetroState {
+  const { claudeDesktop: _legacy, ...next } = state as RetroState & { claudeDesktop?: unknown }
+  const prevMap = state[group] as Record<string, RetroSlotMap[K]> | undefined
+  const nextMap: Record<string, RetroSlotMap[K]> = prevMap ? { ...prevMap } : {}
+  if (slot !== undefined) {
+    nextMap[path] = slot
+    next[group] = nextMap as RetroState[K]
+  } else if (prevMap && Object.hasOwn(prevMap, path)) {
+    delete nextMap[path]
+    if (Object.keys(nextMap).length) next[group] = nextMap as RetroState[K]
+    else delete next[group]
+  }
+  return next
+}
+
+/** Serializes read-modify-write access to `retro-state.json` across parallel app syncs and overlapping applies. */
+async function withRetroState<T>(
+  $: EngineInterface,
+  retroPath: string,
+  fn: (ctx: { state: RetroState; save: (next: RetroState) => Promise<void> }) => Promise<T>,
+): Promise<T> {
+  let resolveOut!: (v: T) => void
+  let rejectOut!: (e: unknown) => void
+  const out = new Promise<T>((res, rej) => {
+    resolveOut = res
+    rejectOut = rej
+  })
+  retroChain = retroChain.then(async () => {
+    try {
+      const raw = await readOr($, retroPath)
+      let state: RetroState = {}
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw) as unknown
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) state = parsed as RetroState
+        } catch {
+          state = {}
+        }
+      }
+      let wrote = raw !== undefined
+      const save = async (next: RetroState) => {
+        if (Object.keys(next).length === 0 && !wrote) return
+        await $.fs.write(retroPath, JSON.stringify(next, null, 2) + '\n')
+        wrote = true
+      }
+      resolveOut(await fn({ state, save }))
+    } catch (error) {
+      rejectOut(error)
+    }
+  })
+  return out
+}
+
 /**
  * The terminals are shared by every Claude Code window, and each window keeps its own theme until it restarts.
  * A pick that turns the terminals from dark to light (or back) asks first; a try-on never flips them.
  */
-async function applyOutsideAsked($: EngineInterface, root: string, theme: Theme, quiet: boolean, made: Set<string> | undefined): Promise<string[]> {
+async function applyOutsideAsked(
+  $: EngineInterface,
+  root: string,
+  theme: Theme,
+  quiet: boolean,
+  made: Set<string> | undefined,
+  winFontAtApply?: boolean,
+): Promise<{ notes: string[]; didRun: boolean; appliedFont: boolean }> {
   const shown = await read($, outside)
   const was = ordered().find(t => t.slug === shown)
   const flips = was ? was.dark !== theme.dark : !theme.dark
   if (flips) {
-    if (quiet) return ['terminals keep their colors during a try-on']
+    if (quiet) return { notes: ['terminals keep their colors during a try-on'], didRun: false, appliedFont: false }
     let answer = ''
     try {
       answer = await $.ui.ask(FLIP_QUESTION, { header: 'Terminals', options: [FLIP_YES, FLIP_NO] })
     } catch {
       // Dismissed, or no one to ask: the terminals stay as they are.
     }
-    if (answer !== FLIP_YES) return ['terminals kept their colors']
+    if (answer !== FLIP_YES) return { notes: ['terminals kept their colors'], didRun: false, appliedFont: false }
   }
   await update($, outside, () => theme.slug)
-  return applyOutside($, root, theme, made, !quiet)
+  const res = await applyOutside($, root, theme, made, !quiet, winFontAtApply)
+  return { ...res, didRun: true }
 }
 
 /**
@@ -518,12 +649,25 @@ async function applyOutsideAsked($: EngineInterface, root: string, theme: Theme,
  * lines. No two apps share a file, so the apps are written together: a pick costs the time of the slowest one, not
  * the sum. The notes keep the order of the list. wait: false is a try-on, which does not wait for Orca's CLI.
  */
-async function applyOutside($: EngineInterface, root: string, theme: Theme, made: Set<string> | undefined, wait = true): Promise<string[]> {
+async function applyOutside(
+  $: EngineInterface,
+  root: string,
+  theme: Theme,
+  made: Set<string> | undefined,
+  wait = true,
+  winFontAtApply?: boolean,
+): Promise<{ notes: string[]; appliedFont: boolean }> {
   const local = fsPath((await $.env.get('LOCALAPPDATA')) || '')
   const appData = fsPath((await $.env.get('APPDATA')) || '')
   const xdgConfig = fsPath((await $.env.get('XDG_CONFIG_HOME')) || `${root}/.config`)
   const xdgData = fsPath((await $.env.get('XDG_DATA_HOME')) || `${root}/.local/share`)
   const appSupport = `${root}/Library/Application Support`
+
+  const windowsFont = winFontAtApply ?? ((await $.store.get('windowsFont')) === true)
+  const wantRetroFont = theme.windows && windowsFont ? retroFontOf(theme) : undefined
+  const retroPath = `${root}/.claude/themmey/retro-state.json`
+  let fontDegraded = false
+  let restoreFailed = false
 
   type Notes = string[]
   const attempt = async (notes: Notes, label: string, sync: () => Promise<void>) => {
@@ -541,90 +685,283 @@ async function applyOutside($: EngineInterface, root: string, theme: Theme, made
     if (old !== undefined && next !== old) await backup($, root, section, name, old, made, path)
     await $.fs.write(path, next)
   }
+  type RetroPlan = {
+    group: RetroSlotGroup
+    path: string
+    label: string
+    applying: boolean
+    prev: RetroSlotMap[RetroSlotGroup] | undefined
+    hadFont: boolean
+    nextText: string
+    fallbackText: string
+    slotChanged: boolean
+    nextSlot: RetroSlotMap[RetroSlotGroup] | undefined
+    writeApp: (text: string) => Promise<void>
+    onSuccess?: () => void
+    onError?: (err: unknown) => void
+  }
+
+  const hasTrackedFont = <K extends RetroSlotGroup>(group: K, slot: RetroSlotMap[K] | undefined): boolean => {
+    if (!slot) return false
+    if (group === 'wt') {
+      const wtSlot = slot as WtRetroState
+      return Object.values(wtSlot.profiles ?? {}).some(p => Boolean(p.fontFace || p.antialiasingMode))
+    }
+    return true
+  }
+
+  // Run all retro-capable app syncs (WT, VS Code IDEs, Warp, Herdr) under a single journal lock so reads, pre-save, writes, and rollbacks stay serialized against overlapping apply/follow calls.
+  const retroApps = async (notes: Notes) => {
+    await withRetroState($, retroPath, async ({ state, save }) => {
+      const plans: RetroPlan[] = []
+      let wtFound = false
+      let wtWritten = false
+      let wtProfileId: string | undefined
+
+      const addPlan = <K extends RetroSlotGroup>(
+        group: K,
+        path: string,
+        label: string,
+        applying: boolean,
+        oldText: string | undefined,
+        compute: (text: string | undefined, prev: RetroSlotMap[K] | undefined, useRetro: boolean) => { text: string; slot?: RetroSlotMap[K] },
+        writeApp: (text: string) => Promise<void>,
+        onSuccess?: () => void,
+        onError?: (err: unknown) => void,
+      ) => {
+        const prev = state[group]?.[path] as RetroSlotMap[K] | undefined
+        const next = compute(oldText, prev, applying)
+        const nextSlot = nonEmptySlot(next.slot)
+        plans.push({
+          group,
+          path,
+          label,
+          applying,
+          prev,
+          hadFont: hasTrackedFont(group, prev),
+          nextText: next.text,
+          fallbackText: compute(oldText, undefined, false).text,
+          slotChanged: JSON.stringify(nextSlot) !== JSON.stringify(prev),
+          nextSlot,
+          writeApp,
+          onSuccess,
+          onError,
+        })
+      }
+
+      const planWt = async () => {
+        wtProfileId = await $.env.get('WT_PROFILE_ID')
+        await allDone((local ? WT_SETTINGS : []).map(async candidate => {
+          const wtPath = `${local}/${candidate}`
+          const wtText = await readOr($, wtPath)
+          if (wtText === undefined) return
+          wtFound = true
+          try {
+            addPlan(
+              'wt',
+              wtPath,
+              'Windows Terminal',
+              Boolean(theme.windows),
+              wtText,
+              (text, prev, useRetro) => {
+                const updated = updateWtSettingsWithState(
+                  text!,
+                  toWtScheme(theme),
+                  wtProfileId,
+                  useRetro ? { theme, windowsFont, state: prev } : prev ? { state: prev } : undefined,
+                )
+                return { text: updated.text, slot: updated.state }
+              },
+              async text => {
+                await backup($, root, 'wtSettings', 'wt-settings.json', wtText, made, wtPath)
+                await $.fs.write(wtPath, text)
+              },
+              () => { wtWritten = true },
+              err => notes.push(`Windows Terminal skipped (${String(err).slice(0, 80)})`),
+            )
+          } catch (error) {
+            notes.push(`Windows Terminal skipped (${String(error).slice(0, 80)})`)
+          }
+        }))
+      }
+
+      const ideRoots = [appData || xdgConfig]
+      const planIdes = async () => {
+        await attempt(notes, 'VS Code-family macOS discovery', async () => {
+          if (await $.fs.exists(appSupport)) ideRoots.push(appSupport)
+        })
+        await allDone(VSCODE_IDES.map(async ide => {
+          for (const base of new Set(ideRoots)) {
+            await attempt(notes, ide.label, async () => {
+              const dir = `${base}/${ide.dir}/User`
+              const path = `${dir}/settings.json`
+              const oldText = await readConfig(path)
+              if (oldText === undefined && !(await $.fs.exists(dir))) return
+              addPlan(
+                'vscode',
+                path,
+                ide.label,
+                Boolean(wantRetroFont),
+                oldText,
+                (text, prev, useRetro) => updateVscodeSettingsWithState(
+                  text,
+                  theme,
+                  useRetro ? { wantFont: wantRetroFont?.face, slot: prev } : prev ? { slot: prev } : undefined,
+                ),
+                async text => {
+                  if (text !== oldText) await writeConfig(path, 'vscodeSettings', `${ide.slug}-settings.json`, oldText, text)
+                },
+                () => notes.push(`${ide.label} theme`),
+              )
+            })
+          }
+        }))
+      }
+
+      const planWarp = async () => {
+        const planOne = async (dir: string, tomlPath: string, absolute: boolean) => {
+          const oldText = await readConfig(tomlPath)
+          const file = nextWarpFile(oldText)
+          addPlan(
+            'warp',
+            tomlPath,
+            'Warp',
+            Boolean(wantRetroFont),
+            oldText,
+            (text, prev, useRetro) => {
+              const path = `${dir}/${file}`
+              const baseNext = updateWarpSettings(text, absolute ? path : file, warpThemeName(theme))
+              const res = useRetro
+                ? updateWarpFont(baseNext, wantRetroFont?.face, prev)
+                : prev
+                  ? updateWarpFont(baseNext, undefined, prev)
+                  : { text: baseNext, state: {} }
+              return { text: res.text, slot: res.state }
+            },
+            async text => {
+              await $.fs.write(`${dir}/${file}`, toWarpTheme(theme))
+              await writeConfig(tomlPath, 'warpTheme', 'settings.toml', oldText, text)
+            },
+            () => notes.push('Warp theme'),
+          )
+        }
+        if (appData) {
+          await attempt(notes, 'Warp', async () => {
+            const dir = `${appData}/warp/Warp`
+            if (local && await $.fs.exists(dir)) await planOne(`${dir}/data/themes`, `${local}/warp/Warp/config/settings.toml`, false)
+          })
+          return
+        }
+        await attempt(notes, 'Warp', async () => {
+          const dir = `${root}/.warp`
+          if (await $.fs.exists(dir)) await planOne(`${dir}/themes`, `${dir}/settings.toml`, true)
+        })
+        await attempt(notes, 'Warp', async () => {
+          const config = `${xdgConfig}/warp-terminal`
+          const data = `${xdgData}/warp-terminal`
+          if (await $.fs.exists(config) || await $.fs.exists(data)) {
+            await planOne(`${data}/themes`, `${config}/settings.toml`, true)
+          }
+        })
+      }
+
+      const planHerdr = async () => {
+        for (const dir of new Set([`${root}/.config/herdr-app`, `${xdgConfig}/herdr-app`])) {
+          await attempt(notes, 'Herdr', async () => {
+            if (!(await $.fs.exists(dir))) return
+            const path = `${dir}/settings.json`
+            const oldText = await readConfig(path)
+            addPlan(
+              'herdr',
+              path,
+              'Herdr',
+              Boolean(wantRetroFont),
+              oldText,
+              (text, prev, useRetro) => {
+                const baseNext = updateHerdrSettings(text, theme)
+                const res = useRetro
+                  ? updateHerdrFonts(baseNext, wantRetroFont?.face, prev)
+                  : prev
+                    ? updateHerdrFonts(baseNext, undefined, prev)
+                    : { text: baseNext, state: {} }
+                return { text: res.text, slot: res.state }
+              },
+              async text => {
+                await $.fs.write(`${dir}/themes/${HERDR_THEME}.json`, toHerdrTheme(theme))
+                await writeConfig(path, 'herdrSettings', 'settings.json', oldText, text)
+              },
+              () => notes.push('Herdr theme'),
+            )
+          })
+        }
+      }
+
+      await allDone([planWt(), planIdes(), planWarp(), planHerdr()])
+
+      let preState: RetroState = state
+      let anyPreChanged = false
+      const stagedByPlan = plans.map(plan => mergeRestoring(plan.prev, plan.nextSlot))
+      for (let i = 0; i < plans.length; i++) {
+        const plan = plans[i]!
+        const staged = stagedByPlan[i]
+        if (JSON.stringify(staged) !== JSON.stringify(plan.prev)) {
+          preState = setRetroSlot(preState, plan.group, plan.path, staged as never)
+          anyPreChanged = true
+        }
+      }
+      let saveDegraded = false
+      if (anyPreChanged) {
+        try {
+          await save(preState)
+        } catch (error) {
+          saveDegraded = true
+          notes.push(`retro state skipped (${String(error).slice(0, 60)})`)
+        }
+      }
+
+      let postState = saveDegraded ? state : preState
+      let anyPostChanged = false
+      for (let i = 0; i < plans.length; i++) {
+        const plan = plans[i]!
+        const staged = stagedByPlan[i]
+        if (saveDegraded && plan.slotChanged) {
+          if (wantRetroFont && !plan.hadFont) fontDegraded = true
+          if (plan.hadFont && !wantRetroFont) restoreFailed = true
+        }
+        try {
+          await plan.writeApp(saveDegraded && plan.slotChanged ? plan.fallbackText : plan.nextText)
+          plan.onSuccess?.()
+          if (!saveDegraded && JSON.stringify(staged) !== JSON.stringify(plan.nextSlot)) {
+            postState = setRetroSlot(postState, plan.group, plan.path, plan.nextSlot as never)
+            anyPostChanged = true
+          }
+        } catch (error) {
+          if (wantRetroFont && !plan.hadFont) fontDegraded = true
+          if (plan.hadFont && !wantRetroFont) restoreFailed = true
+          if (!saveDegraded && JSON.stringify(staged) !== JSON.stringify(plan.prev)) {
+            postState = setRetroSlot(postState, plan.group, plan.path, plan.prev as never)
+            anyPostChanged = true
+          }
+          if (plan.onError) plan.onError(error)
+          else notes.push(`${plan.label} skipped (${String(error).slice(0, 80)})`)
+        }
+      }
+
+      if (anyPostChanged) {
+        try {
+          await save(postState)
+        } catch {}
+      }
+      if (wtWritten) notes.push('Windows Terminal scheme')
+      else if (!wtFound) notes.push('Windows Terminal not found, skipped')
+    })
+  }
   const reload = async (signal: string, name: string) => {
     try {
       await $.process.run(['pkill', signal, '-x', name], { timeoutMs: 1000 })
     } catch {
       // A stopped terminal has no process to reload.
     }
-  }
-
-  // 3. Windows Terminal: the scheme, set on the profile of the tab Claude Code runs in.
-  // The Store, Preview and unpackaged builds each keep their own settings file, and nothing in the session tells
-  // which build the tab runs in: every installed build gets the scheme, as every installed editor does.
-  const windowsTerminal = async (notes: Notes) => {
-    let found = false
-    let written = false
-    for (const candidate of local ? WT_SETTINGS : []) {
-      const wtPath = `${local}/${candidate}`
-      const wt = await readOr($, wtPath)
-      if (wt === undefined) continue
-      found = true
-      try {
-        const next = updateWtSettings(wt, toWtScheme(theme), await $.env.get('WT_PROFILE_ID'))
-        await backup($, root, 'wtSettings', 'wt-settings.json', wt, made, wtPath)
-        await $.fs.write(wtPath, next)
-        written = true
-      } catch (error) {
-        notes.push(`Windows Terminal skipped (${String(error).slice(0, 80)})`)
-      }
-    }
-    if (written) notes.push('Windows Terminal scheme')
-    else if (!found) notes.push('Windows Terminal not found, skipped')
-  }
-
-  // The VS Code family. One editor's folders are written in turn: their backups share a name.
-  const ideRoots = [appData || xdgConfig]
-  const ides = async (notes: Notes) => {
-    await attempt(notes, 'VS Code-family macOS discovery', async () => {
-      if (await $.fs.exists(appSupport)) ideRoots.push(appSupport)
-    })
-    const each = VSCODE_IDES.map(async ide => {
-      const mine: Notes = []
-      for (const base of new Set(ideRoots)) {
-        await attempt(mine, ide.label, async () => {
-          const dir = `${base}/${ide.dir}/User`
-          const path = `${dir}/settings.json`
-          const old = await readConfig(path)
-          if (old === undefined && !(await $.fs.exists(dir))) return
-          const next = updateVscodeSettings(old, theme)
-          if (next !== old) await writeConfig(path, 'vscodeSettings', `${ide.slug}-settings.json`, old, next)
-          mine.push(`${ide.label} theme`)
-        })
-      }
-      return mine
-    })
-    notes.push(...(await allDone(each)).flat())
-  }
-
-  // Warp watches settings.toml, so switch between two files on each pick.
-  const warp = async (notes: Notes) => {
-    const syncWarp = async (dir: string, tomlPath: string, absolute: boolean) => {
-      const old = await readConfig(tomlPath)
-      const file = nextWarpFile(old)
-      const path = `${dir}/${file}`
-      await $.fs.write(path, toWarpTheme(theme))
-      await writeConfig(tomlPath, 'warpTheme', 'settings.toml', old, updateWarpSettings(old, absolute ? path : file, warpThemeName(theme)))
-      notes.push('Warp theme')
-    }
-    if (appData) {
-      await attempt(notes, 'Warp', async () => {
-        const dir = `${appData}/warp/Warp`
-        if (local && await $.fs.exists(dir)) await syncWarp(`${dir}/data/themes`, `${local}/warp/Warp/config/settings.toml`, false)
-      })
-      return
-    }
-    await attempt(notes, 'Warp', async () => {
-      const dir = `${root}/.warp`
-      if (await $.fs.exists(dir)) await syncWarp(`${dir}/themes`, `${dir}/settings.toml`, true)
-    })
-    await attempt(notes, 'Warp', async () => {
-      const config = `${xdgConfig}/warp-terminal`
-      const data = `${xdgData}/warp-terminal`
-      if (await $.fs.exists(config) || await $.fs.exists(data)) {
-        await syncWarp(`${data}/themes`, `${config}/settings.toml`, true)
-      }
-    })
   }
 
   // Ghostty, Kitty and iTerm2: macOS and Linux only.
@@ -687,21 +1024,6 @@ async function applyOutside($: EngineInterface, root: string, theme: Theme, made
     })
   }
 
-  // Herdr's settings colors apply even when the theme menu overrides the theme name.
-  const herdr = async (notes: Notes) => {
-    for (const dir of new Set([`${root}/.config/herdr-app`, `${xdgConfig}/herdr-app`])) {
-      await attempt(notes, 'Herdr', async () => {
-        if (!(await $.fs.exists(dir))) return
-        const path = `${dir}/settings.json`
-        const old = await readConfig(path)
-        const next = updateHerdrSettings(old, theme)
-        await $.fs.write(`${dir}/themes/${HERDR_THEME}.json`, toHerdrTheme(theme))
-        await writeConfig(path, 'herdrSettings', 'settings.json', old, next)
-        notes.push('Herdr theme')
-      })
-    }
-  }
-
   // Herdr's running terminal server reads the new colors on config reload.
   const herdrTerminal = async (notes: Notes) => {
     try {
@@ -752,13 +1074,13 @@ async function applyOutside($: EngineInterface, root: string, theme: Theme, made
   // 6. The Antigravity CLI (agy) status line: its colors, and its settings.json entry when agy is installed.
   const agy = async (notes: Notes) => void notes.push(...(await syncAgy($, root, theme, made)))
 
-  const apps = [windowsTerminal, ides, warp, ghostty, kitty, iterm, alacritty, herdr, herdrTerminal, orca, accent, statusLine, agy]
+  const apps = [retroApps, ghostty, kitty, iterm, alacritty, herdrTerminal, orca, accent, statusLine, agy]
   const written = await allDone(apps.map(async app => {
     const notes: Notes = []
     await app(notes)
     return notes
   }))
-  return written.flat()
+  return { notes: written.flat(), appliedFont: Boolean(restoreFailed || (wantRetroFont && !fontDegraded)) }
 }
 
 /** Waits for every one, then fails with the first failure: no write is still on its way when the pick ends. */
@@ -941,10 +1263,13 @@ async function follow($: EngineInterface, preference: unknown): Promise<string[]
     await $.fs.write(livePath, nextLive)
     notes.push(`theme file ${livePath}`)
   }
-  notes.push(...(await applyOutside($, root, theme, undefined)))
+  const winFontAtApply = (await $.store.get('windowsFont')) === true
+  const outsideRes = await applyOutside($, root, theme, undefined, true, winFontAtApply)
+  notes.push(...outsideRes.notes)
   await update($, outside, () => theme.slug)
   await update($, followed, () => theme.slug)
   await update($, current, () => theme.slug)
+  await update($, appliedFont, () => outsideRes.appliedFont)
   return notes
 }
 
@@ -955,9 +1280,10 @@ export const openPicker = async ($: EngineInterface) => {
   const now = settling?.slug ?? shown
   const start = findTheme(now) ?? DEFAULT_THEME
   tryOn++
-  pick = { opened: now, backups: new Set() }
+  const openedFont = (await $.store.get('windowsFont')) === true
+  pick = { opened: now, openedFont, toggledFont: false, backups: new Set() }
   await Promise.all([
-    $.state.set(HIGHLIGHT, start.slug), $.state.set(TAB, start.dark ? 'dark' : 'light'),
+    $.state.set(HIGHLIGHT, start.slug), $.state.set(TAB, start.windows ? 'windows' : start.dark ? 'dark' : 'light'),
     $.state.set(QUERY, ''), $.state.set(SEARCHING, false),
   ])
   return $.ui.open({ id: PANE, title: 'Themes', focus: true, closeOnEscape: true, columns: 48 })
@@ -986,6 +1312,7 @@ export async function pickerKey($: EngineInterface, e: UiKeyInput, next: (event:
     } else if (key === '/') await changeQuery($, '')
     else if (key === 'f') await favorite($)
     else if (key === 'r') await navigate($, 'random')
+    else if (key === 't' && (await read($, tab)) === 'windows') await toggleWindowsFont($)
     else return next(e)
   }
   return {}
@@ -1002,6 +1329,8 @@ export const register: Register = on => {
     const atStart = await currentSlug($)
     await update($, followed, was => was || atStart)
     await update($, outside, was => was || atStart)
+    const startWinFont = (await $.store.get('windowsFont')) === true
+    await update($, appliedFont, () => Boolean(findTheme(atStart)?.windows && startWinFont))
     await $.command.register({
       name: COMMAND,
       description: 'Pick a color theme for Claude Code, IDEs, and terminals (↑↓ try on, Enter keep)',
@@ -1011,10 +1340,20 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: COMMAND }, async ($, e) => {
-    const query = e.args.trim()
+    let raw = e.args.trim()
+    let fontFlag: boolean | undefined
+    const fontMatch = raw.match(/(?:^|\s)(--no-font|--font(?:=(on|off)|\s+(on|off))?)(?=\s|$)/i)
+    if (fontMatch) {
+      const full = fontMatch[1]!.toLowerCase()
+      const mode = (fontMatch[2] ?? fontMatch[3] ?? '').toLowerCase()
+      fontFlag = full === '--no-font' || mode === 'off' ? false : true
+      raw = raw.replace(fontMatch[0]!, ' ').trim()
+    }
+    const query = raw
     if (query) {
       const theme = findTheme(query)
       if (!theme) return { text: `No theme matches "${query}". Run /${COMMAND} to browse.`, exitCode: 1 }
+      if (fontFlag !== undefined) await setWindowsFont($, fontFlag)
       try {
         // After a pick that still writes, and in place of a try-on that still waits: every app ends on this theme.
         tryOn++
@@ -1023,6 +1362,20 @@ export const register: Register = on => {
       } catch (error) {
         return { text: `Could not apply ${theme.label}: ${String(error)}`, exitCode: 1 }
       }
+    }
+    if (fontFlag !== undefined) {
+      await setWindowsFont($, fontFlag)
+      const activeTheme = findTheme((await read($, current)) || (await currentSlug($)))
+      if (activeTheme?.windows) {
+        try {
+          tryOn++
+          const notes = await queue(() => apply($, activeTheme))
+          return { text: `Windows retro font: ${fontFlag ? 'on' : 'off'} (${activeTheme.label}; ${notes.join('; ')})` }
+        } catch (error) {
+          return { text: `Could not update font on ${activeTheme.label}: ${String(error)}`, exitCode: 1 }
+        }
+      }
+      return { text: `Windows retro font: ${fontFlag ? 'on' : 'off'}` }
     }
     const opened = await openPicker($)
     const keys = paneOnly() ? '↑↓ to preview, Enter to apply, Esc to close.' : '↑↓ to try on, Enter to keep, Esc to undo.'
@@ -1050,9 +1403,10 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Input } = $.ui.resolve(e)
-    const [section, text, active, slug, chosen, stored] = await Promise.all([
-      read($, tab), read($, query), read($, searching), read($, highlight), read($, current), $.store.get('favorites'),
+    const [section, text, active, slug, chosen, stored, winFontRaw] = await Promise.all([
+      read($, tab), read($, query), read($, searching), read($, highlight), read($, current), $.store.get('favorites'), $.store.get('windowsFont'),
     ])
+    const windowsFont = winFontRaw === true
     const favorites = storedSlugs(stored)
     const list = themesIn(LIST, section, favorites, text)
     const index = Math.max(0, list.findIndex(theme => theme.slug === slug))
@@ -1061,8 +1415,10 @@ export const register: Register = on => {
     const width = e.props.bodyColumns
     const height = e.props.scroll.bodyRows
     if (e.surface === 'terminal') terminalSize = { width, height }
-    const { columns, cardWidth, visibleRows, preview, footer, hints } = galleryLayout(width, height, active)
-    const prompt = preview && await $.env.get('USERPROFILE') ? 'PS C:\\projects> ' : '~/projects $ '
+    const { columns, cardWidth, visibleRows, preview, footer, hints } = galleryLayout(width, height, active, section, windowsFont)
+    const prompt = preview && theme?.windows
+      ? (theme.slug === 'powershell' ? 'PS C:\\WINDOWS> ' : 'C:\\WINDOWS> ')
+      : preview && await $.env.get('USERPROFILE') ? 'PS C:\\projects> ' : '~/projects $ '
     let strip = null
     if (preview && theme && e.surface === 'terminal') {
       const { Raster } = $.ui.resolve(e)
@@ -1075,7 +1431,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         {preview && theme && <Box flexDirection="column">
-          <Text color={c.accent} bold wrap="truncate-end">{`${theme.label} · ${theme.dark ? 'dark' : 'light'}${theme.slug === chosen ? ' · current' : ''}`}</Text>
+          <Text color={c.accent} bold wrap="truncate-end">{`${theme.label}${theme.windows ? ' · windows' : ''} · ${theme.dark ? 'dark' : 'light'}${theme.slug === chosen ? ' · current' : ''}`}</Text>
           {strip}
           <Box key="mock" flexDirection="column" backgroundColor={c.bg} paddingX={1}>
             <Text color={c.fg} wrap="truncate-end">{prompt}<Text color={c.accent}>claude</Text></Text>
@@ -1088,7 +1444,8 @@ export const register: Register = on => {
         <Box flexDirection="row" gap={1}>
           {tabs.map(item => {
             const count = themesIn(LIST, item, favorites).length
-            const label = (item === 'favorites' ? '♥' : item.toUpperCase()) + ' ' + count
+            const name = item === 'favorites' ? '♥' : item === 'windows' && width < 40 ? 'WIN' : item.toUpperCase()
+            const label = name + ' ' + count
             return <Button key={`tab-${item}`} plain label={label} onPress={() => switchTab($, item)}>
               <Text bold={item === section} inverse={item === section} color={item === section ? c.accent : c.muted}>{item === section ? ` ${label} ` : ` ${label} `}</Text>
             </Button>
@@ -1115,6 +1472,7 @@ export const register: Register = on => {
           <Button key="random" plain label={footer[0]} onPress={() => navigate($, 'random')} />
           <Button key="favorite" plain label={footer[1]} onPress={() => favorite($)} />
           <Button key="search" plain label={footer[2]} onPress={() => changeQuery($, '', !active)} />
+          {footer[3] && <Button key="font" plain label={footer[3]} onPress={() => toggleWindowsFont($)} />}
         </Box>
         {hints.map(line => <Text color={c.muted} wrap="truncate-end">{line}</Text>)}
       </Box>

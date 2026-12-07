@@ -88,8 +88,12 @@ export const SUBTLE_CONTRAST = 2.5
 export const TEXT_CONTRAST = 7
 export const ROLE_CONTRAST = 4.5
 export const LIGHT_SUBTLE_CONTRAST = 3.5
-/** The least contrast a light theme's terminal color needs on its background: ANSI text and the cursor have to show. */
-export const TERMINAL_CONTRAST = 3
+export const DARK_TEXT_CONTRAST = 4.5
+export const DARK_ROLE_CONTRAST = 3.5
+export const DARK_SUBTLE_CONTRAST = 2.45
+export const DARK_BORDER_CONTRAST = 1.8
+/** The least contrast a terminal color needs on its background: ANSI text and the cursor have to show. */
+export const TERMINAL_CONTRAST = 3.5
 
 /** `color` darkened (light `bg`) or lightened (dark `bg`) in 1% steps until it reaches `min`; unchanged if it already does.
  *  `lighten` sets the direction for a `bg` near the middle, where its own luminance does not tell the theme's. */
@@ -145,18 +149,25 @@ export function toClaudeTheme(theme: Theme): ClaudeTheme {
   const c = theme.colors
   // Dark themes lift message backgrounds toward light; light themes push them toward dark.
   const lift = (d: number) => lightness(c.bg, theme.dark ? d : -d)
-  const ink = (hex: string, min = ROLE_CONTRAST) => inkFor(theme, hex, min)
-  // A light theme draws its prompt border and its meter fill on the background: move them off it when the palette's own is too faint.
-  const edge = (hex: string) => (theme.dark ? hex : readableOn(c.bg, hex, TERMINAL_CONTRAST, false))
+  const userBg = lift(0.033)
+  const ink = (hex: string, lightMin = ROLE_CONTRAST, darkMin = DARK_ROLE_CONTRAST, userFloor = theme.dark ? Math.min(darkMin, 3.25) : lightMin) =>
+    inkFor(theme, hex, lightMin, darkMin, userBg, userFloor)
+  const edge = (hex: string) => readableOn(c.bg, hex, theme.dark ? DARK_BORDER_CONTRAST : TERMINAL_CONTRAST, theme.dark)
+  const claude = ink(c.accent)
+  const text = ink(c.fg, TEXT_CONTRAST, DARK_TEXT_CONTRAST, DARK_TEXT_CONTRAST)
+  const inverseText =
+    contrast(text, c.widget) >= ROLE_CONTRAST && contrast(claude, c.widget) >= DARK_ROLE_CONTRAST
+      ? c.widget
+      : inkOn(claude, c.widget, ROLE_CONTRAST)
   return {
     name: `Themmey ${theme.label}`,
     base: theme.dark ? 'dark-daltonized' : 'light-daltonized',
     overrides: {
-      claude: ink(c.accent),
-      text: ink(c.fg, TEXT_CONTRAST),
-      inverseText: c.widget,
+      claude,
+      text,
+      inverseText,
       inactive: ink(c.muted),
-      subtle: ink(c.subtle, LIGHT_SUBTLE_CONTRAST),
+      subtle: ink(c.subtle, LIGHT_SUBTLE_CONTRAST, DARK_SUBTLE_CONTRAST, theme.dark ? 2.15 : LIGHT_SUBTLE_CONTRAST),
       suggestion: ink(c.interface),
       permission: ink(c.purple),
       remember: ink(c.func),
@@ -165,58 +176,67 @@ export function toClaudeTheme(theme: Theme): ClaudeTheme {
       promptBorder: edge(c.selection),
       planMode: ink(c.cyan),
       autoAccept: ink(c.func),
-      bashBorder: c.yellow,
+      bashBorder: ink(c.yellow),
       ide: ink(c.constant),
       fastMode: ink(c.cls),
       effortUltra: ink(c.bool),
-      userMessageBackground: lift(0.033),
+      userMessageBackground: userBg,
       userMessageBackgroundHover: lift(0.065),
       bashMessageBackgroundColor: mix(c.bg, c.yellow, 0.03),
       memoryBackgroundColor: mix(c.bg, c.purple, 0.065),
-      selectionBg: selectionBg(theme),
+      selectionBg: selectionBg(theme, text),
       rate_limit_fill: edge(c.accent),
       rate_limit_empty: lift(0.08),
       briefLabelYou: ink(c.interface),
-      briefLabelClaude: ink(c.accent),
+      briefLabelClaude: claude,
     },
   }
 }
 
-/** A text color as the theme shows it: light themes darken it to `min` contrast; dark themes keep the source color.
- *  The direction is the theme's, not the background's: a light theme with a deep background still darkens its text. */
-function inkFor(theme: Theme, hex: string, min: number): string {
-  return theme.dark ? hex : readableOn(theme.colors.bg, hex, min, false)
+/** A text color as the theme shows it: keeps palette colors that clear both `c.bg` and `userBg` contrast floors in the theme's polarity. */
+function inkFor(
+  theme: Theme,
+  hex: string,
+  lightMin: number,
+  darkMin = DARK_ROLE_CONTRAST,
+  userBg = lightness(theme.colors.bg, theme.dark ? 0.033 : -0.033),
+  userFloor = theme.dark ? Math.min(darkMin, 3.25) : lightMin,
+): string {
+  const min = theme.dark ? darkMin : lightMin
+  const onBg = readableOn(theme.colors.bg, hex, min, theme.dark)
+  return readableOn(userBg, onBg, userFloor, theme.dark)
 }
 
 export type WtScheme = Record<string, string>
 
-/** A light theme's selection background: the palette's own, lightened toward the page until the theme's text reads on it.
- *  A dark selection on a light page would otherwise paint the page's own dark text on itself. */
-function selectionBg(theme: Theme): string {
+/** Selection background: the palette's own when `textHex` reads cleanly on it; else blended toward `c.bg` (or stepped off `c.bg` when identical). */
+function selectionBg(theme: Theme, textHex = theme.colors.fg): string {
   const c = theme.colors
-  if (theme.dark) return c.selection
+  if (contrast(c.selection, textHex) >= ROLE_CONTRAST && difference(c.bg, c.selection) >= PANEL_MIN_STEP) {
+    return c.selection
+  }
   for (let i = 0; i <= 100; i++) {
     const hex = mix(c.selection, c.bg, i / 100)
-    if (contrast(hex, c.fg) >= ROLE_CONTRAST) return hex
+    if (contrast(hex, textHex) >= ROLE_CONTRAST) {
+      if (difference(c.bg, hex) >= PANEL_MIN_STEP) return hex
+      break
+    }
   }
-  return c.bg
+  return lightness(c.bg, theme.dark ? 0.14 : -0.14)
 }
 
-/** The terminal cursor: the palette's own, or the nearest shade of it that shows on a light background. */
+/** The terminal cursor: the palette's own, or the nearest shade in the theme's polarity that shows on `c.bg`. */
 function cursorColor(theme: Theme): string {
-  const c = theme.colors
-  return theme.dark ? c.cursor : readableOn(c.bg, c.cursor, TERMINAL_CONTRAST, false)
+  return readableOn(theme.colors.bg, theme.colors.cursor, TERMINAL_CONTRAST, theme.dark)
 }
 
 /** Windows Terminal scheme, using the full ANSI palette when available. */
 export function toWtScheme(theme: Theme): WtScheme {
   const c = theme.colors
   const up = (hex: string) => hex.toUpperCase()
-  // A light theme's terminal colors are the palette's own, darkened until each reads on its background;
-  // a dark theme keeps its palette as it is.
-  const slot = (hex: string) => up(theme.dark ? hex : readableOn(c.bg, hex, TERMINAL_CONTRAST, false))
-  // A light theme's plain text is the palette's, darkened until body text reads; a dark theme keeps its own.
-  const text = up(theme.dark ? c.fg : readableOn(c.bg, c.fg, ROLE_CONTRAST, false))
+  const slot = (hex: string, min = TERMINAL_CONTRAST) => up(readableOn(c.bg, hex, min, theme.dark))
+  const text = up(readableOn(c.bg, c.fg, theme.dark ? DARK_TEXT_CONTRAST : ROLE_CONTRAST, theme.dark))
+  const subtleMin = theme.dark ? DARK_SUBTLE_CONTRAST : LIGHT_SUBTLE_CONTRAST
   const head = {
     name: `Themmey ${theme.label}`,
     background: up(c.bg),
@@ -227,27 +247,26 @@ export function toWtScheme(theme: Theme): WtScheme {
   if (theme.ansi) {
     return {
       ...head,
-      // Light themes still print plain text in ANSI white (see below), and their black has to read as text, not as a tint.
       ...Object.fromEntries(Object.entries(theme.ansi).map(([key, hex]) => {
         if (!theme.dark && (key === 'white' || key === 'brightWhite')) return [key, text]
-        if (!theme.dark && key === 'black' && contrast(c.bg, hex) < TERMINAL_CONTRAST) return [key, up(c.fg)]
+        if (!theme.dark && key === 'black' && contrast(c.bg, hex) < TERMINAL_CONTRAST) return [key, text]
+        if (theme.dark && key === 'black') return [key, up(hex)]
+        if (key === 'brightBlack') return [key, slot(hex, subtleMin)]
         return [key, slot(hex)]
       })),
     }
   }
   return {
     ...head,
-    black: up(theme.dark ? c.widget : c.fg),
+    black: up(theme.dark ? c.widget : text),
     red: slot(c.red),
     green: slot(c.green),
     yellow: slot(c.yellow),
     blue: slot(c.blue),
     purple: slot(c.func),
     cyan: slot(c.cyan),
-    // Light themes: shells print plain text in ANSI white (PSReadLine's default token is ESC[37m),
-    // so white and brightWhite must be readable on the light background, not a background tint.
     white: text,
-    brightBlack: slot(c.subtle),
+    brightBlack: slot(c.subtle, subtleMin),
     brightRed: slot(c.error),
     brightGreen: slot(c.constant),
     brightYellow: slot(c.cls),
@@ -258,13 +277,180 @@ export function toWtScheme(theme: Theme): WtScheme {
   }
 }
 
+/** Classic Windows/DOS era titlebar, cursor, and optional font profile for a `windows: true` theme. */
+export type RetroCursor = 'vintage' | 'filledBox'
+export type RetroAntialiasing = 'aliased' | 'cleartype'
+export type RetroFontSpec = { face: 'Consolas' | 'Lucida Console'; antialiasingMode: RetroAntialiasing }
+export type RetroSlot<T = unknown> = { hadKey: boolean; original?: T; applied: T; userOwned?: boolean; restoring?: boolean }
+export type WtProfileRetroState = {
+  cursorShape?: RetroSlot<string>
+  fontFace?: RetroSlot<string>
+  antialiasingMode?: RetroSlot<string>
+}
+export type WtRetroState = {
+  theme?: RetroSlot<unknown>
+  profiles?: Record<string, WtProfileRetroState>
+}
+export type HerdrRetroState = {
+  font?: RetroSlot<unknown>
+  ui_font?: RetroSlot<unknown>
+  font_ligatures?: RetroSlot<unknown>
+}
+export type WarpRetroState = {
+  font_name?: RetroSlot<string>
+  ligature_rendering_enabled?: RetroSlot<boolean>
+}
+export type RetroState = {
+  wt?: Record<string, WtRetroState>
+  herdr?: Record<string, HerdrRetroState>
+  warp?: Record<string, WarpRetroState>
+  vscode?: Record<string, RetroSlot<string>>
+}
+
+const sameSlotValue = (a: unknown, b: unknown): boolean =>
+  a === b || (typeof a === 'object' && typeof b === 'object' && a !== null && b !== null && JSON.stringify(a) === JSON.stringify(b))
+
+export function mergeRestoring<T>(prev: T | undefined, next: T | undefined): T | undefined {
+  if (prev === undefined) return next
+  if (next === undefined) return markRestoring(prev)
+  if (
+    prev && next && typeof prev === 'object' && typeof next === 'object' &&
+    !Array.isArray(prev) && !Array.isArray(next) &&
+    !('applied' in prev && 'hadKey' in prev)
+  ) {
+    const out: Record<string, unknown> = { ...(next as Record<string, unknown>) }
+    for (const [k, v] of Object.entries(prev as Record<string, unknown>)) {
+      out[k] = k in out ? mergeRestoring(v, out[k]) : markRestoring(v)
+    }
+    return out as T
+  }
+  return next
+}
+
+export function markRestoring<T>(slot: T): T {
+  if (!slot || typeof slot !== 'object' || Array.isArray(slot)) return slot
+  if ('applied' in slot && 'hadKey' in slot) return { ...slot, restoring: true } as T
+  return Object.fromEntries(Object.entries(slot).map(([k, v]) => [k, markRestoring(v)])) as T
+}
+
+/**
+ * Non-clobbering state machine for a single app setting:
+ * - Applying (`want !== undefined`): snapshots the pre-Themmey value once, or marks `userOwned` if the user edited it manually so subsequent applies never overwrite it.
+ * - Restoring (`want === undefined`): restores the snapshot only if the setting still matches what Themmey wrote.
+ */
+export function syncSlot<T>(
+  hasKey: boolean,
+  current: T | undefined,
+  want: T | undefined,
+  slot: RetroSlot<T> | undefined,
+): { write: boolean; remove?: boolean; value?: T; slot: RetroSlot<T> | undefined } {
+  if (want !== undefined) {
+    if (slot !== undefined) {
+      const restoredToOriginal = Boolean(slot.restoring && (slot.hadKey ? sameSlotValue(current, slot.original) : !hasKey))
+      if (!restoredToOriginal && (slot.userOwned || !sameSlotValue(current, slot.applied))) {
+        return { write: false, slot: { ...slot, restoring: undefined, userOwned: true } }
+      }
+      const cleanSlot: RetroSlot<T> = slot.restoring
+        ? { hadKey: slot.hadKey, ...(slot.hadKey ? { original: slot.original } : {}), applied: want }
+        : { ...slot, applied: want }
+      return sameSlotValue(current, want)
+        ? { write: false, slot: cleanSlot }
+        : { write: true, value: want, slot: cleanSlot }
+    }
+    return {
+      write: !sameSlotValue(current, want),
+      value: want,
+      slot: { hadKey: hasKey, ...(hasKey ? { original: current } : {}), applied: want },
+    }
+  }
+  if (slot === undefined) return { write: false, slot: undefined }
+  if (slot.restoring && (slot.hadKey ? sameSlotValue(current, slot.original) : !hasKey)) return { write: false, slot: undefined }
+  if (slot.userOwned || !sameSlotValue(current, slot.applied)) return { write: false, slot: undefined }
+  if (!slot.hadKey) return { write: true, remove: true, slot: undefined }
+  return { write: !sameSlotValue(current, slot.original), value: slot.original, slot: undefined }
+}
+
+export function retroFontOf(theme: Theme): RetroFontSpec {
+  return theme.slug === 'campbell'
+    ? { face: 'Consolas', antialiasingMode: 'cleartype' }
+    : { face: 'Lucida Console', antialiasingMode: 'aliased' }
+}
+
+export function retroCursorOf(theme: Theme): RetroCursor {
+  return theme.slug === 'ms-dos' || theme.slug === 'qbasic' || theme.slug === 'phosphor-amber'
+    ? 'filledBox'
+    : 'vintage'
+}
+
+function wtWindowColors(theme: Theme): { titlebar: string; frame: string } {
+  switch (theme.slug) {
+    case 'campbell': return { titlebar: '#1F1F1F', frame: '#333333' }
+    case 'ms-dos': return { titlebar: '#000000', frame: '#555555' }
+    case 'phosphor-amber': return { titlebar: '#000000', frame: '#805500' }
+    case 'qbasic': return { titlebar: '#AAAAAA', frame: '#00AAAA' }
+    default: return { titlebar: '#000080', frame: '#C0C0C0' }
+  }
+}
+
+export type WtWindowTheme = {
+  name: string
+  window: { applicationTheme: 'dark' | 'light'; useMica: boolean; frame: string; unfocusedFrame: string }
+  tabRow: { background: string; unfocusedBackground: string }
+  tab: { background: string; unfocusedBackground: string }
+}
+
+export function toWtWindowTheme(theme: Theme): WtWindowTheme {
+  const { titlebar, frame } = wtWindowColors(theme)
+  return {
+    name: `Themmey ${theme.label}`,
+    window: {
+      applicationTheme: theme.dark ? 'dark' : 'light',
+      useMica: false,
+      frame,
+      unfocusedFrame: '#808080',
+    },
+    tabRow: {
+      background: titlebar,
+      unfocusedBackground: '#808080',
+    },
+    tab: {
+      background: 'terminalBackground',
+      unfocusedBackground: '#808080FF',
+    },
+  }
+}
+
 /** The appearance request sent to the bundled Orca worker. */
 export function toOrcaRequest(theme: Theme) {
   const { name, cursorColor, purple, brightPurple, ...colors } = toWtScheme(theme)
   const terminal = Object.fromEntries(
     Object.entries({ ...colors, cursor: cursorColor!, magenta: purple!, brightMagenta: brightPurple! }).map(([key, hex]) => [key, hex.toLowerCase()]),
   )
-  return { name: theme.label, mode: theme.dark ? 'dark' : 'light', terminal } as const
+  if (!theme.windows) {
+    return { name: theme.label, mode: theme.dark ? 'dark' : 'light', terminal } as const
+  }
+  const c = theme.colors
+  const lc = (hex: string) => hex.toLowerCase()
+  const sidebar = lc(c.sidebar ?? c.widget)
+  const frame = lc(c.frame ?? c.widget)
+  const accentBg = lc(c.accent)
+  const tokens: Record<string, string> = {
+    '--background': terminal.background!,
+    '--foreground': terminal.foreground!,
+    '--card': frame,
+    '--card-foreground': lc(inkOn(frame, c.fg, ROLE_CONTRAST)),
+    '--popover': lc(c.popup ?? c.widget),
+    '--popover-foreground': lc(inkOn(c.popup ?? c.widget, c.fg, ROLE_CONTRAST)),
+    '--sidebar': sidebar,
+    '--sidebar-foreground': lc(inkOn(sidebar, c.fg, ROLE_CONTRAST)),
+    '--sidebar-border': lc(c.border ?? c.subtle),
+    '--border': lc(c.border ?? c.subtle),
+    '--muted': lc(c.widget),
+    '--muted-foreground': lc(readableOn(c.bg, c.muted, ROLE_CONTRAST, theme.dark)),
+    '--accent': accentBg,
+    '--accent-foreground': contrast(accentBg, '#000000') >= contrast(accentBg, '#ffffff') ? '#000000' : '#ffffff',
+  }
+  return { name: theme.label, mode: theme.dark ? 'dark' : 'light', terminal, tokens } as const
 }
 
 /** Orca executable candidates in PATH order. */
@@ -311,6 +497,129 @@ export function updateWarpSettings(settings: string | undefined, file: string, n
   return [...out, ...lines.slice(end)].join('\n')
 }
 
+// Mask TOML strings and comments while keeping offsets and line boundaries. Brackets in
+// strings, comments and multiline values cannot be confused with table headers.
+const TOML_LITERALS = /"""(?:\\[\s\S]|[^"\\]|"(?!"")|""(?!"))*"{3,5}|'''(?:[^']|'(?!'')|''(?!'))*'{3,5}|"(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*'|#[^\r\n]*/g
+
+/** Warp's [appearance.text] font keys (`font_name`, `ligature_rendering_enabled`), synced without clobbering manual edits. */
+export function updateWarpFont(
+  settings: string | undefined,
+  wantFace: string | undefined,
+  state: WarpRetroState = {},
+): { text: string; state: WarpRetroState } {
+  const base = settings ?? ''
+  const eol = base.includes('\r\n') ? '\r\n' : '\n'
+  const maskedBase = base.replace(TOML_LITERALS, tok => tok.replace(/[^\r\n]/g, ' '))
+  let secStart = -1
+  let secEnd = base.length
+  let depth = 0
+  for (const { 0: line, index: pos = 0 } of maskedBase.matchAll(/^[^\r\n]+/gm)) {
+    if (depth === 0 && /^[ \t]*\[.*\][ \t]*$/.test(line)) {
+      const table = tomlTable(base.slice(pos, pos + line.length))
+      if (secStart < 0 && table === 'appearance.text') {
+        const nl = base.indexOf('\n', pos)
+        secStart = nl < 0 ? base.length : nl + 1
+      } else if (secStart >= 0) {
+        secEnd = pos
+        break
+      }
+    }
+    for (const ch of line.match(/[{}\[\]]/g) ?? []) depth += ch === '[' || ch === '{' ? 1 : -1
+  }
+  let secText = secStart >= 0 ? base.slice(secStart, secEnd) : ''
+
+  const unescapeTomlBasic = (raw: string): string =>
+    raw.replace(
+      /\\(?:([\\"bfnrte])|x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8}))/g,
+      (m, simple: string | undefined, x2: string | undefined, u4: string | undefined, u8: string | undefined) => {
+        if (simple) {
+          return ({ '\\': '\\', '"': '"', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', e: '\x1b' } as Record<string, string>)[simple]!
+        }
+        const cp = parseInt((x2 ?? u4 ?? u8)!, 16)
+        if ((cp >= 0xd800 && cp <= 0xdfff) || cp > 0x10ffff) return m
+        return String.fromCodePoint(cp)
+      },
+    )
+  const maskMultilineAndComments = (text: string) =>
+    text.replace(/"""(?:\\[\s\S]|[^"\\]|"(?!"")|""(?!"))*"{3,5}|'''(?:[^']|'(?!'')|''(?!'))*'{3,5}|#[^\r\n]*/g, tok => tok.replace(/[^\r\n]/g, ' '))
+  const keyRe = (key: string) => new RegExp(`^[ \\t]*(?:${key}|"${key}"|'${key}')[ \\t]*=`, 'gm')
+  const findEntry = (text: string, key: string) => {
+    const masked = maskMultilineAndComments(text)
+    const re = keyRe(key)
+    let m: RegExpExecArray | null
+    while ((m = re.exec(masked)) !== null) {
+      const eqEnd = m.index + m[0].length
+      const ws = /^[ \t]*/.exec(text.slice(eqEnd))![0].length
+      const valStart = eqEnd + ws
+      const rest = text.slice(valStart)
+      const strLit = /^(?:"""(?:\\[\s\S]|[^"\\]|"(?!"")|""(?!"))*"{3,5}|'''(?:[^']|'(?!'')|''(?!'))*'{3,5}|"(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*')/.exec(rest)
+      if (strLit) return { start: m.index, valStart, end: valStart + strLit[0].length, raw: strLit[0] }
+      const boolLit = /^(?:true|false)(?=[ \t]*(?:#[^\r\n]*)?(?:\r?\n|$))/.exec(rest)
+      if (boolLit) return { start: m.index, valStart, end: valStart + boolLit[0].length, raw: boolLit[0] }
+      const nl = rest.search(/\r?\n|$/)
+      return { start: m.index, valStart, end: valStart + (nl < 0 ? rest.length : nl), raw: '' }
+    }
+    return undefined
+  }
+  const readTomlString = (key: string): { has: boolean; val?: string } => {
+    const entry = findEntry(secText, key)
+    if (!entry) return { has: false }
+    const raw = entry.raw
+    if (raw.startsWith('"""')) {
+      return { has: true, val: unescapeTomlBasic(raw.slice(3, -3).replace(/^\r?\n/, '').replace(/\\[ \t]*\r?\n[\s]*/g, '')) }
+    }
+    if (raw.startsWith("'''")) return { has: true, val: raw.slice(3, -3).replace(/^\r?\n/, '') }
+    if (raw.startsWith('"')) return { has: true, val: unescapeTomlBasic(raw.slice(1, -1)) }
+    if (raw.startsWith("'")) return { has: true, val: raw.slice(1, -1) }
+    return { has: true }
+  }
+  const readTomlBool = (key: string): { has: boolean; val?: boolean } => {
+    const entry = findEntry(secText, key)
+    if (!entry) return { has: false }
+    return entry.raw === 'true' || entry.raw === 'false' ? { has: true, val: entry.raw === 'true' } : { has: true }
+  }
+
+  const curFace = readTomlString('font_name')
+  const curLig = readTomlBool('ligature_rendering_enabled')
+  const faceSync = syncSlot(curFace.has, curFace.val, wantFace, state.font_name)
+  const ligSync = syncSlot(curLig.has, curLig.val, wantFace ? false : undefined, state.ligature_rendering_enabled)
+  const nextState: WarpRetroState = {}
+  if (faceSync.slot) nextState.font_name = faceSync.slot
+  if (ligSync.slot) nextState.ligature_rendering_enabled = ligSync.slot
+
+  if (!faceSync.write && !ligSync.write) return { text: base, state: nextState }
+
+  const applyEntry = (text: string, key: string, res: { write: boolean; remove?: boolean; value?: unknown }, serialize: (v: unknown) => string) => {
+    if (!res.write) return text
+    const entry = findEntry(text, key)
+    if (res.remove) {
+      if (!entry) return text
+      const tail = text.slice(entry.end)
+      const tailMatch = /^[ \t]*(?:#[^\r\n]*)?(?:\r?\n|$)/.exec(tail)
+      const delEnd = entry.end + (tailMatch ? tailMatch[0].length : 0)
+      return text.slice(0, entry.start) + text.slice(delEnd)
+    }
+    if (entry) {
+      return text.slice(0, entry.start) + `${key} = ${serialize(res.value)}` + text.slice(entry.end)
+    }
+    const line = `${key} = ${serialize(res.value)}`
+    return text ? `${line}${eol}${text}` : `${line}${eol}`
+  }
+
+  const encodeTomlBasic = (s: string) => JSON.stringify(s).replace(/\x7f/g, '\\u007f')
+  secText = applyEntry(secText, 'font_name', faceSync, v => encodeTomlBasic(String(v)))
+  secText = applyEntry(secText, 'ligature_rendering_enabled', ligSync, v => String(v))
+
+  if (secStart < 0) {
+    const body = base.replace(/\s*$/, '')
+    const block = secText.trimEnd()
+    if (!block) return { text: base, state: nextState }
+    return { text: `${body}${body ? eol + eol : ''}[appearance.text]${eol}${block}${eol}`, state: nextState }
+  }
+  const out = base.slice(0, secStart) + secText + base.slice(secEnd)
+  return { text: matchStyle(base || '\n', out), state: nextState }
+}
+
 /** A Warp custom theme (YAML), with the same 16 terminal colors as the Windows Terminal scheme. */
 export function toWarpTheme(theme: Theme): string {
   const s = toWtScheme(theme)
@@ -323,7 +632,7 @@ export function toWarpTheme(theme: Theme): string {
   return [
     `# ${s.name}, written by themmey. Each pick rewrites this file.`,
     `name: ${JSON.stringify(warpThemeName(theme))}`,
-    `accent: '${theme.colors.accent.toUpperCase()}'`,
+    `accent: '${readableOn(theme.colors.bg, theme.colors.accent, TERMINAL_CONTRAST, theme.dark).toUpperCase()}'`,
     `cursor: '${s.cursorColor}'`,
     `background: '${s.background}'`,
     `foreground: '${s.foreground}'`,
@@ -374,19 +683,19 @@ export const ROW_TEXT_CONTRAST = 3.5
 /** A row color drawn on the bar: `color` when it shows on every one of `surfaces`; else its nearest 1% lightness step,
  *  away from the background (toward it only when no such step exists), that shows on each, stays apart from the
  *  `others` rows when it can and keeps `text` readable. */
-export function rowOn(color: string, surfaces: readonly string[], others: readonly string[], text: string, lighten: boolean): string {
-  const shows = (c: string, on: readonly string[]) => on.every(s => difference(s, c) >= PANEL_MIN_STEP)
+export function rowOn(color: string, surfaces: readonly string[], others: readonly string[], text: string, lighten: boolean, minContrast?: number): string {
+  const minC = minContrast ?? Math.min(ROW_TEXT_CONTRAST, contrast(color, text))
+  const shows = (c: string, on: readonly string[]) => on.every(s => difference(s, c) >= PANEL_MIN_STEP) && contrast(c, text) >= minC
   if (shows(color, surfaces)) return color
-  const readable = Math.min(ROW_TEXT_CONTRAST, contrast(color, text))
   for (const clear of [[...surfaces, ...others], surfaces]) {
     for (const step of lighten ? [0.01, -0.01] : [-0.01, 0.01]) {
       for (let i = 1; i <= 100; i++) {
         const c = lightness(color, step * i)
-        if (shows(c, clear) && contrast(c, text) >= readable) return c
+        if (shows(c, clear)) return c
       }
     }
   }
-  return color
+  return contrast(color, text) >= minC ? color : lighten ? lightness(surfaces[0] ?? '#000000', 0.14) : lightness(surfaces[0] ?? '#ffffff', -0.14)
 }
 
 /** Every Herdr UI color by its theme name, from the same colors as the Windows Terminal scheme. */
@@ -399,32 +708,42 @@ export function toHerdrColors(theme: Theme): Record<string, string> {
   // Use the palette's panel colors when supplied, with background tints as fallbacks.
   const hover = lc(c.hover ?? step(0.07))
   const border = lc(c.border ?? step(0.1))
+  const popover = lc(c.popup ?? step(0.03))
+  const input = lc(c.input ?? step(0.03))
   const chrome = panelChrome(theme, [hover, c.selection, border, lc(c.button ?? step(0.05))])
   // The selected row and a button themmey shades itself show on the bar in every theme; a palette's own button stays.
-  const row = (color: string) => lc(rowOn(color, [chrome, c.bg], [hover], c.fg, theme.dark))
+  const row = (color: string, minC?: number) => lc(rowOn(color, [chrome, c.bg], [hover], c.fg, theme.dark, minC))
   const raised = lc(c.button ?? row(step(0.05)))
-  // Tab names and sidebar text sit on chrome, terminal-side text on the background: readable on both.
-  const ink = (color: string, min: number) => readableOn(chrome, readableOn(c.bg, color, min, theme.dark), min, theme.dark)
-  // A light theme's accent marks the active tab and the bar: it has to show on both.
-  const accent = lc(theme.dark ? c.accent : ink(c.accent, TERMINAL_CONTRAST))
+  // Find the most constraining panel surface in this theme's polarity so text/muted/dim/accent remain readable everywhere.
+  const panelSurfaces = [c.bg, chrome, popover, raised, hover, input]
+  const worstSurface = panelSurfaces.reduce((best, sf) =>
+    theme.dark ? (luminance(sf) > luminance(best) ? sf : best) : (luminance(sf) < luminance(best) ? sf : best),
+  )
+  const ink = (color: string, min: number, floorMin = min) => {
+    const base = readableOn(chrome, readableOn(c.bg, color, min, theme.dark), min, theme.dark)
+    return readableOn(worstSurface, base, floorMin, theme.dark)
+  }
+  const foreground = lc(ink(c.fg, ROLE_CONTRAST))
+  const selected = lc(rowOn(c.selection, [chrome, c.bg], [hover], foreground, theme.dark, ROLE_CONTRAST))
+  const accent = lc(ink(c.accent, TERMINAL_CONTRAST))
   const colors: Record<string, string> = {
     background: lc(c.bg),
     surface: lc(c.bg),
     canvas: lc(c.frame ?? lightness(c.bg, -0.02)),
     chrome: lc(chrome),
-    popover: lc(c.popup ?? step(0.03)),
+    popover,
     raised,
     hover,
-    selected: row(c.selection),
+    selected,
     border,
-    input: lc(c.input ?? step(0.03)),
-    foreground: lc(c.fg),
-    muted: lc(ink(c.muted, ROLE_CONTRAST)),
-    dim: lc(ink(c.subtle, SUBTLE_CONTRAST)),
+    input,
+    foreground,
+    muted: lc(ink(c.muted, ROLE_CONTRAST, DARK_ROLE_CONTRAST)),
+    dim: lc(ink(c.subtle, 3.0)),
     accent,
     accent_foreground: contrast(accent, '#ffffff') >= contrast(accent, '#000000') ? '#ffffff' : '#000000',
-    solid: lc(c.fg),
-    solid_foreground: lc(c.bg),
+    solid: foreground,
+    solid_foreground: lc(inkOn(foreground, c.bg, ROLE_CONTRAST)),
     selection: lc(c.selection),
   }
   ansi.forEach((name, i) => {
@@ -436,10 +755,11 @@ export function toHerdrColors(theme: Theme): Record<string, string> {
 
 /** A Herdr theme file (themes/<name>.json): the terminal colors, with the UI colors as overrides. */
 export function toHerdrTheme(theme: Theme): string {
+  const s = toWtScheme(theme)
   const colors = toHerdrColors(theme)
   const ansi = Array.from({ length: 16 }, (_, i) => colors[`ansi${i}`])
   const ui = Object.fromEntries(Object.entries(colors).filter(([k]) => !/^(ansi\d+|background|foreground|selection)$/.test(k)))
-  const file = { background: colors.background, foreground: colors.foreground, selection: colors.selection, cursor: theme.colors.cursor.toLowerCase(), ansi, colors: ui }
+  const file = { background: colors.background, foreground: colors.foreground, selection: colors.selection, cursor: s.cursorColor!.toLowerCase(), ansi, colors: ui }
   return JSON.stringify(file, null, 2) + '\n'
 }
 
@@ -447,6 +767,30 @@ export function toHerdrTheme(theme: Theme): string {
 export function updateHerdrSettings(text: string | undefined, theme: Theme): string {
   const settings = JSON.parse(text?.trim() ? text : '{}') as Record<string, unknown>
   return JSON.stringify({ ...settings, theme: HERDR_THEME, appearance: theme.dark ? 'dark' : 'light', colors: toHerdrColors(theme) }, null, 2) + '\n'
+}
+
+/** Syncs Herdr's optional retro terminal fonts (`font`, `font_ligatures`) without overwriting `ui_font` (auto-restores any legacy `ui_font` snapshot). */
+export function updateHerdrFonts(
+  text: string,
+  wantFace: string | undefined,
+  state: HerdrRetroState = {},
+): { text: string; state: HerdrRetroState } {
+  const settings = JSON.parse(text?.trim() ? text : '{}') as Record<string, unknown>
+  const fontSync = syncSlot(Object.hasOwn(settings, 'font'), settings.font, wantFace, state.font)
+  const uiSync = syncSlot(Object.hasOwn(settings, 'ui_font'), settings.ui_font, undefined, state.ui_font)
+  const ligSync = syncSlot(Object.hasOwn(settings, 'font_ligatures'), settings.font_ligatures, wantFace ? false : undefined, state.font_ligatures)
+  const nextState: HerdrRetroState = {}
+  if (fontSync.slot) nextState.font = fontSync.slot
+  if (uiSync.slot) nextState.ui_font = uiSync.slot
+  if (ligSync.slot) nextState.font_ligatures = ligSync.slot
+  if (!fontSync.write && !uiSync.write && !ligSync.write) return { text, state: nextState }
+  const next = { ...settings }
+  for (const [key, res] of [['font', fontSync], ['ui_font', uiSync], ['font_ligatures', ligSync]] as const) {
+    if (!res.write) continue
+    if (res.remove) delete next[key]
+    else next[key] = res.value
+  }
+  return { text: matchStyle(text, JSON.stringify(next, null, 2) + '\n'), state: nextState }
 }
 
 /** Herdr terminal UI colors (config.toml [theme.custom]), from the same colors as the Windows Terminal scheme. */
@@ -538,8 +882,7 @@ export function toVscodeColors(theme: Theme): Record<string, string> {
   const border = lc(c.border ?? c.muted)
   const input = lc(c.input ?? c.widget)
   const button = lc(c.button ?? c.accent)
-  // A light theme's accent draws borders and badges on the editor: it has to show there.
-  const accent = lc(theme.dark ? c.accent : readableOn(editor, c.accent, TERMINAL_CONTRAST, false))
+  const accent = lc(readableOn(editor, c.accent, TERMINAL_CONTRAST, theme.dark))
   const selection = lc(c.selection)
   const role = (bg: string, color = c.fg, min = ROLE_CONTRAST) => lc(inkOn(bg, color, min))
   const ansi = t.ansi.map((hex, i) => {
@@ -554,6 +897,10 @@ export function toVscodeColors(theme: Theme): Record<string, string> {
     ...Object.fromEntries(ansi),
     'editor.background': editor,
     'editor.foreground': role(editor, c.fg, TEXT_CONTRAST),
+    'textLink.foreground': role(editor, c.blue),
+    'textLink.activeForeground': role(editor, c.cyan),
+    'textPreformat.foreground': role(editor, c.interface),
+    'textPreformat.background': widget,
     'editorCursor.foreground': role(editor, c.cursor),
     'editor.selectionBackground': selection + '66',
     'editor.lineHighlightBackground': hoverBg + '80',
@@ -600,6 +947,7 @@ export function toVscodeColors(theme: Theme): Record<string, string> {
     'list.activeSelectionBackground': selection,
     'list.activeSelectionForeground': role(selection),
     'list.hoverBackground': hoverBg,
+    'list.hoverForeground': role(hoverBg, c.fg),
   }
 }
 
@@ -646,7 +994,19 @@ export function parseJsonc(text: string): Record<string, unknown> {
   return jsoncObject(jsoncTokens(text))
 }
 
-export function updateVscodeSettings(text: string | undefined, theme: Theme): string {
+export function updateVscodeSettings(
+  text: string | undefined,
+  theme: Theme,
+  fontOpt?: { wantFont?: string; slot?: RetroSlot<string> },
+): string {
+  return updateVscodeSettingsWithState(text, theme, fontOpt).text
+}
+
+export function updateVscodeSettingsWithState(
+  text: string | undefined,
+  theme: Theme,
+  fontOpt?: { wantFont?: string; slot?: RetroSlot<string> },
+): { text: string; slot?: RetroSlot<string> } {
   const base = text?.trim() ? text : '{\n}\n'
   const tokens = jsoncTokens(base)
   const settings = jsoncObject(tokens)
@@ -663,6 +1023,20 @@ export function updateVscodeSettings(text: string | undefined, theme: Theme): st
     ['workbench.colorCustomizations', scoped('workbench.colorCustomizations', toVscodeColors(theme))],
     ['editor.tokenColorCustomizations', scoped('editor.tokenColorCustomizations', toVscodeTokenColors(theme))],
   ])
+  let nextSlot = fontOpt?.slot
+  let removeFontKey = false
+  if (fontOpt) {
+    const hasFont = Object.hasOwn(settings, 'terminal.integrated.fontFamily')
+    const curFont = typeof settings['terminal.integrated.fontFamily'] === 'string'
+      ? (settings['terminal.integrated.fontFamily'] as string)
+      : undefined
+    const synced = syncSlot(hasFont, curFont, fontOpt.wantFont, fontOpt.slot)
+    nextSlot = synced.slot
+    if (synced.write) {
+      if (synced.remove) removeFontKey = true
+      else updates.set('terminal.integrated.fontFamily', synced.value)
+    }
+  }
 
   const eol = base.includes('\r\n') ? '\r\n' : '\n'
   const linePrefix = (start: number) => base.slice(base.lastIndexOf('\n', start - 1) + 1, start)
@@ -680,7 +1054,11 @@ export function updateVscodeSettings(text: string | undefined, theme: Theme): st
   const edits: { start: number; end: number; value: string }[] = []
   const seen = new Set<string>()
   let lastEnd = 0
+  let lastKeptEnd = 0
   let trailing = false
+  let prevCommaAt = -1
+  let pendingDropComma = -1
+  let keptProps = 0
   // The parsed object is valid. Each pass consumes one root property, skipping any nested values.
   for (let i = 1; i < tokens.length - 1;) {
     const property = tokens[i]!
@@ -694,27 +1072,61 @@ export function updateVscodeSettings(text: string | undefined, theme: Theme): st
       if (token.value === '}' || token.value === ']') depth--
       lastEnd = token.end
     } while (depth > 0)
+    const hasComma = tokens[i]!.value === ','
+    const commaAt = hasComma ? tokens[i]!.start : -1
+    const commaEnd = hasComma ? tokens[i]!.end : lastEnd
+    if (removeFontKey && key === 'terminal.integrated.fontFamily') {
+      const lineStart = base.lastIndexOf('\n', property.start - 1) + 1
+      const onlyIndentBefore = /^[ \t]*$/.test(base.slice(lineStart, property.start))
+      if (hasComma) {
+        const afterComma = base.slice(commaEnd)
+        const nlMatch = /^[ \t]*(?:\r?\n)/.exec(afterComma)
+        const delStart = onlyIndentBefore ? lineStart : property.start
+        const delEnd = onlyIndentBefore && nlMatch ? commaEnd + nlMatch[0].length : commaEnd
+        edits.push({ start: delStart, end: delEnd, value: '' })
+      } else {
+        if (keptProps > 0 && prevCommaAt >= 0) pendingDropComma = prevCommaAt
+        const delStart = onlyIndentBefore ? lineStart : property.start
+        const afterVal = base.slice(lastEnd)
+        const nlMatch = /^[ \t]*(?:\r?\n)/.exec(afterVal)
+        const delEnd = onlyIndentBefore && nlMatch ? lastEnd + nlMatch[0].length : lastEnd
+        edits.push({ start: delStart, end: delEnd, value: '' })
+        trailing = keptProps > 0 ? false : trailing
+      }
+      if (hasComma) i++
+      continue
+    }
+    keptProps++
+    lastKeptEnd = lastEnd
+    pendingDropComma = -1
     if (updates.has(key)) {
       seen.add(key)
       const leading = /^[ \t]*/.exec(linePrefix(property.start))![0]
       edits.push({ start, end: lastEnd, value: serialize(updates.get(key), leading) })
     }
-    trailing = tokens[i]!.value === ','
+    trailing = hasComma
+    prevCommaAt = commaAt
     if (trailing) i++
   }
 
   const missing = [...updates].filter(([key]) => !seen.has(key))
   if (missing.length) {
-    if (lastEnd && !trailing) edits.push({ start: lastEnd, end: lastEnd, value: ',' })
+    if (pendingDropComma < 0 && lastKeptEnd && !trailing && keptProps > 0) {
+      edits.push({ start: lastKeptEnd, end: lastKeptEnd, value: ',' })
+    }
     const at = close.start - closeIndent.length
     const lines = missing.map(([key, value]) => `${propertyIndent}${JSON.stringify(key)}: ${serialize(value, propertyIndent)}`)
     const separator = base[at - 1] === '\n' ? '' : eol
     edits.push({ start: at, end: at, value: separator + lines.join(',' + eol) + (trailing ? ',' : '') + eol })
+  } else if (pendingDropComma >= 0) {
+    edits.push({ start: pendingDropComma, end: pendingDropComma + 1, value: '' })
   }
   let out = base
-  for (const { start, end, value } of edits.reverse()) out = out.slice(0, start) + value + out.slice(end)
+  for (const { start, end, value } of edits.sort((a, b) => a.start - b.start || a.end - b.end).reverse()) {
+    out = out.slice(0, start) + value + out.slice(end)
+  }
   parseJsonc(out)
-  return out
+  return { text: out, slot: nextSlot }
 }
 
 
@@ -788,10 +1200,6 @@ export function toAlacrittyTheme(theme: Theme): string {
     ...table('bright', t.ansi.slice(8)),
   ].join('\n')
 }
-
-// Mask TOML strings and comments while keeping offsets and line boundaries. Brackets in
-// strings, comments and multiline values cannot be confused with table headers.
-const TOML_LITERALS = /"""(?:\\[\s\S]|[^"\\]|"(?!"")|""(?!"))*"{3,5}|'''(?:[^']|'(?!'')|''(?!'))*'{3,5}|"(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*'|#[^\r\n]*/g
 
 export function updateAlacrittyConfig(text: string | undefined, importPath: string): string {
   const base = text ?? ''
@@ -873,15 +1281,16 @@ export function toItermDynamicProfile(theme: Theme): string {
 
 export function toAccent(theme: Theme): Accent {
   const c = theme.colors
-  const ink = (hex: string, min = ROLE_CONTRAST) => inkFor(theme, hex, min)
+  const ink = (hex: string, lightMin = ROLE_CONTRAST, darkMin = DARK_ROLE_CONTRAST) =>
+    inkFor(theme, hex, lightMin, darkMin, c.bg, theme.dark ? darkMin : lightMin)
   return {
     name: theme.label,
     dark: theme.dark,
     accent: ink(c.accent),
     accent2: ink(c.interface),
     muted: ink(c.muted),
-    text: ink(c.fg, TEXT_CONTRAST),
-    subtle: ink(c.subtle, LIGHT_SUBTLE_CONTRAST),
+    text: ink(c.fg, TEXT_CONTRAST, DARK_TEXT_CONTRAST),
+    subtle: ink(c.subtle, LIGHT_SUBTLE_CONTRAST, DARK_SUBTLE_CONTRAST),
   }
 }
 
@@ -967,9 +1376,22 @@ export const WT_BUILTIN_SCHEMES: readonly string[] = [
   'Solarized Light', 'Tango Dark', 'Tango Light', 'Dark+', 'CGA', 'IBM 5153', 'Ottosson',
 ]
 
-export function updateWtSettings(text: string, scheme: WtScheme, current?: string | null): string {
+export type WtRetroOptions = { theme?: Theme; windowsFont?: boolean; state?: WtRetroState }
+
+export function updateWtSettings(text: string, scheme: WtScheme, current?: string | null, retro?: WtRetroOptions): string {
+  return updateWtSettingsWithState(text, scheme, current, retro).text
+}
+
+export function updateWtSettingsWithState(
+  text: string,
+  scheme: WtScheme,
+  current?: string | null,
+  retro?: WtRetroOptions,
+): { text: string; state: WtRetroState } {
   const settings = JSON.parse(text) as {
     defaultProfile?: unknown
+    theme?: unknown
+    themes?: Array<{ name?: string; [key: string]: unknown }>
     schemes?: WtScheme[]
     profiles?: { list?: Array<Record<string, unknown>> }
   }
@@ -995,7 +1417,94 @@ export function updateWtSettings(text: string, scheme: WtScheme, current?: strin
       p.colorScheme = { ...pair, light: fix(pair.light), dark: fix(pair.dark) }
     } else p.colorScheme = fix(cs)
   }
-  return matchStyle(text, JSON.stringify(settings, null, 4))
+
+  const nextState: WtRetroState = {}
+  if (retro) {
+    const { theme, windowsFont = false, state = {} } = retro
+    const winTheme = theme?.windows ? toWtWindowTheme(theme) : undefined
+    if (winTheme) {
+      const keptThemes = (settings.themes ?? []).filter(t => t.name !== winTheme.name)
+      settings.themes = [...keptThemes, winTheme]
+    } else if (Array.isArray(settings.themes)) {
+      const ownNames = new Set(THEMES.filter(t => t.windows).map(t => `Themmey ${t.label}`))
+      if (typeof state.theme?.applied === 'string') ownNames.add(state.theme.applied)
+      const keptThemes = settings.themes.filter(t => typeof t.name !== 'string' || !ownNames.has(t.name))
+      if (keptThemes.length) settings.themes = keptThemes
+      else delete settings.themes
+    }
+
+    const themeSync = syncSlot(Object.hasOwn(settings, 'theme'), settings.theme, winTheme?.name, state.theme)
+    if (themeSync.slot) nextState.theme = themeSync.slot
+    if (themeSync.write) {
+      if (themeSync.remove) delete settings.theme
+      else settings.theme = themeSync.value
+    }
+
+    const keyOf = (p: Record<string, unknown>) =>
+      ((typeof p.guid === 'string' && p.guid) || (typeof p.name === 'string' && p.name) || 'default').toLowerCase()
+    const syncProfile = (target: Record<string, unknown>, pState: WtProfileRetroState, active: boolean): WtProfileRetroState => {
+      const out: WtProfileRetroState = {}
+      const cursorSync = syncSlot(
+        Object.hasOwn(target, 'cursorShape'),
+        typeof target.cursorShape === 'string' ? target.cursorShape : undefined,
+        active && theme?.windows ? retroCursorOf(theme) : undefined,
+        pState.cursorShape,
+      )
+      if (cursorSync.slot) out.cursorShape = cursorSync.slot
+      if (cursorSync.write) {
+        if (cursorSync.remove) delete target.cursorShape
+        else target.cursorShape = cursorSync.value
+      }
+
+      const wantFont = active && theme?.windows && windowsFont ? retroFontOf(theme) : undefined
+      const fontObj = isObject(target.font) ? target.font : undefined
+      const faceSync = syncSlot(
+        Boolean(fontObj && Object.hasOwn(fontObj, 'face')),
+        typeof fontObj?.face === 'string' ? fontObj.face : undefined,
+        wantFont?.face,
+        pState.fontFace,
+      )
+      if (faceSync.slot) out.fontFace = faceSync.slot
+      if (faceSync.write) {
+        if (faceSync.remove) {
+          if (fontObj) {
+            delete fontObj.face
+            if (Object.keys(fontObj).length === 0) delete target.font
+          }
+        } else {
+          target.font = { ...(fontObj ?? {}), face: faceSync.value }
+        }
+      }
+
+      const aaSync = syncSlot(
+        Object.hasOwn(target, 'antialiasingMode'),
+        typeof target.antialiasingMode === 'string' ? target.antialiasingMode : undefined,
+        wantFont?.antialiasingMode,
+        pState.antialiasingMode,
+      )
+      if (aaSync.slot) out.antialiasingMode = aaSync.slot
+      if (aaSync.write) {
+        if (aaSync.remove) delete target.antialiasingMode
+        else target.antialiasingMode = aaSync.value
+      }
+      return out
+    }
+
+    const activeKey = keyOf(profile)
+    const prevProfiles = state.profiles ?? {}
+    const nextProfiles: Record<string, WtProfileRetroState> = {}
+    for (const [pKey, pState] of Object.entries(prevProfiles)) {
+      if (pKey === activeKey) continue
+      const other = list.find(p => keyOf(p) === pKey)
+      if (!other) continue
+      const res = syncProfile(other, pState, false)
+      if (Object.keys(res).length) nextProfiles[pKey] = res
+    }
+    const activeRes = syncProfile(profile, prevProfiles[activeKey] ?? {}, true)
+    if (Object.keys(activeRes).length) nextProfiles[activeKey] = activeRes
+    if (Object.keys(nextProfiles).length) nextState.profiles = nextProfiles
+  }
+  return { text: matchStyle(text, JSON.stringify(settings, null, 4)), state: nextState }
 }
 
 /**

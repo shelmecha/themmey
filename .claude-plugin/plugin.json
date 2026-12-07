@@ -2,7 +2,7 @@
   "name": "themmey",
   "displayName": "Themmey",
   "version": "0.3.0",
-  "description": "/themmey: preview and apply 167 dark and light color themes to Claude Code, VS Code-family IDEs, and terminals on Windows, Mac, and Linux.",
+  "description": "/themmey: preview and apply 175 dark, light, and classic Windows terminal color themes to Claude Code, VS Code-family IDEs, and terminals on Windows, Mac, and Linux.",
   "author": {
     "name": "shelmecha",
     "url": "https://github.com/shelmecha"

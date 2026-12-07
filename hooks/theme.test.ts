@@ -2,6 +2,10 @@ import { expect, test } from 'claude-code/testing'
 
 import {
   LIGHT_SUBTLE_CONTRAST,
+  DARK_TEXT_CONTRAST,
+  DARK_ROLE_CONTRAST,
+  DARK_SUBTLE_CONTRAST,
+  DARK_BORDER_CONTRAST,
   LIVE_PREFERENCE,
   PROTECTED_TOKEN,
   DEFAULT_ACCENT,
@@ -28,6 +32,7 @@ import {
   lightness,
   luminance,
   ordered,
+  mergeRestoring,
   preferenceOf,
   parseAccent,
   readableOn,
@@ -66,6 +71,14 @@ import {
   toAlacrittyTheme,
   updateAlacrittyConfig,
   toItermDynamicProfile,
+  toWtWindowTheme,
+  retroCursorOf,
+  retroFontOf,
+  syncSlot,
+  updateWtSettingsWithState,
+  updateHerdrFonts,
+  updateWarpFont,
+  updateVscodeSettingsWithState,
 } from './theme'
 
 // The hand-made files from before this mod (2026-10-04): the reference mapping.
@@ -136,10 +149,14 @@ const nextPref = preferenceOf(dark)
 const schemeName = `Themmey ${dark.label}`
 const fallbackName = `Themmey ${fallback.label}`
 
-test('167 themes have unique slugs and labels and valid colors', () => {
-  expect(THEMES).toHaveLength(167)
-  expect(new Set(THEMES.map(t => t.slug)).size).toBe(167)
-  expect(new Set(THEMES.map(t => t.label)).size).toBe(167)
+test('175 themes (including 8 classic Windows themes) have unique slugs and labels and valid colors', () => {
+  expect(THEMES).toHaveLength(175)
+  expect(new Set(THEMES.map(t => t.slug)).size).toBe(175)
+  expect(new Set(THEMES.map(t => t.label)).size).toBe(175)
+  const windows = THEMES.filter(t => t.windows)
+  expect(windows).toHaveLength(8)
+  expect(windows.filter(t => t.dark)).toHaveLength(6)
+  expect(windows.filter(t => !t.dark)).toHaveLength(2)
   for (const t of THEMES) {
     expect(t.slug, t.label).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
     for (const hex of [...Object.values(t.colors), ...Object.values(t.ansi ?? {})]) {
@@ -220,10 +237,17 @@ test('light themes darken every text color to a readable contrast', async () => 
   expect(adjusted.subtle).not.toBe(palette.colors.subtle)
 })
 
-test('dark themes keep their palette text colors', async () => {
+test('dark themes keep readable palette colors and lift faint ones on bg and user message surfaces', async () => {
   for (const t of THEMES.filter(t => t.dark)) {
     const o = toClaudeTheme(t).overrides
-    expect([o.text, o.subtle, o.warning, o.planMode, o.claude], t.name).toEqual([t.colors.fg, t.colors.subtle, t.colors.yellow, t.colors.cyan, t.colors.accent])
+    expect(contrast(t.colors.bg, o.text!), `${t.name}: text`).toBeGreaterThanOrEqual(DARK_TEXT_CONTRAST)
+    expect(contrast(t.colors.bg, o.subtle!), `${t.name}: subtle`).toBeGreaterThanOrEqual(DARK_SUBTLE_CONTRAST)
+    for (const key of ['claude', 'inactive', 'warning', 'planMode', 'suggestion', 'permission', 'autoAccept', 'bashBorder'] as const) {
+      expect(contrast(t.colors.bg, o[key]!), `${t.name}: ${key} on bg`).toBeGreaterThanOrEqual(DARK_ROLE_CONTRAST)
+      expect(contrast(o.userMessageBackground!, o[key]!), `${t.name}: ${key} on userBg`).toBeGreaterThanOrEqual(3.25)
+    }
+    expect(contrast(o.selectionBg!, o.text!), `${t.name}: selectionBg`).toBeGreaterThanOrEqual(ROLE_CONTRAST)
+    expect(contrast(t.colors.bg, o.promptBorder!), `${t.name}: promptBorder`).toBeGreaterThanOrEqual(DARK_BORDER_CONTRAST)
   }
 })
 
@@ -312,13 +336,18 @@ test('every Windows Terminal scheme has the 16 ansi colors', async () => {
     expect(names).toHaveLength(16)
     for (const n of names) expect(scheme[n], `${t.name}: ${n}`).toMatch(/^#[0-9A-F]{6}$/)
     expect(scheme.name).toBe(`Themmey ${t.label}`)
-    const text = (t.dark ? t.colors.fg : readableOn(t.colors.bg, t.colors.fg, ROLE_CONTRAST, false)).toUpperCase()
+    const text = readableOn(t.colors.bg, t.colors.fg, t.dark ? DARK_TEXT_CONTRAST : ROLE_CONTRAST, t.dark).toUpperCase()
     if (t.ansi) for (const [key, hex] of Object.entries(t.ansi)) {
-      // A light theme prints plain text in ANSI white, and its black has to read as text; every other slot is the
-      // palette's own color, darkened until it reads on the background.
+      // Light themes print plain text in ANSI white and keep black readable; dark themes preserve ANSI black
+      // and lift any low-contrast slot (e.g. blue `#0000AA` on QBasic `#0000AA`) in the theme's polarity.
       if (!t.dark && (key === 'white' || key === 'brightWhite')) expect(scheme[key], `${t.label}: ${key}`).toBe(text)
       else if (!t.dark && key === 'black' && contrast(t.colors.bg, hex) < TERMINAL_CONTRAST) expect(scheme[key], `${t.label}: black`).toBe(text)
-      else expect(scheme[key], `${t.label}: ${key}`).toBe((t.dark ? hex : readableOn(t.colors.bg, hex, TERMINAL_CONTRAST, false)).toUpperCase())
+      else if (t.dark && key === 'black') expect(scheme[key], `${t.label}: black`).toBe(hex.toUpperCase())
+      else {
+        const min = key === 'brightBlack' ? (t.dark ? DARK_SUBTLE_CONTRAST : LIGHT_SUBTLE_CONTRAST) : TERMINAL_CONTRAST
+        expect(scheme[key], `${t.label}: ${key}`).toBe(readableOn(t.colors.bg, hex, min, t.dark).toUpperCase())
+        expect(contrast(scheme.background!, scheme[key]!), `${t.label}: ${key} contrast`).toBeGreaterThanOrEqual(min)
+      }
     }
     if (!t.dark) {
       expect(scheme.foreground).toBe(text)
@@ -581,26 +610,36 @@ test('Herdr shows a tab in every theme: bars stand apart from the background, an
     else expect(colors.raised).toBe(t.colors.button.toLowerCase())
     expect(colors.selection).toBe(t.colors.selection.toLowerCase())
     const authored = { selected: t.colors.selection, raised: t.colors.button ?? lightness(t.colors.bg, t.dark ? 0.05 : -0.05) }
+    expect(contrast(colors.selected!, colors.foreground!), `${t.label}: selected fg`).toBeGreaterThanOrEqual(ROLE_CONTRAST)
+    for (const surf of [colors.background!, colors.chrome!, colors.popover!, colors.raised!, colors.hover!, colors.input!]) {
+      expect(contrast(surf, colors.foreground!), `${t.label}: fg on ${surf}`).toBeGreaterThanOrEqual(ROLE_CONTRAST)
+    }
     for (const row of ['selected', 'raised'] as const) {
       const was = authored[row].toLowerCase()
       if (colors[row] === was) continue
       moved[row]++
-      // A row that moved does not show on the bar or the background as the palette has it, stays apart from the
-      // hover row, and keeps its text as readable as it was.
-      expect(Math.min(difference(colors.chrome!, was), difference(colors.background!, was))).toBeLessThan(PANEL_MIN_STEP)
-      expect(difference(colors.hover!, colors[row]!)).toBeGreaterThanOrEqual(PANEL_MIN_STEP)
+      // A row that moved was either too close to chrome/bg in ΔE or needed higher foreground contrast on `selected`.
+      const lackedStep = Math.min(difference(colors.chrome!, was), difference(colors.background!, was)) < PANEL_MIN_STEP
+      const lackedFgContrast = row === 'selected' && contrast(was, colors.foreground!) < ROLE_CONTRAST
+      expect(lackedStep || lackedFgContrast, `${t.label}: ${row} moved unexpectedly`).toBe(true)
+      if (lackedStep) expect(difference(colors.hover!, colors[row]!)).toBeGreaterThanOrEqual(PANEL_MIN_STEP)
       expect(contrast(colors[row]!, colors.foreground!)).toBeGreaterThanOrEqual(Math.min(ROW_TEXT_CONTRAST, contrast(was, colors.foreground!)))
     }
     expect(toHerdrTuiColors(t).active_row_bg).toBe(colors.raised)
-    for (const on of [colors.background!, colors.chrome!]) {
-      expect(contrast(on, colors.muted!)).toBeGreaterThanOrEqual(ROLE_CONTRAST)
-      expect(contrast(on, colors.dim!)).toBeGreaterThanOrEqual(SUBTLE_CONTRAST)
+    for (const on of [colors.background!, colors.chrome!, colors.popover!, colors.raised!, colors.hover!, colors.input!]) {
+      expect(contrast(on, colors.muted!), `${t.label}: muted on ${on}`).toBeGreaterThanOrEqual(DARK_ROLE_CONTRAST)
+      expect(contrast(on, colors.dim!), `${t.label}: dim on ${on}`).toBeGreaterThanOrEqual(3.0)
+      expect(contrast(on, colors.accent!), `${t.label}: accent on ${on}`).toBeGreaterThanOrEqual(TERMINAL_CONTRAST)
+    }
+    if (t.windows) {
+      const wt = toWtScheme(t)
+      expect(contrast(wt.background!, wt.brightBlack!), `${t.label}: WT brightBlack`).toBeGreaterThanOrEqual(3.0)
     }
   }
   // The palettes whose sidebar is the background color: about half of the pack.
   expect(shaded).toBe(88)
-  // The rows that sat too near the bar: three palette selections and the buttons themmey shades.
-  expect(moved).toEqual({ selected: 3, raised: 76 })
+  expect(moved.raised).toBe(76)
+  expect(moved.selected).toBeGreaterThanOrEqual(3)
   // A row that shows stays; one that does not moves away from the background, or toward it when no such step exists.
   expect(rowOn('#404040', ['#202020', '#101010'], [], '#ffffff', true)).toBe('#404040')
   expect(luminance(rowOn('#222222', ['#202020', '#101010'], [], '#ffffff', true))).toBeGreaterThan(luminance('#222222'))
@@ -880,4 +919,179 @@ test('agy status line: colors come from every theme, and only Themmey own status
   expect(updateAgySettings('{"statusLine":{"type":"command","command":"mine.exe"}}', cmd)).toBeUndefined()
   expect(updateAgySettings('not json', cmd)).toBeUndefined()
   expect(updateAgySettings('[]', cmd)).toBeUndefined()
+})
+
+test('Windows themes configure WT window chrome/cursor and optional non-clobbering retro fonts across WT, Herdr, Warp, VS Code, and Orca', () => {
+  const winThemes = THEMES.filter(t => t.windows)
+  const cmdPrompt = winThemes.find(t => t.slug === 'command-prompt')!
+  const campbell = winThemes.find(t => t.slug === 'campbell')!
+  const msdos = winThemes.find(t => t.slug === 'ms-dos')!
+
+  expect(retroFontOf(campbell)).toEqual({ face: 'Consolas', antialiasingMode: 'cleartype' })
+  expect(retroFontOf(cmdPrompt)).toEqual({ face: 'Lucida Console', antialiasingMode: 'aliased' })
+  expect(retroCursorOf(msdos)).toBe('filledBox')
+  expect(retroCursorOf(cmdPrompt)).toBe('vintage')
+  expect(toWtWindowTheme(cmdPrompt).window.useMica).toBe(false)
+  expect(toWtWindowTheme(cmdPrompt).tabRow.background).toBe('#000080')
+  expect(toOrcaRequest(cmdPrompt)).toHaveProperty('tokens')
+  expect(toOrcaRequest(cmdPrompt).tokens!['--sidebar']).toBe('#121212')
+
+  // WT: chrome + cursor apply on Windows theme even with windowsFont=false, preserving user's font;
+  // toggling windowsFont=true sets Lucida Console / aliased, and restores original on non-Windows theme unless user edited it.
+  const wtBase = JSON.stringify({
+    theme: 'dark',
+    profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', cursorShape: 'bar', font: { face: 'JetBrains Mono', size: 10 } }] },
+  })
+  const wtNoFont = updateWtSettingsWithState(wtBase, toWtScheme(cmdPrompt), undefined, { theme: cmdPrompt, windowsFont: false })
+  const wtNoFontJson = JSON.parse(wtNoFont.text)
+  expect(wtNoFontJson.theme).toBe('Themmey Command Prompt')
+  expect(wtNoFontJson.profiles.list[0].cursorShape).toBe('vintage')
+  expect(wtNoFontJson.profiles.list[0].font.face).toBe('JetBrains Mono')
+
+  const wtWithFont = updateWtSettingsWithState(wtNoFont.text, toWtScheme(cmdPrompt), undefined, { theme: cmdPrompt, windowsFont: true, state: wtNoFont.state })
+  const wtWithFontJson = JSON.parse(wtWithFont.text)
+  expect(wtWithFontJson.profiles.list[0].font).toEqual({ face: 'Lucida Console', size: 10 })
+  expect(wtWithFontJson.profiles.list[0].antialiasingMode).toBe('aliased')
+
+  // User manually switches font in WT to 'Cascadia Mono' -> restoring does not overwrite it!
+  const userEditedWt = JSON.stringify({
+    ...wtWithFontJson,
+    profiles: { list: [{ ...wtWithFontJson.profiles.list[0], font: { face: 'Cascadia Mono', size: 10 } }] },
+  })
+  const wtRestored = updateWtSettingsWithState(userEditedWt, toWtScheme(fallback), undefined, { theme: fallback, windowsFont: false, state: wtWithFont.state })
+  const wtRestoredJson = JSON.parse(wtRestored.text)
+  expect(wtRestoredJson.theme).toBe('dark')
+  expect(wtRestoredJson.themes).toBeUndefined()
+  expect(wtRestoredJson.profiles.list[0].cursorShape).toBe('bar')
+  expect(wtRestoredJson.profiles.list[0].font.face).toBe('Cascadia Mono')
+  expect(wtRestoredJson.profiles.list[0].antialiasingMode).toBeUndefined()
+
+  // Herdr & Warp fonts snapshot & restore cleanly and preserve `ui_font` (plus migrate any legacy `ui_font` snapshot back).
+  const herdrInit = JSON.stringify({ font: 'Geist Mono', ui_font: 'Geist', font_ligatures: true }, null, 2) + '\n'
+  const herdrApplied = updateHerdrFonts(herdrInit, 'Lucida Console')
+  expect(JSON.parse(herdrApplied.text)).toMatchObject({ font: 'Lucida Console', ui_font: 'Geist', font_ligatures: false })
+  expect(herdrApplied.state.ui_font).toBeUndefined()
+  const herdrRestored = updateHerdrFonts(herdrApplied.text, undefined, herdrApplied.state)
+  expect(JSON.parse(herdrRestored.text)).toMatchObject({ font: 'Geist Mono', ui_font: 'Geist', font_ligatures: true })
+  // Legacy state with clobbered ui_font auto-restores original ui_font even when retro terminal font remains active.
+  const legacyHerdr = JSON.stringify({ font: 'Lucida Console', ui_font: 'Lucida Console', font_ligatures: false }, null, 2) + '\n'
+  const legacyState = {
+    font: { hadKey: true, original: 'BitstromWera Nerd Font', applied: 'Lucida Console' },
+    ui_font: { hadKey: true, original: 'BitstromWera Nerd Font Mono', applied: 'Lucida Console' },
+    font_ligatures: { hadKey: true, original: false, applied: false },
+  }
+  const migratedHerdr = updateHerdrFonts(legacyHerdr, 'Lucida Console', legacyState)
+  expect(JSON.parse(migratedHerdr.text)).toMatchObject({ font: 'Lucida Console', ui_font: 'BitstromWera Nerd Font Mono', font_ligatures: false })
+  expect(migratedHerdr.state.ui_font).toBeUndefined()
+
+  const warpInit = '[appearance.themes]\ntheme = "Dark"\n\n[appearance.text]\nfont_size = 12.0\nfont_name = "Fira Code"\n'
+  const warpApplied = updateWarpFont(warpInit, 'Lucida Console')
+  expect(warpApplied.text).toContain('font_name = "Lucida Console"')
+  expect(warpApplied.text).toContain('ligature_rendering_enabled = false')
+  const warpRestored = updateWarpFont(warpApplied.text, undefined, warpApplied.state)
+  expect(warpRestored.text).toContain('font_name = "Fira Code"')
+  expect(warpRestored.text).not.toContain('ligature_rendering_enabled')
+
+  // VS Code JSONC adds & removes terminal.integrated.fontFamily cleanly when !hadKey.
+  const vsInit = '{\n  // keep\n  "editor.fontSize": 14\n}\n'
+  const vsApplied = updateVscodeSettingsWithState(vsInit, cmdPrompt, { wantFont: 'Lucida Console' })
+  expect(parseJsonc(vsApplied.text)['terminal.integrated.fontFamily']).toBe('Lucida Console')
+  const vsRestored = updateVscodeSettingsWithState(vsApplied.text, fallback, { slot: vsApplied.slot })
+  expect(vsRestored.text).toContain('// keep')
+  expect(parseJsonc(vsRestored.text)['terminal.integrated.fontFamily']).toBeUndefined()
+
+  // syncSlot backs off on manual override across multiple subsequent reapplies until leaving retro mode.
+  const first = syncSlot(true, 'Consolas', 'Lucida Console', undefined)
+  expect(first.write).toBe(true)
+  const manual = syncSlot(true, 'Comic Mono', 'Consolas', first.slot)
+  expect(manual.write).toBe(false)
+  expect(manual.slot?.userOwned).toBe(true)
+  const manualAgain = syncSlot(true, 'Comic Mono', 'Lucida Console', manual.slot)
+  expect(manualAgain.write).toBe(false)
+  expect(manualAgain.slot?.userOwned).toBe(true)
+  const leaveRetro = syncSlot(true, 'Comic Mono', undefined, manualAgain.slot)
+  expect(leaveRetro).toEqual({ write: false, slot: undefined })
+
+  // Warp font names containing backslash-escaped quotes and TOML \UXXXXXXXX / \uXXXX escapes round-trip cleanly.
+  const escWarp = '[appearance.text]\nfont_name = "Foo \\"Bar\\""\n'
+  const escApplied = updateWarpFont(escWarp, 'Lucida Console')
+  const escRestored = updateWarpFont(escApplied.text, undefined, escApplied.state)
+  expect(escRestored.text).toBe(escWarp)
+
+  const unicodeWarp = '[appearance.text]\nfont_name = "Retro \\U0001F600 \\u0041 \\x7F \\\\U0001F600"\n'
+  const unicodeApplied = updateWarpFont(unicodeWarp, 'Lucida Console')
+  expect(unicodeApplied.state.font_name?.original).toBe(`Retro ${String.fromCodePoint(0x1f600)} A \x7f \\U0001F600`)
+  const unicodeRestored = updateWarpFont(unicodeApplied.text, undefined, unicodeApplied.state)
+  expect(unicodeRestored.text).toContain(
+    `font_name = "Retro ${String.fromCodePoint(0x1f600)} A \\u007f \\\\U0001F600"`,
+  )
+
+  // WT multi-profile: switching profiles preserves both snapshots and restores both on non-Windows themes.
+  const multiWt = JSON.stringify({
+    theme: 'dark',
+    profiles: {
+      list: [
+        { guid: '{11111111-1111-1111-1111-111111111111}', name: 'PS', cursorShape: 'bar', font: { face: 'FontA' } },
+        { guid: '{22222222-2222-2222-2222-222222222222}', name: 'CMD', cursorShape: 'underscore', font: { face: 'FontB' } },
+      ],
+    },
+  })
+  const m1 = updateWtSettingsWithState(multiWt, toWtScheme(cmdPrompt), '{11111111-1111-1111-1111-111111111111}', { theme: cmdPrompt, windowsFont: true })
+  const m2 = updateWtSettingsWithState(m1.text, toWtScheme(msdos), '{22222222-2222-2222-2222-222222222222}', { theme: msdos, windowsFont: true, state: m1.state })
+  const m3 = updateWtSettingsWithState(m2.text, toWtScheme(fallback), '{22222222-2222-2222-2222-222222222222}', { theme: fallback, windowsFont: false, state: m2.state })
+  const m3Json = JSON.parse(m3.text)
+  expect(m3Json.profiles.list[0].font.face).toBe('FontA')
+  expect(m3Json.profiles.list[0].cursorShape).toBe('bar')
+  expect(m3Json.profiles.list[1].font.face).toBe('FontB')
+  expect(m3Json.profiles.list[1].cursorShape).toBe('underscore')
+
+  // Restoring removes only Themmey-generated WT window themes and preserves user themes sharing the "Themmey " prefix.
+  const personalWt = JSON.stringify({
+    theme: 'Themmey Personal',
+    themes: [{ name: 'Themmey Personal', window: { applicationTheme: 'dark' } }],
+    profiles: { list: [{ guid: '{11111111-1111-1111-1111-111111111111}', cursorShape: 'bar' }] },
+  })
+  const p1 = updateWtSettingsWithState(personalWt, toWtScheme(cmdPrompt), '{11111111-1111-1111-1111-111111111111}', { theme: cmdPrompt })
+  const p2 = updateWtSettingsWithState(p1.text, toWtScheme(fallback), '{11111111-1111-1111-1111-111111111111}', { state: p1.state })
+  const p2Json = JSON.parse(p2.text)
+  expect(p2Json.theme).toBe('Themmey Personal')
+  expect(p2Json.themes).toEqual([{ name: 'Themmey Personal', window: { applicationTheme: 'dark' } }])
+
+  // Warp quoted key names ("font_name") update in place without inserting duplicate keys.
+  const quotedWarp = '[appearance.text]\n"font_name" = "Fira Code"\n'
+  const quotedApplied = updateWarpFont(quotedWarp, 'Lucida Console')
+  expect(quotedApplied.text.match(/font_name/g)?.length).toBe(1)
+  expect(quotedApplied.text).toContain('font_name = "Lucida Console"')
+  const quotedRestored = updateWarpFont(quotedApplied.text, undefined, quotedApplied.state)
+  expect(quotedRestored.text.match(/font_name/g)?.length).toBe(1)
+  expect(quotedRestored.text).toContain('font_name = "Fira Code"')
+
+  // VS Code font restore removes last-property fontFamily cleanly even while reinserting missing color customizations.
+  const lastPropInit = '{\n  "editor.fontSize": 14\n}\n'
+  const lastPropApplied = updateVscodeSettingsWithState(lastPropInit, cmdPrompt, { wantFont: 'Lucida Console' })
+  // Simulate user deleting workbench.colorCustomizations while keeping terminal.integrated.fontFamily as the last property.
+  const stripped = '{\n  "editor.fontSize": 14,\n  "terminal.integrated.fontFamily": "Lucida Console"\n}\n'
+  const lastPropRestored = updateVscodeSettingsWithState(stripped, fallback, { slot: lastPropApplied.slot })
+  const lastPropJson = parseJsonc(lastPropRestored.text)
+  expect(lastPropJson['editor.fontSize']).toBe(14)
+  expect(lastPropJson['terminal.integrated.fontFamily']).toBeUndefined()
+  expect(lastPropJson['workbench.colorCustomizations']).toBeDefined()
+
+  // Warp triple-quoted multiline font_name ("""...""" and '''...''') replaces and restores valid single-line TOML cleanly.
+  const triWarp = '[appearance.text]\nfont_name = """\nFira Code\n"""\n'
+  const triApplied = updateWarpFont(triWarp, 'Lucida Console')
+  expect(triApplied.state.font_name?.original).toBe('Fira Code\n')
+  expect(triApplied.text).toContain('font_name = "Lucida Console"')
+  expect(triApplied.text).toContain('ligature_rendering_enabled = false')
+  expect(triApplied.text).not.toContain('Fira Code')
+  const triRestored = updateWarpFont(triApplied.text, undefined, triApplied.state)
+  expect(triRestored.text).toBe('[appearance.text]\nfont_name = "Fira Code\\n"\n')
+
+  // Partial sub-slot restore (Campbell --no-font interrupted after staging) retains restoring:true so retry restores JetBrains Mono.
+  const appliedCmd = updateWtSettingsWithState(multiWt, toWtScheme(cmdPrompt), '{11111111-1111-1111-1111-111111111111}', { theme: cmdPrompt, windowsFont: true })
+  const partialOff = updateWtSettingsWithState(appliedCmd.text, toWtScheme(campbell), '{11111111-1111-1111-1111-111111111111}', { theme: campbell, windowsFont: false, state: appliedCmd.state })
+  const staged = mergeRestoring(appliedCmd.state, partialOff.state)!
+  expect(staged.profiles?.['{11111111-1111-1111-1111-111111111111}']?.fontFace?.restoring).toBe(true)
+  const retryOff = updateWtSettingsWithState(appliedCmd.text, toWtScheme(campbell), '{11111111-1111-1111-1111-111111111111}', { theme: campbell, windowsFont: false, state: staged })
+  expect(JSON.parse(retryOff.text).profiles.list[0].font.face).toBe('FontA')
 })

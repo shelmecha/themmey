@@ -1,17 +1,21 @@
 import type { Theme } from '../types'
 import { windowStart } from './theme'
 
-export const tabs = ['dark', 'light', 'favorites'] as const
+export const tabs = ['dark', 'light', 'windows', 'favorites'] as const
 export type Tab = (typeof tabs)[number]
 
 export function nextTab(tab: Tab, backward: boolean): Tab {
-  return tabs[(tabs.indexOf(tab) + (backward ? 2 : 1)) % tabs.length]!
+  return tabs[(tabs.indexOf(tab) + (backward ? tabs.length - 1 : 1)) % tabs.length]!
 }
 
 export function themesIn(themes: readonly Theme[], tab: Tab, favorites: readonly string[], query = ''): Theme[] {
   const needle = query.toLowerCase()
   return themes.filter(theme =>
-    (tab === 'favorites' ? favorites.includes(theme.slug) : theme.dark === (tab === 'dark')) &&
+    (tab === 'favorites'
+      ? favorites.includes(theme.slug)
+      : tab === 'windows'
+        ? Boolean(theme.windows)
+        : theme.dark === (tab === 'dark')) &&
     (theme.name.toLowerCase().includes(needle) || theme.slug.toLowerCase().includes(needle)),
   )
 }
@@ -33,16 +37,19 @@ export function moveIn(list: readonly Theme[], index: number, key: MoveKey, colu
   return Math.max(0, Math.min(last, index + step[key]))
 }
 
-export const keyHint = 'Tab dark/light/♥ · ↑↓ try on · Enter keep · Esc undo'
+export const keyHint = 'Tab sections/♥ · ↑↓ try on · Enter keep · Esc undo'
 export const shortcuts = ['r random', '♥ f favorite', '/ search'] as const
 
 /** One theme per line: the list fills what the tabs, preview, search line, shortcuts and hints leave. */
-export function galleryLayout(width: number, height: number, searching: boolean) {
+export function galleryLayout(width: number, height: number, searching: boolean, section?: Tab, windowsFont = false) {
   const columns = 1
   const cardWidth = Math.max(3, width)
   const compact = width < 35
-  const footer = compact ? ['r random', 'f favorite', '/ search'] : shortcuts
-  const hints = width >= keyHint.length ? [keyHint] : ['Tab dark/light/♥ · ↑↓ try on', 'Enter keep · Esc undo']
+  const fontToggle = `t font:${windowsFont ? 'on' : 'off'}`
+  const footer = section === 'windows'
+    ? (width < 46 ? ['r rand', 'f fav', '/ find', fontToggle] : ['r random', 'f fav', '/ search', fontToggle])
+    : (compact ? ['r random', 'f favorite', '/ search'] : shortcuts)
+  const hints = width >= keyHint.length ? [keyHint] : ['Tab sections/♥ · ↑↓ try on', 'Enter keep · Esc undo']
   const body = height - 2 - hints.length - Number(searching) // tabs and shortcut row
   const preview = body >= 3 + 8 // three list lines plus title, strip and mock terminal
   return { columns, cardWidth, footer, hints, preview, visibleRows: Math.max(1, body - (preview ? 8 : 0)) }

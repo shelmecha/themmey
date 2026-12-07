@@ -1,6 +1,6 @@
 {
   "name": "themmey",
-  "description": "/themmey: preview and apply 167 dark and light color themes to Claude Code, VS Code-family IDEs, and terminals on Windows, Mac, and Linux.",
+  "description": "/themmey: preview and apply 175 dark, light, and classic Windows terminal color themes to Claude Code, VS Code-family IDEs, and terminals on Windows, Mac, and Linux.",
   "owner": {
     "name": "shelmecha",
     "url": "https://github.com/shelmecha"
@@ -10,7 +10,7 @@
       "name": "themmey",
       "source": "./",
       "version": "0.3.0",
-      "description": "/themmey: preview and apply 167 dark and light color themes to Claude Code, VS Code-family IDEs, and terminals on Windows, Mac, and Linux.",
+      "description": "/themmey: preview and apply 175 dark, light, and classic Windows terminal color themes to Claude Code, VS Code-family IDEs, and terminals on Windows, Mac, and Linux.",
       "keywords": ["theme", "themes", "windows-terminal", "warp", "herdr", "orca", "vscode", "cursor", "ghostty", "kitty", "alacritty", "iterm2", "macos", "linux", "mod"]
     }
   ]

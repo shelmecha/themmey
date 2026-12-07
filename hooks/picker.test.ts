@@ -86,6 +86,11 @@ function world(on: On, env: Record<string, string> = {}, extraExists?: (path: st
   on('fs.write', async (_$, e) => {
     if (sealed.has(norm(e.path))) throw new Error('a Claude Code settings file is not for plugins')
     if (log.slow && norm(log.slow.path) === norm(e.path)) await log.slow.done
+    if ((e as { ifVersion?: number }).ifVersion === 0) {
+      if (files.has(e.path)) return { value: { isSet: false, version: 0 } }
+      files.set(e.path, e.text)
+      return { value: { isSet: true, version: 1 } }
+    }
     files.set(e.path, e.text)
     return { value: undefined }
   })
@@ -133,6 +138,8 @@ function keyWorld(store = new Map<string, { value: unknown; version: number }>()
   const passed: string[] = []
   const closed: string[] = []
   const timers: (() => Promise<void>)[] = []
+  let pause: { path: string; done: Promise<void> } | undefined
+  const sealed = new Set<string>()
   const host = {
     state: {
       get: async ({ key }: { key: string }) => ({ value: state.get(key), version: 0 }),
@@ -147,9 +154,13 @@ function keyWorld(store = new Map<string, { value: unknown; version: number }>()
         return { isSet: true }
       },
     },
-    env: { get: async (key: string) => key === 'USERPROFILE' ? HOME : undefined },
+    env: { get: async (key: string) => key === 'USERPROFILE' ? HOME : key === 'LOCALAPPDATA' ? 'C:/local' : undefined },
     fs: { exists: async (path: string) => written.has(path), read: async (path: string) => written.get(path),
-      write: async (path: string, text: string) => { written.set(path, text) } },
+      write: async (path: string, text: string) => {
+        if (sealed.has(norm(path))) throw new Error(`sealed: ${path}`)
+        if (pause && norm(pause.path) === norm(path)) await pause.done
+        written.set(path, text)
+      } },
     config: { set: async () => ({}) },
     ui: { invalidate: async () => {}, toast: () => {}, open: async () => ({ isPlaced: true }),
       close: async ({ id }: { id: string }) => { closed.push(id) } },
@@ -158,7 +169,7 @@ function keyWorld(store = new Map<string, { value: unknown; version: number }>()
   const open = () => openPicker(host as unknown as EngineInterface)
   const key = (key: string, modifiers: Pick<UiKeyInput, 'shift' | 'ctrl' | 'meta'> = {}) =>
     pickerKey(host as unknown as EngineInterface, { ...pane, key, ...modifiers }, async e => { passed.push(e.key); return {} })
-  return { key, open, state, store, passed, closed, written, timers }
+  return { key, open, state, store, passed, closed, written, timers, sealed, setPause: (path?: string, done?: Promise<void>) => { pause = path && done ? { path, done } : undefined } }
 }
 const mount = ($: Engine, bodyRows = 30) =>
   $.ui.mount({ ...pane, surface: 'terminal', props: paneProps(bodyRows) })
@@ -687,12 +698,22 @@ test('Tab cycles in both directions and random stays within its tab', async () =
     expect(list.find(t => t.slug === state.get('highlight'))?.dark).toBe(false)
   }
   await key('tab')
+  expect(state.get('tab')).toBe('windows')
+  expect(list.find(t => t.slug === state.get('highlight'))?.windows).toBe(true)
+  for (let i = 0; i < 4; i++) {
+    await key('r')
+    expect(list.find(t => t.slug === state.get('highlight'))?.windows).toBe(true)
+  }
+  await key('tab')
+  expect(state.get('tab')).toBe('favorites')
   await key('r')
   expect(state.get('highlight')).toBe('')
   await key('tab')
   expect(state.get('tab')).toBe('dark')
   await key('tab', { shift: true })
   expect(state.get('tab')).toBe('favorites')
+  await key('tab', { shift: true })
+  expect(state.get('tab')).toBe('windows')
 })
 
 test('f saves favorites across worlds and removes the final favorite', async () => {
@@ -1239,4 +1260,214 @@ test('starting on a light theme updates themmey.json and agy-colors.json on ligh
   await $.command.run({ ...RUN, args: pick.slug })
   expect(log.asked).toEqual([FLIP_QUESTION])
   await ui.unmount()
+})
+
+test('Windows section opens on WINDOWS, uses retro prompt/chrome, and keeps fonts off until toggled via t or --font', async ($, on) => {
+  const { files, sealed } = world(on)
+  const clock = mock.clock(on)
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  files.set(WT, JSON.stringify({
+    theme: 'dark',
+    schemes: [{ name: scheme(fallback) }],
+    profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback), cursorShape: 'bar', font: { face: 'JetBrains Mono', size: 9 } }] },
+  }))
+  await $.session.start(START)
+
+  // Apply Command Prompt without --font: WT gets vintage window chrome + cursor, user's font stays untouched.
+  const winRun = await $.command.run({ ...RUN, args: 'command-prompt' })
+  expect(winRun.text).toContain('Theme: Command Prompt')
+  let wt = JSON.parse(files.get(WT)!)
+  expect(wt.theme).toBe('Themmey Command Prompt')
+  expect(wt.profiles.list[0].cursorShape).toBe('vintage')
+  expect(wt.profiles.list[0].font.face).toBe('JetBrains Mono')
+
+  // Opening picker while on Command Prompt opens directly on WINDOWS tab with C:\WINDOWS> prompt and font:off.
+  await $.command.run({ ...RUN, args: '' })
+  const ui = await mount($)
+  expect(await ui.find({ type: 'Button', key: 'tab-windows' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'C:\\WINDOWS> claude' })).toBeDefined()
+  expect((await ui.find({ type: 'Button', key: 'font' }))?.props.label).toBe('t font:off')
+  // Clicking the footer font toggle enables optional retro font and schedules live try-on on Windows themes.
+  await ui.press({ key: 'font' })
+  expect((await ui.find({ type: 'Button', key: 'font' }))?.props.label).toBe('t font:on')
+  await clock.advance(500)
+  await drained()
+  wt = JSON.parse(files.get(WT)!)
+  expect(wt.profiles.list[0].font.face).toBe('Lucida Console')
+  expect(wt.profiles.list[0].antialiasingMode).toBe('aliased')
+  await ui.unmount()
+
+  // Switching back to a non-Windows theme or --no-font restores original WT chrome, cursor, and font cleanly.
+  await $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
+  wt = JSON.parse(files.get(WT)!)
+  expect(wt.theme).toBe('dark')
+  expect(wt.profiles.list[0].cursorShape).toBe('bar')
+  expect(wt.profiles.list[0].font.face).toBe('JetBrains Mono')
+  expect(wt.profiles.list[0].antialiasingMode).toBeUndefined()
+
+  // Invalid theme name with --no-font does not mutate windowsFont.
+  await $.command.run({ ...RUN, args: '--font' })
+  const badFont = await $.command.run({ ...RUN, args: 'nonexistent-theme --no-font' })
+  expect(badFont.exitCode).toBe(1)
+  await $.command.run({ ...RUN, args: 'command-prompt' })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
+  // A failed WT write during restore preserves retro-state.json so retrying restores the original font.
+  sealed.add(norm(WT))
+  await $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
+  sealed.delete(norm(WT))
+  await $.command.run({ ...RUN, args: fallback.slug })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('JetBrains Mono')
+
+  // Sealed retro-state.json: applies theme colors without clobbering WT font, and unsealing allows retro font + clean restore.
+  const retroStateFile = `${HOME}/.claude/themmey/retro-state.json`
+  sealed.add(norm(retroStateFile))
+  const degraded = await $.command.run({ ...RUN, args: 'command-prompt --font' })
+  expect(degraded.exitCode).toBeUndefined()
+  expect(degraded.text).toContain('Theme: Command Prompt')
+  wt = JSON.parse(files.get(WT)!)
+  expect(wt.profiles.list[0].colorScheme).toBe('Themmey Command Prompt')
+  expect(wt.profiles.list[0].font.face).toBe('JetBrains Mono')
+  sealed.delete(norm(retroStateFile))
+  await $.command.run({ ...RUN, args: 'command-prompt --font' })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
+  // Sealing retro-state.json while switching to Campbell keeps Lucida Console in sync on disk so unsealing applies Consolas.
+  sealed.add(norm(retroStateFile))
+  await $.command.run({ ...RUN, args: 'campbell --font' })
+  wt = JSON.parse(files.get(WT)!)
+  expect(wt.profiles.list[0].colorScheme).toBe('Themmey Campbell')
+  expect(wt.profiles.list[0].font.face).toBe('Lucida Console')
+  sealed.delete(norm(retroStateFile))
+  await $.command.run({ ...RUN, args: 'campbell --font' })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Consolas')
+  // Sealing retro-state.json while restoring keeps WT in sync with disk so unsealing and switching applies Consolas cleanly.
+  sealed.add(norm(retroStateFile))
+  await $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Consolas')
+  sealed.delete(norm(retroStateFile))
+  await $.command.run({ ...RUN, args: 'command-prompt --font' })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
+  await $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('JetBrains Mono')
+
+  // Sealed WT on first command-prompt --font rolls back retro-state.json so retrying after unseal works cleanly.
+  sealed.add(norm(WT))
+  await $.command.run({ ...RUN, args: 'command-prompt --font' })
+  expect(JSON.parse(files.get(retroStateFile)!)).toEqual({})
+  sealed.delete(norm(WT))
+  await $.command.run({ ...RUN, args: 'command-prompt --font' })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
+  await $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('JetBrains Mono')
+
+  // Toggling t (apply), then t + Esc WHILE the WT write is still in flight, still restores the original WT font.
+  const keys = keyWorld()
+  keys.state.set('current', 'command-prompt')
+  keys.state.set('appliedFont', false)
+  keys.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  keys.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(list.find(t => t.slug === 'command-prompt')!)))
+  keys.written.set(WT, JSON.stringify({
+    theme: 'dark',
+    schemes: [{ name: scheme(fallback) }],
+    profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback), cursorShape: 'bar', font: { face: 'JetBrains Mono', size: 9 } }] },
+  }))
+  await keys.open()
+  expect(keys.state.get('tab')).toBe('windows')
+  let finishSlow = () => {}
+  keys.setPause(WT, new Promise<void>(resolve => { finishSlow = resolve }))
+  await keys.key('t')
+  expect(keys.store.get('windowsFont')?.value).toBe(true)
+  const slowTryOn = keys.timers[keys.timers.length - 1]!()
+  for (let i = 0; i < 40; i++) await Promise.resolve()
+  // Second t + Esc arrive while the WT write is paused in flight.
+  await keys.key('t')
+  await keys.key('escape')
+  keys.setPause()
+  finishSlow()
+  await slowTryOn
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(keys.store.get('windowsFont')?.value).toBe(false)
+  expect(JSON.parse(keys.written.get(WT)!).profiles.list[0].font.face).toBe('JetBrains Mono')
+
+  // t is ignored outside WINDOWS tab, and Esc never reverts another session's windowsFont if t wasn't pressed.
+  await keys.open()
+  await keys.key('tab')
+  expect(keys.state.get('tab')).toBe('favorites')
+  await keys.key('t')
+  expect(keys.store.get('windowsFont')?.value).toBe(false)
+  // Simulate another session toggling windowsFont in the shared store; Esc on this untouched picker leaves it true.
+  keys.store.set('windowsFont', { value: true, version: (keys.store.get('windowsFont')?.version ?? 0) + 1 })
+  await keys.key('escape')
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(keys.store.get('windowsFont')?.value).toBe(true)
+
+  // Picker failed font-off write keeps appliedFont=true so unsealing and Esc restores JetBrains Mono instead of leaving Lucida Console.
+  keys.store.set('windowsFont', { value: false, version: (keys.store.get('windowsFont')?.version ?? 0) + 1 })
+  keys.state.set('appliedFont', false)
+  await keys.open()
+  await keys.key('t')
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(JSON.parse(keys.written.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
+  keys.sealed.add(norm(WT))
+  await keys.key('t')
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(JSON.parse(keys.written.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
+  expect(keys.state.get('appliedFont')).toBe(true)
+  keys.sealed.delete(norm(WT))
+  await keys.key('escape')
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(keys.store.get('windowsFont')?.value).toBe(false)
+  expect(keys.state.get('appliedFont')).toBe(false)
+  expect(JSON.parse(keys.written.get(WT)!).profiles.list[0].font.face).toBe('JetBrains Mono')
+
+  // Failed WT font-off write keeps appliedFont=true so after unsealing, a retry/switch restores JetBrains Mono instead of sticking.
+  await $.command.run({ ...RUN, args: 'command-prompt --font' })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
+  sealed.add(norm(WT))
+  await $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
+  sealed.delete(norm(WT))
+  await $.command.run({ ...RUN, args: fallback.slug })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('JetBrains Mono')
+
+  // Mid-restore IDE failure after WT restores preserves IDE restoring slot so retrying after unseal restores IDE font.
+  const vsSettings = `${HOME}/.config/Code/User/settings.json`
+  files.set(vsSettings, JSON.stringify({ 'editor.fontSize': 14 }, null, 2))
+  await $.command.run({ ...RUN, args: 'command-prompt --font' })
+  expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBe('Lucida Console')
+  sealed.add(norm(vsSettings))
+  await $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('JetBrains Mono')
+  expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBe('Lucida Console')
+  expect(JSON.parse(files.get(retroStateFile)!).vscode[vsSettings].applied).toBe('Lucida Console')
+  sealed.delete(norm(vsSettings))
+  await $.command.run({ ...RUN, args: fallback.slug })
+  expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBeUndefined()
+  expect(JSON.parse(files.get(retroStateFile)!)).toEqual({})
+
+  // Corrupt WT JSON isolates its error without blocking VS Code theme updates.
+  const prevWt = files.get(WT)!
+  files.set(WT, '{bad json')
+  const partialRun = await $.command.run({ ...RUN, args: nearby.slug })
+  expect(partialRun.exitCode).toBeUndefined()
+  expect(partialRun.text).toContain('Windows Terminal skipped')
+  expect(JSON.parse(files.get(vsSettings)!)['workbench.colorCustomizations']).toBeDefined()
+  files.set(WT, prevWt)
+  // Partial sub-slot restore (e.g. campbell --no-font keeping WT cursor/theme while removing font) preserves restoring:true on crash before WT write.
+  await $.command.run({ ...RUN, args: 'campbell --font' })
+  sealed.add(norm(WT))
+  await $.command.run({ ...RUN, args: 'campbell --no-font' })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Consolas')
+  expect(JSON.parse(files.get(retroStateFile)!).wt[WT].profiles['{61c54bbd-c2c6-5271-96e7-009a87ff44bf}'].fontFace.original).toBe('JetBrains Mono')
+  sealed.delete(norm(WT))
+  await $.command.run({ ...RUN, args: 'campbell --no-font' })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('JetBrains Mono')
+  await $.command.run({ ...RUN, args: fallback.slug })
+  expect(JSON.parse(files.get(retroStateFile)!)).toEqual({})
 })

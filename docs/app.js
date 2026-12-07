@@ -9,6 +9,7 @@
   const CHROME = Array.isArray(DATA.chrome) ? DATA.chrome : [];
 
   const STORAGE_KEY = "themmey:theme";
+  const WIN_FONT_STORAGE_KEY = "themmey:win-font";
   const DEFAULT_FONT_SAMPLE = "The quick brown fox jumps over 0123456789 — cozy screens";
 
   const themeMap = new Map(DATA.themes.map((t) => [t.slug, t]));
@@ -397,12 +398,14 @@
   // Tab counts
   const darkCount = DATA.themes.filter((t) => t.dark).length;
   const lightCount = DATA.themes.length - darkCount;
+  const windowsCount = DATA.themes.filter((t) => t.windows).length;
   document.getElementById("count-tab-themes").textContent = String(DATA.themes.length);
   document.getElementById("count-tab-fonts").textContent = String(FONTS.length);
   document.getElementById("count-tab-chrome").textContent = String(CHROME.length);
   document.getElementById("count-all").textContent = String(DATA.themes.length);
   document.getElementById("count-dark").textContent = String(darkCount);
   document.getElementById("count-light").textContent = String(lightCount);
+  document.getElementById("count-windows").textContent = String(windowsCount);
 
   // ---------------- Theme Application State ----------------
 
@@ -452,6 +455,8 @@
 
     root.style.colorScheme = tokens.isDark ? "dark" : "light";
     root.dataset.mode = tokens.isDark ? "dark" : "light";
+    root.dataset.windows = theme.windows ? "true" : "false";
+    root.dataset.winSlug = theme.windows ? theme.slug : "";
     if (metaThemeColor) metaThemeColor.setAttribute("content", tokens.bg);
     if (modeToggleBtn) {
       const nextAction = tokens.isDark ? "Switch to light mode" : "Switch to dark mode";
@@ -519,10 +524,45 @@
   const searchInput = document.getElementById("theme-search");
   const searchClear = document.getElementById("search-clear");
   const filterBtns = Array.from(document.querySelectorAll(".filter-pill"));
+  const winFontToggle = document.getElementById("win-font-toggle");
+  const winFontStateEl = document.getElementById("win-font-state");
 
   let activeFilter = "all";
   let searchQuery = "";
+  let winFontEnabled = false;
   const themeEntries = [];
+
+  function windowsChromeColors(theme) {
+    switch (theme.slug) {
+      case "campbell": return { bar: "#1f1f1f", fg: "#f2f2f2" };
+      case "ms-dos": return { bar: "#000000", fg: "#aaaaaa" };
+      case "phosphor-amber": return { bar: "#000000", fg: "#ffb000" };
+      case "qbasic": return { bar: "#aaaaaa", fg: "#000000" };
+      default: return { bar: "#000080", fg: "#ffffff" };
+    }
+  }
+
+  function applyWinFontState(enabled, persist = true) {
+    winFontEnabled = Boolean(enabled);
+    document.documentElement.dataset.winFont = winFontEnabled ? "true" : "false";
+    if (winFontToggle) {
+      winFontToggle.classList.toggle("is-active", winFontEnabled);
+      winFontToggle.setAttribute("aria-pressed", String(winFontEnabled));
+    }
+    if (winFontStateEl) winFontStateEl.textContent = winFontEnabled ? "ON" : "OFF";
+    if (persist) {
+      try {
+        localStorage.setItem(WIN_FONT_STORAGE_KEY, winFontEnabled ? "1" : "0");
+      } catch (_) {}
+    }
+  }
+
+  if (winFontToggle) {
+    winFontToggle.addEventListener("click", () => {
+      applyWinFontState(!winFontEnabled, true);
+      announce(winFontEnabled ? "Windows retro console font enabled" : "Windows retro console font disabled");
+    });
+  }
 
   function buildThemesGrid() {
     const frag = document.createDocumentFragment();
@@ -535,8 +575,14 @@
       const safePreviewMuted = ensureContrast(c.muted || c.fg, [c.bg, frameCol], 3.1, c.fg);
 
       const card = document.createElement("article");
-      card.className = "theme-card";
+      card.className = theme.windows ? "theme-card is-windows" : "theme-card";
       card.dataset.slug = theme.slug;
+      if (theme.windows) {
+        card.dataset.winSlug = theme.slug;
+        const winBar = windowsChromeColors(theme);
+        card.style.setProperty("--t-win-bar", winBar.bar);
+        card.style.setProperty("--t-win-fg", winBar.fg);
+      }
       card.style.setProperty("--t-bg", c.bg);
       card.style.setProperty("--t-fg", c.fg);
       card.style.setProperty("--t-frame", frameCol);
@@ -568,16 +614,26 @@
 
       const chrome = document.createElement("div");
       chrome.className = "term-chrome";
-      chrome.innerHTML =
-        '<span class="term-dots"><span class="term-dot term-dot-1"></span><span class="term-dot term-dot-2"></span><span class="term-dot term-dot-3"></span></span>' +
-        `<span class="term-title">${theme.dark ? "dark" : "light"}</span>`;
+      if (theme.windows) {
+        const badge = theme.slug === "powershell" ? "PS" : "C:\\";
+        chrome.innerHTML =
+          `<span class="term-win-left"><span class="term-win-badge">${badge}</span>` +
+          `<span class="term-title">windows · ${theme.dark ? "dark" : "light"}</span></span>` +
+          '<span class="term-win-btns"><span class="term-win-btn">_</span><span class="term-win-btn">□</span><span class="term-win-btn">×</span></span>';
+      } else {
+        chrome.innerHTML =
+          '<span class="term-dots"><span class="term-dot term-dot-1"></span><span class="term-dot term-dot-2"></span><span class="term-dot term-dot-3"></span></span>' +
+          `<span class="term-title">${theme.dark ? "dark" : "light"}</span>`;
+      }
 
       const body = document.createElement("div");
       body.className = "term-body";
 
       const l1 = document.createElement("div");
       l1.className = "term-line";
-      l1.innerHTML = `<span class="t-prompt">~</span> <span class="t-cmd">/themmey</span> <span class="t-arg"></span>`;
+      const promptText = theme.windows ? (theme.slug === "powershell" ? "PS C:\\>" : "C:\\>") : "~";
+      l1.innerHTML = `<span class="t-prompt"></span> <span class="t-cmd">/themmey</span> <span class="t-arg"></span>`;
+      l1.querySelector(".t-prompt").textContent = promptText;
       l1.querySelector(".t-arg").textContent = theme.slug;
 
       const l2 = document.createElement("div");
@@ -663,7 +719,8 @@
       const modeOk =
         activeFilter === "all" ||
         (activeFilter === "dark" && entry.theme.dark) ||
-        (activeFilter === "light" && !entry.theme.dark);
+        (activeFilter === "light" && !entry.theme.dark) ||
+        (activeFilter === "windows" && Boolean(entry.theme.windows));
       const searchOk = !q || entry.haystack.includes(q);
       const show = modeOk && searchOk;
       entry.card.classList.toggle("is-hidden", !show);
@@ -680,7 +737,9 @@
           ? "dark themes"
           : activeFilter === "light"
             ? "light themes"
-            : "all themes";
+            : activeFilter === "windows"
+              ? "windows themes"
+              : "all themes";
       emptyDesc.textContent = q
         ? `Nothing matched "${searchQuery.trim()}" in ${scope}.`
         : `No themes found in ${scope}.`;
@@ -735,12 +794,13 @@
     searchInput.focus();
   });
 
-  // Random theme button (respects current Dark/Light filter)
+  // Random theme button (respects current Dark/Light/Windows filter)
   document.getElementById("random-theme-btn").addEventListener("click", () => {
     const pool = DATA.themes.filter((t) => {
       if (t.slug === activeSlug) return false;
       if (activeFilter === "dark") return t.dark;
       if (activeFilter === "light") return !t.dark;
+      if (activeFilter === "windows") return Boolean(t.windows);
       return true;
     });
     if (!pool.length) return;
@@ -1145,6 +1205,11 @@
   }
   if (CHROME.length) buildChromeGrid();
 
+  try {
+    applyWinFontState(localStorage.getItem(WIN_FONT_STORAGE_KEY) === "1", false);
+  } catch (_) {
+    applyWinFontState(false, false);
+  }
   applyTheme(resolveInitialTheme(), { persist: false, updateUrl: false });
 
   // Follow the system light/dark setting live until the visitor picks a theme or a mode themselves.

@@ -28,5 +28,6 @@ Some palettes in `hooks/themes.ts` are adapted from these projects; themmey give
 - **Poimandres** (dark, darker, storm, white) by Paul Henschel: https://github.com/drcmda/poimandres-theme (MIT)
 - **Sonokai** by sainnhe: https://github.com/sainnhe/sonokai (MIT)
 - **Dark Pastel** is a classic terminal scheme with no single maintainer; it comes from the collection below.
+- **Classic Windows & DOS Terminal Palettes** (`Campbell`, `Command Prompt` / `Vintage`, `PowerShell`, `Command Silver`, `Windows 3.1`, `MS-DOS` / `IBM 5153`, `QBasic`, and `Phosphor Amber`) are adapted from Microsoft Windows Console / Windows Terminal defaults and classic IBM CGA/VGA BIOS & P3 CRT phosphor palettes.
 
 Terminal palettes for all of these except Cyberdream and Moonlight are read from **iTerm2-Color-Schemes** by Mark Badolato and contributors: https://github.com/mbadolato/iTerm2-Color-Schemes (its LICENSE file; each scheme belongs to its creator). Cyberdream comes from its own repo's Windows Terminal files, and Moonlight from its VS Code extension (https://open-vsx.org/extension/atomiks/moonlight).
