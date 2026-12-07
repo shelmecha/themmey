@@ -10,10 +10,14 @@ permissions:
 
 jobs:
   test:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
       - name: Install Claude Code
@@ -28,3 +32,5 @@ jobs:
         run: node --test scripts/build-site-data.test.mjs
       - name: Check Windows, Linux, and macOS terminal glyphs
         run: node --test scripts/icons.test.mjs
+      - name: Check release hygiene
+        run: node --test scripts/release-hygiene.test.mjs
