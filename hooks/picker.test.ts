@@ -29,7 +29,11 @@ const paneProps = (bodyRows: number) => ({
   view: {},
 })
 
-const norm = (path: string) => path.replace(/\//g, '\\')
+const norm = (path: string) =>
+  path
+    // On POSIX runners, claude-code/testing resolves Windows-style C:/ or \\ paths relative to cwd.
+    .replace(/^\/+(?:[^/\\]+\/)+(?=[A-Za-z]:(?:[\\/]|$)|\\\\)/, '')
+    .replace(/\//g, '\\')
 
 /** Paths keyed as the engine hands them (backslashes on Windows), looked up either way. */
 class Files extends Map<string, string> {

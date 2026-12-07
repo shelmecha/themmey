@@ -28,9 +28,16 @@ test('GitHub workflows enforce least-privilege permissions and 40-char commit-SH
 
   for (const file of files) {
     const text = readFileSync(join(wfDir, file), 'utf8');
-    assert.match(text, /(?:^|\r?\n)[ \t]*permissions\s*:/, `${file} must declare explicit permissions`);
-    for (const line of text.split(/\r?\n/)) {
+    const lines = text.split(/\r?\n/);
+    assert.ok(
+      lines.some((l) => /^permissions\s*:/.test(l)),
+      `${file} must declare a top-level permissions: block`,
+    );
+    assert.doesNotMatch(text, /(?:^|\r?\n)[ \t]*permissions\s*:\s*(?:write-all|read-all)\b/i, `${file} must not use write-all or read-all permissions`);
+    assert.match(text, /(?:^|\r?\n)[ \t]+contents\s*:\s*read\b/, `${file} must restrict top-level permissions to contents: read`);
+    for (const line of lines) {
       if (/^[ \t]*#/.test(line)) continue;
+      assert.doesNotMatch(line, /^[ \t]+[A-Za-z0-9_-]+\s*:\s*write\b/i, `${file} must not grant top-level write permissions`);
       const m = /^[ \t]*(?:-\s*)?uses\s*:\s*([^\s#]+)/.exec(line);
       if (!m) continue;
       const ref = m[1].replace(/^['"]|['"]$/g, '');
