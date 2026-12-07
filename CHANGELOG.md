@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0
+
+- Windows section: a fourth `WINDOWS` tab in `/themmey` and on the showcase page with 8 classic Windows and DOS terminal themes (`Campbell`, `Command Prompt`, `MS-DOS`, `Phosphor Amber`, `PowerShell`, `QBasic`, `Command Silver`, and `Windows 3.1`), bringing the catalog to 175 themes. Windows Terminal gets matching classic titlebar chrome and cursor shapes (`vintage` or `filledBox`) without adding desktop wallpaper or OS chrome.
+- Optional retro terminal font: retro fonts (`Lucida Console` or `Consolas` on Windows, `Monaco` on macOS, `DejaVu Sans Mono` on Linux) are off by default so your own font stays untouched. Press `t` in the `WINDOWS` tab, pass `--font` or `--no-font` to `/themmey`, or toggle `Retro font` on the web showcase to opt in; switching away or editing the font yourself restores or keeps your setting without overwriting manual changes across Windows Terminal, Herdr, Warp, and VS Code-family IDEs.
+- Herdr `ui_font` protection: turning retro fonts on changes only Herdr's terminal `font` and `font_ligatures`, leaving `ui_font` untouched so panel and Linear UI glyphs stay sharp (and restoring any earlier `ui_font` snapshot automatically).
+- Dark and colored-background contrast: `toWtScheme`, `toClaudeTheme`, `toHerdrColors`, `toVscodeColors`, `toOrcaRequest`, and `toAccent` now check contrast on dark themes as well as light ones while keeping `Sakura Fog` (`DEFAULT_THEME`) unchanged. Links, inline code, warnings, dim borders, and selected rows stay readable on colored backgrounds such as `QBasic` (`#0000AA`) and `PowerShell` (`#012456`) and across all 175 themes.
+- Status line and icons without Nerd Fonts: `agy-statusline` replaces `⏵⏵` (`U+23F5`, missing from built-in Windows monospace fonts) with `»` (`U+00BB`) and adjusts custom session dot colors that would wash out against the active theme. `scripts/icons.test.mjs` now checks `hooks/`, `agy-statusline/`, `orca-sync/`, and `docs/` against Private Use Area glyphs.
+
 ## 0.3.0
 
 - Windows Terminal: no more "invalid colorScheme" error dialog on launch. When a profile (or the profile defaults) names a color scheme that was deleted, applying a theme now points it at the Themmey scheme. Built-in schemes such as IBM 5153 are kept.
