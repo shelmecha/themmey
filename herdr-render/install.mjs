@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, unlinkSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -7,6 +7,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const DLL_NAME = 'dwrite.dll';
 const OLD_PREFIX = 'dwrite.dll.old';
 const STAGE_PREFIX = 'dwrite.dll.new.';
+let moveAsideSeq = 0;
 const VALID_TARGETS = new Set(['herdr', 'orca', 'all']);
 
 export function parseArgs(argv) {
@@ -65,21 +66,18 @@ export function parseArgs(argv) {
   return opts;
 }
 
-export function resolveHerdrDir(explicitDir, env = process.env) {
+export function resolveHerdrDir(explicitDir, env = process.env, probe = existsSync) {
   if (explicitDir) return resolve(explicitDir);
   if (env.LOCALAPPDATA) {
     const standard = join(env.LOCALAPPDATA, 'Programs', 'herdr-app');
-    if (existsSync(standard)) return standard;
+    if (probe(join(standard, 'herdr-app.exe'))) return standard;
   }
   const pathEnv = env.PATH || env.Path || '';
   for (const dir of pathEnv.split(';').filter(Boolean)) {
     const candidate = join(dir, 'herdr-app.exe');
-    if (existsSync(candidate)) return dirname(candidate);
+    if (probe(candidate)) return dirname(candidate);
   }
-  if (env.LOCALAPPDATA) {
-    return join(env.LOCALAPPDATA, 'Programs', 'herdr-app');
-  }
-  throw new Error('Could not locate herdr-app directory; pass --herdr-dir <path>');
+  throw new Error('Could not locate herdr-app.exe; pass --herdr-dir <path>');
 }
 
 function hasOrcaAppRoot(dir, probe = existsSync) {
@@ -184,14 +182,56 @@ function restartHerdr(herdrDir) {
   }
 }
 
-function cleanupOldFiles(herdrDir, includeStage = true) {
+function oldBackupRank(herdrDir, name) {
+  const m = /^dwrite\.dll\.old\.(\d+)(?:-(\d+))?(?:-\d+)?$/.exec(name);
+  let mtime = 0;
+  try {
+    const rawMtime = statSync(join(herdrDir, name)).mtimeMs || 0;
+    mtime = Number.isFinite(rawMtime) && rawMtime > 0 ? Math.ceil(rawMtime) : 0;
+  } catch {}
+  const ts = m ? Number(m[1]) : mtime;
+  const seq = m && m[2] ? Number(m[2]) : 0;
+  return { name, ts, seq, mtime };
+}
+
+function recoverMissingFromOld(herdrDir, rename = renameSync) {
+  const destPath = join(herdrDir, DLL_NAME);
+  if (existsSync(destPath) || !existsSync(herdrDir)) return false;
+  const candidates = readdirSync(herdrDir)
+    .filter((name) => name === OLD_PREFIX || name.startsWith(`${OLD_PREFIX}.`))
+    .map((name) => oldBackupRank(herdrDir, name))
+    .sort((a, b) => (b.ts - a.ts) || (b.seq - a.seq) || (b.mtime - a.mtime) || b.name.localeCompare(a.name));
+  for (const { name } of candidates) {
+    try {
+      rename(join(herdrDir, name), destPath);
+      return true;
+    } catch {
+      // Try next older backup if this entry cannot be moved into place.
+    }
+  }
+  return false;
+}
+
+function cleanupOwnStageFiles(herdrDir) {
   if (!existsSync(herdrDir)) return;
+  for (const name of readdirSync(herdrDir)) {
+    if (name.startsWith(`${STAGE_PREFIX}${process.pid}-`)) {
+      try {
+        unlinkSync(join(herdrDir, name));
+      } catch {}
+    }
+  }
+}
+
+function cleanupOldFiles(herdrDir, includeStage = true, allowWhenDestMissing = false) {
+  if (!existsSync(herdrDir)) return;
+  const hasDest = existsSync(join(herdrDir, DLL_NAME));
   for (const name of readdirSync(herdrDir)) {
     const isOld = name === OLD_PREFIX || name.startsWith(`${OLD_PREFIX}.`);
     const isOwnStage =
       includeStage &&
       name.startsWith(`${STAGE_PREFIX}${process.pid}-`);
-    if (isOld || isOwnStage) {
+    if ((isOld && (hasDest || allowWhenDestMissing)) || isOwnStage) {
       try {
         unlinkSync(join(herdrDir, name));
       } catch {
@@ -202,17 +242,34 @@ function cleanupOldFiles(herdrDir, includeStage = true) {
 }
 
 function moveAside(destPath, herdrDir) {
+  let maxTs = 0;
+  let maxSeq = 0;
+  if (existsSync(herdrDir)) {
+    for (const name of readdirSync(herdrDir)) {
+      if (name === OLD_PREFIX || name.startsWith(`${OLD_PREFIX}.`)) {
+        const rank = oldBackupRank(herdrDir, name);
+        if (rank.ts > maxTs) {
+          maxTs = rank.ts;
+          maxSeq = rank.seq;
+        } else if (rank.ts === maxTs && rank.seq > maxSeq) {
+          maxSeq = rank.seq;
+        }
+      }
+    }
+  }
   const primaryOld = join(herdrDir, OLD_PREFIX);
   if (existsSync(primaryOld)) {
     try {
       unlinkSync(primaryOld);
     } catch {
-      // Fall through to unique backup name if primaryOld is still locked.
+      // Ignore locked legacy backup; new swap takes a higher monotonic suffix.
     }
   }
-  const target = existsSync(primaryOld)
-    ? join(herdrDir, `${OLD_PREFIX}.${Date.now()}-${process.pid}`)
-    : primaryOld;
+  const now = Date.now();
+  const safeMaxTs = Number.isFinite(maxTs) && maxTs > 0 ? Math.ceil(maxTs) : 0;
+  const nextTs = Math.trunc(Math.max(now, safeMaxTs));
+  const nextSeq = Math.max(++moveAsideSeq, nextTs === safeMaxTs ? maxSeq + 1 : 1);
+  const target = join(herdrDir, `${OLD_PREFIX}.${nextTs}-${nextSeq}-${process.pid}`);
   renameSync(destPath, target);
   return target;
 }
@@ -240,6 +297,7 @@ export function installShim({
   doRestart = target === 'orca' ? () => false : restartHerdr,
   copyFile = copyFileSync,
   move = moveAside,
+  rename = renameSync,
 }) {
   const dir = targetDir ?? herdrDir;
   if (!dir) {
@@ -250,7 +308,9 @@ export function installShim({
     throw new Error(`DLL not found: ${srcDll}`);
   }
   mkdirSync(dir, { recursive: true });
-  cleanupOldFiles(dir, true);
+  recoverMissingFromOld(dir, rename);
+  // Only clean our own stage temps before copying; keep existing .old backups intact until replacement succeeds.
+  cleanupOwnStageFiles(dir);
   const destPath = join(dir, DLL_NAME);
   const stagePath = join(dir, `${STAGE_PREFIX}${process.pid}-${Date.now()}`);
   try {
@@ -265,39 +325,50 @@ export function installShim({
   }
 
   let movedBackup;
-  if (existsSync(destPath)) {
+  try {
+    // Prefer single-syscall replacement when unlocked so dwrite.dll is never absent mid-install.
+    rename(stagePath, destPath);
+  } catch (directErr) {
+    if (!existsSync(destPath)) {
+      if (existsSync(stagePath)) {
+        try {
+          unlinkSync(stagePath);
+        } catch {}
+      }
+      throw directErr;
+    }
     try {
       movedBackup = move(destPath, dir);
+    } catch (moveErr) {
+      if (existsSync(stagePath)) {
+        try {
+          unlinkSync(stagePath);
+        } catch {}
+      }
+      throw moveErr;
+    }
+    try {
+      rename(stagePath, destPath);
     } catch (err) {
       if (existsSync(stagePath)) {
         try {
           unlinkSync(stagePath);
         } catch {}
       }
+      if (movedBackup && existsSync(movedBackup)) {
+        if (existsSync(destPath)) {
+          try {
+            unlinkSync(destPath);
+          } catch {}
+        }
+        if (!existsSync(destPath)) {
+          try {
+            rename(movedBackup, destPath);
+          } catch {}
+        }
+      }
       throw err;
     }
-  }
-  try {
-    renameSync(stagePath, destPath);
-  } catch (err) {
-    if (existsSync(stagePath)) {
-      try {
-        unlinkSync(stagePath);
-      } catch {}
-    }
-    if (movedBackup && existsSync(movedBackup)) {
-      if (existsSync(destPath)) {
-        try {
-          unlinkSync(destPath);
-        } catch {}
-      }
-      if (!existsSync(destPath)) {
-        try {
-          renameSync(movedBackup, destPath);
-        } catch {}
-      }
-    }
-    throw err;
   }
 
   let restarted = false;
@@ -305,9 +376,11 @@ export function installShim({
   if (!noRestart && running && target !== 'orca') {
     restarted = doRestart(dir);
   }
-  cleanupOldFiles(dir, true);
+  cleanupOldFiles(dir, true, false);
   return {
     target,
+    herdrDir: dir,
+    targetDir: dir,
     destPath,
     replacedLocked: Boolean(movedBackup),
     restarted,
@@ -345,9 +418,11 @@ export function uninstallShim({
   if ((removed || movedAside) && !noRestart && running && target !== 'orca') {
     restarted = doRestart(dir);
   }
-  cleanupOldFiles(dir, false);
+  cleanupOldFiles(dir, false, true);
   return {
     target,
+    herdrDir: dir,
+    targetDir: dir,
     destPath,
     removed,
     movedAside,

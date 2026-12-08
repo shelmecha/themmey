@@ -3,4 +3,6 @@ scratch/
 target/
 *.dll
 *.dll.old
+*.dll.old.*
+*.dll.new.*
 

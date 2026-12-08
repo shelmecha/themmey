@@ -1,4 +1,4 @@
-//! App-local DirectWrite proxy (`dwrite.dll`) for Herdr and Orca on Windows.
+//! App-local DirectWrite proxy (`dwrite.dll`) for Herdr on Windows.
 //!
 //! Forwards `DWriteCreateFactory` to `System32\dwrite.dll` and hooks
 //! `IDWriteFactory*::CreateGlyphRunAnalysis` to apply `render.json`
@@ -102,6 +102,7 @@ fn push_unique_candidate(out: &mut Vec<PathBuf>, candidate: PathBuf) {
 fn resolve_render_json_candidates_with(
     dll_dir: Option<&Path>,
     herdr_app_home: Option<&str>,
+    xdg_config_home: Option<&str>,
     userprofile: Option<&str>,
     home: Option<&str>,
 ) -> Vec<PathBuf> {
@@ -113,6 +114,12 @@ fn resolve_render_json_candidates_with(
     }
     if let Some(val) = herdr_app_home.map(str::trim).filter(|s| !s.is_empty()) {
         push_unique_candidate(&mut candidates, PathBuf::from(val).join("render.json"));
+    }
+    if let Some(val) = xdg_config_home.map(str::trim).filter(|s| !s.is_empty()) {
+        push_unique_candidate(
+            &mut candidates,
+            PathBuf::from(val).join("herdr-app").join("render.json"),
+        );
     }
     if let Some(val) = userprofile.map(str::trim).filter(|s| !s.is_empty()) {
         push_unique_candidate(
@@ -149,11 +156,13 @@ fn current_dll_directory() -> Option<PathBuf> {
 fn resolve_render_json_candidates() -> Vec<PathBuf> {
     let dll_dir = current_dll_directory();
     let herdr_app_home = std::env::var("HERDR_APP_HOME").ok();
+    let xdg_config_home = std::env::var("XDG_CONFIG_HOME").ok();
     let userprofile = std::env::var("USERPROFILE").ok();
     let home = std::env::var("HOME").ok();
     resolve_render_json_candidates_with(
         dll_dir.as_deref(),
         herdr_app_home.as_deref(),
+        xdg_config_home.as_deref(),
         userprofile.as_deref(),
         home.as_deref(),
     )
@@ -503,6 +512,12 @@ mod win {
         pub data2: u16,
         pub data3: u16,
         pub data4: [u8; 8],
+    }
+
+    pub(super) fn rect_dimensions(rc: RECT) -> Option<(usize, usize)> {
+        let w = usize::try_from((rc.right as i64 - rc.left as i64).max(0)).ok()?;
+        let h = usize::try_from((rc.bottom as i64 - rc.top as i64).max(0)).ok()?;
+        Some((w, h))
     }
 
     #[repr(C)]
@@ -969,8 +984,9 @@ mod win {
                 );
             }
             let rc = *texture_bounds;
-            let w = (rc.right - rc.left).max(0) as usize;
-            let h = (rc.bottom - rc.top).max(0) as usize;
+            let Some((w, h)) = rect_dimensions(rc) else {
+                return E_INVALIDARG;
+            };
             let Some(pixels) = w.checked_mul(h) else {
                 return E_INVALIDARG;
             };
@@ -1028,8 +1044,9 @@ mod win {
             return E_INVALIDARG;
         }
         let rc = *texture_bounds;
-        let w = (rc.right - rc.left).max(0) as usize;
-        let h = (rc.bottom - rc.top).max(0) as usize;
+        let Some((w, h)) = rect_dimensions(rc) else {
+            return E_INVALIDARG;
+        };
         let Some(pixels) = w.checked_mul(h) else {
             return E_INVALIDARG;
         };
@@ -1497,30 +1514,32 @@ mod tests {
 
     #[test]
     fn resolves_dll_dir_render_json_before_herdr_home_and_profile() {
-        let dll_dir = PathBuf::from("D:/Apps/Orca");
+        let dll_dir = PathBuf::from("C:/Apps/herdr-app");
         let list = resolve_render_json_candidates_with(
             Some(&dll_dir),
             Some("  C:/custom-herdr  "),
-            Some("C:/Users/shelvi"),
-            Some("/home/shelvi"),
+            Some("  C:/xdg-config  "),
+            Some("C:/Users/user"),
+            Some("/home/user"),
         );
         assert_eq!(
             list,
             vec![
-                PathBuf::from("D:/Apps/Orca").join("render.json"),
+                PathBuf::from("C:/Apps/herdr-app").join("render.json"),
                 PathBuf::from("C:/custom-herdr").join("render.json"),
-                PathBuf::from("C:/Users/shelvi")
+                PathBuf::from("C:/xdg-config").join("herdr-app").join("render.json"),
+                PathBuf::from("C:/Users/user")
                     .join(".config")
                     .join("herdr-app")
                     .join("render.json"),
-                PathBuf::from("/home/shelvi")
+                PathBuf::from("/home/user")
                     .join(".config")
                     .join("herdr-app")
                     .join("render.json"),
             ]
         );
 
-        let fallback = resolve_render_json_candidates_with(None, Some("   "), None, Some("/home/u"));
+        let fallback = resolve_render_json_candidates_with(None, Some("   "), None, None, Some("/home/u"));
         assert_eq!(
             fallback,
             vec![PathBuf::from("/home/u")
@@ -1532,7 +1551,7 @@ mod tests {
 
     #[test]
     fn refresh_cached_config_preserves_on_permission_denied_and_resets_on_not_found() {
-        let first = PathBuf::from("D:/Apps/Orca/render.json");
+        let first = PathBuf::from("C:/Apps/herdr-app/render.json");
         let second = PathBuf::from("C:/Users/u/.config/herdr-app/render.json");
         let mut cache = CachedConfig {
             candidates: vec![first.clone(), second.clone()],
@@ -1556,7 +1575,7 @@ mod tests {
         assert_eq!(loaded.mode, RenderMode::Aliased);
         assert_eq!(cache.active_path.as_ref(), Some(&first));
 
-        // Simulate renderer sandbox dropping access to Orca's render.json while a lower-priority Herdr
+        // Simulate renderer sandbox dropping access to the primary render.json while a lower-priority Herdr
         // config is readable: cached Aliased config must remain active instead of falling through.
         let sandboxed = refresh_cached_config_with(
             &mut cache,
@@ -1586,6 +1605,29 @@ mod tests {
         );
         assert_eq!(removed, RenderConfig::default());
         assert_eq!(cache.active_path, None);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn rect_dimensions_handles_extreme_and_inverted_bounds_without_overflow() {
+        let inverted = win::RECT {
+            left: 20,
+            top: 10,
+            right: 5,
+            bottom: 4,
+        };
+        assert_eq!(win::rect_dimensions(inverted), Some((0, 0)));
+
+        let wide = win::RECT {
+            left: i32::MIN,
+            top: -5,
+            right: i32::MAX,
+            bottom: 7,
+        };
+        assert_eq!(
+            win::rect_dimensions(wide),
+            Some(((i32::MAX as i64 - i32::MIN as i64) as usize, 12))
+        );
     }
 
     #[cfg(target_os = "windows")]

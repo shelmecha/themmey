@@ -589,23 +589,87 @@ const RETRO_LOCK_TTL_MS = 10_000
 const RETRO_LOCK_POLL_MS = 25
 const RETRO_LOCK_MAX_ATTEMPTS = 440
 let retroLockSeq = 0
+let retroWriteSeq = 0
 
-type RetroLock = { owner: string; at: number }
+type RetroInflight = { id: string; path: string; text: string; baselineText?: string; hadBaseline?: boolean; absentText?: string }
+type RetroEvictedPath = { writers: Record<string, string>; latestText?: string; hadLatest?: boolean; absentText?: string }
+type RetroLock = {
+  owner: string | null
+  at: number
+  inflights?: Record<string, RetroInflight>
+  inflight?: RetroInflight
+  evictedByPath?: Record<string, RetroEvictedPath>
+}
+type RetroBaseline = { hadBaseline?: boolean; baselineText?: string; absentText?: string }
 
 const isRetroLock = (v: unknown): v is RetroLock =>
   Boolean(
     v &&
     typeof v === 'object' &&
-    typeof (v as RetroLock).owner === 'string' &&
+    (((v as RetroLock).owner === null) || typeof (v as RetroLock).owner === 'string') &&
     typeof (v as RetroLock).at === 'number' &&
     Number.isFinite((v as RetroLock).at),
   )
 
-async function acquireRetroLock($: EngineInterface): Promise<{
+const cloneInflights = (src?: Record<string, RetroInflight>): Record<string, RetroInflight> | undefined => {
+  if (!src) return undefined
+  const out: Record<string, RetroInflight> = {}
+  for (const [k, v] of Object.entries(src)) {
+    if (v && typeof v.id === 'string' && typeof v.path === 'string') out[k] = { ...v }
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
+const cloneEvictedByPath = (src?: Record<string, RetroEvictedPath>): Record<string, RetroEvictedPath> | undefined => {
+  if (!src) return undefined
+  const out: Record<string, RetroEvictedPath> = {}
+  for (const [k, v] of Object.entries(src)) {
+    if (v && v.writers && Object.keys(v.writers).length > 0) {
+      out[k] = {
+        writers: { ...v.writers },
+        ...(v.hadLatest ? { latestText: v.latestText, hadLatest: true } : {}),
+        ...(v.absentText !== undefined ? { absentText: v.absentText } : {}),
+      }
+    }
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
+const promoteInflights = (
+  evictedSrc?: Record<string, RetroEvictedPath>,
+  inflights?: Record<string, RetroInflight>,
+  legacyInflight?: RetroInflight,
+): Record<string, RetroEvictedPath> | undefined => {
+  const claimed = cloneEvictedByPath(evictedSrc) ?? {}
+  const list = Object.values(inflights ?? {})
+  if (legacyInflight && !inflights?.[legacyInflight.id]) list.push(legacyInflight)
+  for (const inf of list) {
+    const existing = claimed[inf.path]
+    const writers = { ...(existing?.writers ?? {}), [inf.id]: inf.text }
+    const hadLatest = Boolean(existing?.hadLatest || inf.hadBaseline)
+    const latestText = existing?.hadLatest ? existing.latestText : inf.baselineText
+    const absentText = inf.absentText ?? existing?.absentText
+    claimed[inf.path] = {
+      writers,
+      ...(hadLatest ? { latestText, hadLatest: true } : {}),
+      ...(absentText !== undefined ? { absentText } : {}),
+    }
+  }
+  return Object.keys(claimed).length ? claimed : undefined
+}
+
+type RetroLockHandle = {
   refresh: () => Promise<void>
   assertHeld: () => Promise<void>
+  readProtected: (path: string, reader: () => Promise<string | undefined>) => Promise<string | undefined>
+  fencedWrite: (path: string, text: string, baseline?: RetroBaseline) => Promise<void>
+  repairWrite: (path: string, text: string, ackIds: string[], absentText?: string) => Promise<void>
+  ackEvictedWriter: (path: string, writeId: string) => Promise<void>
+  ackEvictedWriters: (path: string, writeIds: string[]) => Promise<void>
   release: () => Promise<void>
-}> {
+}
+
+async function acquireRetroLock($: EngineInterface): Promise<RetroLockHandle> {
   const token = `${Date.now()}-${++retroLockSeq}-${Math.random().toString(36).slice(2, 10)}`
   let readErrors = 0
   let writeErrors = 0
@@ -636,42 +700,236 @@ async function acquireRetroLock($: EngineInterface): Promise<{
     }
     const active =
       isRetroLock(held.value) &&
+      typeof held.value.owner === 'string' &&
+      held.value.owner.length > 0 &&
       held.value.owner !== token &&
       held.value.at <= now + 1_000 &&
       now - held.value.at < RETRO_LOCK_TTL_MS &&
       sameVersionSleeps * RETRO_LOCK_POLL_MS < RETRO_LOCK_TTL_MS
 
     if (!active) {
+      const prev = isRetroLock(held.value) ? held.value : undefined
+      const nextEvicted =
+        prev && prev.owner && prev.owner !== token
+          ? promoteInflights(prev.evictedByPath, prev.inflights, prev.inflight)
+          : cloneEvictedByPath(prev?.evictedByPath)
+      const nextLock: RetroLock = {
+        owner: token,
+        at: now,
+        ...(nextEvicted ? { evictedByPath: nextEvicted } : {}),
+      }
       try {
-        const claim = await $.store.set('retroLock', { owner: token, at: now }, { ifVersion: held.version })
+        const claim = await $.store.set('retroLock', nextLock, { ifVersion: held.version })
         writeErrors = 0
         if (claim.isSet) {
+          const updateOwned = async (buildNext: (cur: RetroLock) => RetroLock | null): Promise<boolean> => {
+            for (let casAttempt = 0; casAttempt < 16; casAttempt++) {
+              const cur = await $.store.get('retroLock', { isVersioned: true })
+              if (!isRetroLock(cur.value) || cur.value.owner !== token) return false
+              const updated = buildNext(cur.value)
+              if (updated === cur.value) return true
+              const res = await $.store.set('retroLock', updated, { ifVersion: cur.version })
+              if (res.isSet) return true
+            }
+            return false
+          }
           const assertHeld = async () => {
+            if (!(await updateOwned(cur => ({ ...cur, owner: token, at: Date.now() })))) {
+              throw new Error('retroLock lease lost')
+            }
+          }
+          const ackEvictedWriters = async (path: string, writeIds: string[]) => {
+            try {
+              await updateOwned(cur => {
+                const cloned = cloneEvictedByPath(cur.evictedByPath)
+                if (!cloned || !cloned[path]) return cur
+                for (const id of writeIds) delete cloned[path]!.writers[id]
+                if (Object.keys(cloned[path]!.writers).length === 0) delete cloned[path]
+                const remaining = Object.keys(cloned).length ? cloned : undefined
+                const keptInflights = cloneInflights(cur.inflights)
+                return {
+                  owner: token,
+                  at: Date.now(),
+                  ...(keptInflights ? { inflights: keptInflights } : {}),
+                  ...(remaining ? { evictedByPath: remaining } : {}),
+                }
+              })
+            } catch {}
+          }
+          const ackEvictedWriter = (path: string, writeId: string) => ackEvictedWriters(path, [writeId])
+          const performReadProtected = async (
+            path: string,
+            reader: () => Promise<string | undefined>,
+          ): Promise<string | undefined> => {
+            let diskRaw = await reader()
             const cur = await $.store.get('retroLock', { isVersioned: true })
-            if (!isRetroLock(cur.value) || cur.value.owner !== token) {
-              throw new Error('retroLock lease lost')
+            const ev = isRetroLock(cur.value) ? cur.value.evictedByPath?.[path] : undefined
+            if (!ev) return diskRaw
+            const staleSet = new Set(Object.values(ev.writers))
+            if (diskRaw !== undefined && staleSet.has(diskRaw)) {
+              if (ev.hadLatest) {
+                diskRaw = ev.latestText
+                const targetText = ev.latestText ?? ev.absentText
+                if (targetText !== undefined) {
+                  await performWrite(path, targetText, { repairAckIds: [], baseline: { absentText: ev.absentText } })
+                }
+              }
+            } else if (!ev.hadLatest) {
+              try {
+                await updateOwned(lockNow => {
+                  const cloned = cloneEvictedByPath(lockNow.evictedByPath)
+                  if (!cloned?.[path] || cloned[path]!.hadLatest) return lockNow
+                  cloned[path] = { ...cloned[path]!, latestText: diskRaw, hadLatest: true }
+                  return { ...lockNow, owner: token, at: Date.now(), evictedByPath: cloned }
+                })
+              } catch {}
             }
-            const refreshed = await $.store.set('retroLock', { owner: token, at: Date.now() }, { ifVersion: cur.version })
-            if (!refreshed.isSet) {
-              throw new Error('retroLock lease lost')
+            return diskRaw
+          }
+          const performWrite = async (
+            path: string,
+            text: string,
+            opts?: { baseline?: RetroBaseline; repairAckIds?: string[] },
+          ): Promise<void> => {
+            const isRepair = opts?.repairAckIds !== undefined
+            let effectiveBaseline = opts?.baseline
+            if (!isRepair && !effectiveBaseline?.hadBaseline) {
+              const autoBase = await performReadProtected(path, () => readOr($, path))
+              effectiveBaseline = {
+                hadBaseline: true,
+                baselineText: autoBase,
+                ...(effectiveBaseline?.absentText !== undefined ? { absentText: effectiveBaseline.absentText } : {}),
+              }
             }
+            const writeId = `${token}:w${++retroWriteSeq}`
+            const began = await updateOwned(cur => {
+              const cloned = cloneEvictedByPath(cur.evictedByPath)
+              if (!isRepair && cloned?.[path] && !cloned[path]!.hadLatest && effectiveBaseline?.hadBaseline) {
+                cloned[path] = {
+                  ...cloned[path]!,
+                  latestText: effectiveBaseline.baselineText,
+                  hadLatest: true,
+                  ...(effectiveBaseline.absentText !== undefined && cloned[path]!.absentText === undefined
+                    ? { absentText: effectiveBaseline.absentText }
+                    : {}),
+                }
+              }
+              const nextInflights = cloneInflights(cur.inflights) ?? {}
+              nextInflights[writeId] = {
+                id: writeId,
+                path,
+                text,
+                ...(!isRepair && effectiveBaseline?.hadBaseline
+                  ? { baselineText: effectiveBaseline.baselineText, hadBaseline: true }
+                  : {}),
+                ...(effectiveBaseline?.absentText !== undefined ? { absentText: effectiveBaseline.absentText } : {}),
+              }
+              return {
+                owner: token,
+                at: Date.now(),
+                inflights: nextInflights,
+                ...(cloned ? { evictedByPath: cloned } : {}),
+              }
+            })
+            if (!began) throw new Error('retroLock lease lost')
+
+            try {
+              await $.fs.write(path, text)
+            } catch (writeErr) {
+              try {
+                await updateOwned(cur => {
+                  if (!cur.inflights?.[writeId]) return cur
+                  const nextInflights = cloneInflights(cur.inflights)
+                  if (nextInflights) delete nextInflights[writeId]
+                  const keptInflights = nextInflights && Object.keys(nextInflights).length > 0 ? nextInflights : undefined
+                  const cloned = cloneEvictedByPath(cur.evictedByPath)
+                  return {
+                    owner: token,
+                    at: Date.now(),
+                    ...(keptInflights ? { inflights: keptInflights } : {}),
+                    ...(cloned ? { evictedByPath: cloned } : {}),
+                  }
+                })
+              } catch {}
+              throw writeErr
+            }
+
+            const finished = await updateOwned(cur => {
+              const nextInflights = cloneInflights(cur.inflights)
+              if (nextInflights) delete nextInflights[writeId]
+              const keptInflights = nextInflights && Object.keys(nextInflights).length > 0 ? nextInflights : undefined
+              const cloned = cloneEvictedByPath(cur.evictedByPath)
+              if (cloned?.[path]) {
+                if (isRepair) {
+                  for (const ackId of opts!.repairAckIds!) delete cloned[path]!.writers[ackId]
+                  if (Object.keys(cloned[path]!.writers).length === 0) delete cloned[path]
+                } else {
+                  cloned[path] = {
+                    ...cloned[path]!,
+                    latestText: text,
+                    hadLatest: true,
+                    ...(effectiveBaseline?.absentText !== undefined ? { absentText: effectiveBaseline.absentText } : {}),
+                  }
+                }
+              }
+              const remaining = cloned && Object.keys(cloned).length > 0 ? cloned : undefined
+              return {
+                owner: token,
+                at: Date.now(),
+                ...(keptInflights ? { inflights: keptInflights } : {}),
+                ...(remaining ? { evictedByPath: remaining } : {}),
+              }
+            })
+            if (finished) return
+
+            try {
+              const idsToAck = [writeId, ...(opts?.repairAckIds ?? [])]
+              const cur = await $.store.get('retroLock', { isVersioned: true })
+              const lockVal = isRetroLock(cur.value) ? cur.value : undefined
+              const hasPending = Boolean(lockVal && idsToAck.some(id => Boolean(lockVal.evictedByPath?.[path]?.writers[id])))
+              if (hasPending) {
+                const healLock = await acquireRetroLock($)
+                try {
+                  const latest = await $.store.get('retroLock', { isVersioned: true })
+                  const ev = isRetroLock(latest.value) ? latest.value.evictedByPath?.[path] : undefined
+                  const presentIds = ev ? idsToAck.filter(id => Object.hasOwn(ev.writers, id)) : []
+                  if (isRetroLock(latest.value) && latest.value.owner !== null && ev && presentIds.length > 0) {
+                    const diskNow = await readOr($, path)
+                    const shouldRestore =
+                      ev.hadLatest && (diskNow === undefined || diskNow === text || Object.values(ev.writers).includes(diskNow))
+                    const targetText = ev.latestText ?? ev.absentText
+                    if (shouldRestore && targetText !== undefined && diskNow !== targetText) {
+                      await healLock.repairWrite(path, targetText, presentIds, ev.absentText)
+                    } else {
+                      await healLock.ackEvictedWriters(path, presentIds)
+                    }
+                  }
+                } finally {
+                  await healLock.release()
+                }
+              }
+            } catch {}
+            throw new Error('retroLock lease lost')
           }
           return {
             refresh: async () => {
               try {
-                const cur = await $.store.get('retroLock', { isVersioned: true })
-                if (isRetroLock(cur.value) && cur.value.owner === token) {
-                  await $.store.set('retroLock', { owner: token, at: Date.now() }, { ifVersion: cur.version })
-                }
+                await updateOwned(cur => ({ ...cur, owner: token, at: Date.now() }))
               } catch {}
             },
             assertHeld,
+            readProtected: performReadProtected,
+            fencedWrite: (path, text, baseline) => performWrite(path, text, { baseline }),
+            repairWrite: (path, text, ackIds, absentText) =>
+              performWrite(path, text, { repairAckIds: ackIds, ...(absentText !== undefined ? { baseline: { absentText } } : {}) }),
+            ackEvictedWriter,
+            ackEvictedWriters,
             release: async () => {
               try {
-                const cur = await $.store.get('retroLock', { isVersioned: true })
-                if (isRetroLock(cur.value) && cur.value.owner === token) {
-                  await $.store.set('retroLock', null, { ifVersion: cur.version })
-                }
+                await updateOwned(cur => {
+                  const remaining = promoteInflights(cur.evictedByPath, cur.inflights, cur.inflight)
+                  return remaining ? { owner: null, at: 0, evictedByPath: remaining } : null
+                })
               } catch {}
             },
           }
@@ -698,7 +956,13 @@ async function acquireRetroLock($: EngineInterface): Promise<{
 async function withRetroState<T>(
   $: EngineInterface,
   retroPath: string,
-  fn: (ctx: { state: RetroState; save: (next: RetroState) => Promise<void>; assertHeld: () => Promise<void> }) => Promise<T>,
+  fn: (ctx: {
+    state: RetroState
+    save: (next: RetroState) => Promise<void>
+    assertHeld: () => Promise<void>
+    readProtected: (path: string, reader: () => Promise<string | undefined>) => Promise<string | undefined>
+    fencedWrite: (path: string, text: string, baseline?: RetroBaseline) => Promise<void>
+  }) => Promise<T>,
 ): Promise<T> {
   let resolveOut!: (v: T) => void
   let rejectOut!: (e: unknown) => void
@@ -707,32 +971,35 @@ async function withRetroState<T>(
     rejectOut = rej
   })
   retroChain = retroChain.then(async () => {
-    let lock: { refresh: () => Promise<void>; assertHeld: () => Promise<void>; release: () => Promise<void> } | undefined
+    let lock: RetroLockHandle | undefined
     let result!: T
     let hasResult = false
     try {
       lock = await acquireRetroLock($)
-      const raw = await readOr($, retroPath)
+      let currentRaw = await lock.readProtected(retroPath, () => readOr($, retroPath))
       let state: RetroState = {}
-      if (raw) {
+      if (currentRaw) {
         try {
-          const parsed = JSON.parse(raw) as unknown
+          const parsed = JSON.parse(currentRaw) as unknown
           if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) state = parsed as RetroState
         } catch {
           state = {}
         }
       }
-      let wrote = raw !== undefined
+      let wrote = currentRaw !== undefined
       const assertHeld = async () => {
         await lock?.assertHeld()
       }
+      const readProtected: RetroLockHandle['readProtected'] = (path, reader) => lock!.readProtected(path, reader)
+      const fencedWrite: RetroLockHandle['fencedWrite'] = (path, text, baseline) => lock!.fencedWrite(path, text, baseline)
       const save = async (next: RetroState) => {
         if (Object.keys(next).length === 0 && !wrote) return
-        await assertHeld()
-        await $.fs.write(retroPath, JSON.stringify(next, null, 2) + '\n')
+        const text = JSON.stringify(next, null, 2) + '\n'
+        await lock!.fencedWrite(retroPath, text, { hadBaseline: true, baselineText: currentRaw, absentText: '{}\n' })
+        currentRaw = text
         wrote = true
       }
-      result = await fn({ state, save, assertHeld })
+      result = await fn({ state, save, assertHeld, readProtected, fencedWrite })
       hasResult = true
     } catch (error) {
       await lock?.release()
@@ -926,8 +1193,16 @@ async function applyOutside(
     if (!(await $.fs.exists(path))) return undefined
     return $.fs.read(path)
   }
-  const writeConfig = async (path: string, section: BackupSection, name: string, old: string | undefined, next: string) => {
+  const writeConfig = async (
+    path: string,
+    section: BackupSection,
+    name: string,
+    old: string | undefined,
+    next: string,
+    beforeWrite?: () => Promise<void>,
+  ) => {
     if (old !== undefined && next !== old) await backup($, root, section, name, old, made, path)
+    await beforeWrite?.()
     await $.fs.write(path, next)
   }
   type RetroPlan = {
@@ -982,7 +1257,19 @@ async function applyOutside(
   const retroApps = async (notes: Notes) => {
     let orcaOfflineDone = false
     try {
-      await withRetroState($, retroPath, async ({ state, save, assertHeld }) => {
+      await withRetroState($, retroPath, async ({ state, save, assertHeld, readProtected, fencedWrite }) => {
+        const readAppConfig = (path: string) => readProtected(path, () => readConfig(path))
+        const writeAppConfig = async (
+          path: string,
+          section: BackupSection,
+          name: string,
+          old: string | undefined,
+          next: string,
+          absentText?: string,
+        ) => {
+          if (old !== undefined && next !== old) await backup($, root, section, name, old, made, path)
+          await fencedWrite(path, next, { hadBaseline: true, baselineText: old, absentText })
+        }
         const plans: RetroPlan[] = []
         const safeExists = async (path: string) => {
           try {
@@ -1032,7 +1319,7 @@ async function applyOutside(
         const wtPointSizes: Array<{ size: number | undefined; exact: boolean } | undefined> = []
         await allDone((local ? WT_SETTINGS : []).map(async (candidate, idx) => {
           const wtPath = `${local}/${candidate}`
-          const wtText = await readOr($, wtPath)
+          const wtText = await readProtected(wtPath, () => readOr($, wtPath))
           if (wtText === undefined) return
           wtFound = true
           wtPointSizes[idx] = {
@@ -1057,7 +1344,7 @@ async function applyOutside(
               },
               async text => {
                 await backup($, root, 'wtSettings', 'wt-settings.json', wtText, made, wtPath)
-                await $.fs.write(wtPath, text)
+                await fencedWrite(wtPath, text, { hadBaseline: true, baselineText: wtText })
               },
               () => { wtWritten = true },
               err => notes.push(`Windows Terminal skipped (${String(err).slice(0, 80)})`),
@@ -1080,7 +1367,7 @@ async function applyOutside(
             await attempt(notes, ide.label, async () => {
               const dir = `${base}/${ide.dir}/User`
               const path = `${dir}/settings.json`
-              const oldText = await readConfig(path)
+              const oldText = await readAppConfig(path)
               if (oldText === undefined && !(await $.fs.exists(dir))) return
               addPlan(
                 'vscode',
@@ -1094,7 +1381,7 @@ async function applyOutside(
                   useRetro ? { wantFont: wantRetroFont?.face, slot: prev } : prev ? { slot: prev } : undefined,
                 ),
                 async text => {
-                  if (text !== oldText) await writeConfig(path, 'vscodeSettings', `${ide.slug}-settings.json`, oldText, text)
+                  if (text !== oldText) await writeAppConfig(path, 'vscodeSettings', `${ide.slug}-settings.json`, oldText, text, '{}\n')
                 },
                 () => notes.push(`${ide.label} theme`),
               )
@@ -1105,8 +1392,10 @@ async function applyOutside(
 
       const planWarp = async () => {
         const planOne = async (dir: string, tomlPath: string, absolute: boolean) => {
-          const oldText = await readConfig(tomlPath)
+          const oldText = await readAppConfig(tomlPath)
           const file = nextWarpFile(oldText)
+          const warpThemePath = `${dir}/${file}`
+          const oldWarpTheme = await readAppConfig(warpThemePath)
           addPlan(
             'warp',
             tomlPath,
@@ -1124,8 +1413,12 @@ async function applyOutside(
               return { text: res.text, slot: res.state }
             },
             async text => {
-              await $.fs.write(`${dir}/${file}`, toWarpTheme(theme))
-              await writeConfig(tomlPath, 'warpTheme', 'settings.toml', oldText, text)
+              await fencedWrite(warpThemePath, toWarpTheme(theme), {
+                hadBaseline: true,
+                baselineText: oldWarpTheme,
+                absentText: '',
+              })
+              await writeAppConfig(tomlPath, 'warpTheme', 'settings.toml', oldText, text, '')
             },
             () => notes.push('Warp theme'),
           )
@@ -1164,18 +1457,24 @@ async function applyOutside(
           }
         }
         const herdrAppHome = fsPath((await $.env.get('HERDR_APP_HOME')) || '')
+        const userProfile = fsPath((await $.env.get('USERPROFILE')) || '')
+        const homeEnv = fsPath((await $.env.get('HOME')) || '')
         const herdrDirs = new Set([
           ...(herdrAppHome ? [herdrAppHome] : []),
-          `${root}/.config/herdr-app`,
           `${xdgConfig}/herdr-app`,
+          `${root}/.config/herdr-app`,
+          ...(userProfile ? [`${userProfile}/.config/herdr-app`] : []),
+          ...(homeEnv ? [`${homeEnv}/.config/herdr-app`] : []),
         ])
         for (const dir of herdrDirs) {
           await attempt(notes, 'Herdr', async () => {
             if (!(await $.fs.exists(dir))) return
             const path = `${dir}/settings.json`
-            const oldText = await readConfig(path)
+            const oldText = await readAppConfig(path)
             const renderPath = `${dir}/render.json`
-            const oldRender = await readConfig(renderPath)
+            const oldRender = await readAppConfig(renderPath)
+            const herdrThemePath = `${dir}/themes/${HERDR_THEME}.json`
+            const oldHerdrTheme = await readAppConfig(herdrThemePath)
             const prevState = state.herdr?.[path]
             const manageRender = shimInstalled || oldRender !== undefined || Boolean(prevState?.antialiasingMode || prevState?.renderFont)
             let nextRenderText: string | undefined
@@ -1214,18 +1513,30 @@ async function applyOutside(
                 return { text: res.text, slot: nextState }
               },
               async (text, degraded) => {
-                await $.fs.write(`${dir}/themes/${HERDR_THEME}.json`, toHerdrTheme(theme))
+                await fencedWrite(herdrThemePath, toHerdrTheme(theme), {
+                  hadBaseline: true,
+                  baselineText: oldHerdrTheme,
+                  absentText: '{}\n',
+                })
                 let wroteRender = false
                 if (!degraded && manageRender && nextRenderText !== undefined && nextRenderText !== oldRender) {
-                  await $.fs.write(renderPath, nextRenderText)
+                  await fencedWrite(renderPath, nextRenderText, {
+                    hadBaseline: true,
+                    baselineText: oldRender,
+                    absentText: '{\n  "antialiasingMode": "cleartype"\n}\n',
+                  })
                   wroteRender = true
                 }
                 try {
-                  await writeConfig(path, 'herdrSettings', 'settings.json', oldText, text)
+                  await writeAppConfig(path, 'herdrSettings', 'settings.json', oldText, text, '{}\n')
                 } catch (error) {
                   if (wroteRender) {
                     try {
-                      await $.fs.write(renderPath, oldRender ?? '{\n  "antialiasingMode": "cleartype"\n}\n')
+                      await fencedWrite(renderPath, oldRender ?? '{\n  "antialiasingMode": "cleartype"\n}\n', {
+                        hadBaseline: true,
+                        baselineText: nextRenderText,
+                        absentText: '{\n  "antialiasingMode": "cleartype"\n}\n',
+                      })
                     } catch {
                       const kept: HerdrRetroState = { ...(prevState ?? {}) }
                       if (computedRenderState.antialiasingMode !== undefined) kept.antialiasingMode = computedRenderState.antialiasingMode
@@ -1246,6 +1557,7 @@ async function applyOutside(
       }
 
       const planOrca = async () => {
+        if (!wait) return
         const [cli, explicitUserDataPath, explicitUserData] = await Promise.all([
           orcaCli($),
           $.env.get('ORCA_USER_DATA_PATH'),
@@ -1421,7 +1733,7 @@ async function applyOutside(
 
         if (orcaAppDir) {
           const renderPath = `${orcaAppDir}/render.json`
-          const oldRender = await readConfig(renderPath)
+          const oldRender = await readAppConfig(renderPath)
           const prevRender = state.orcaRender?.[renderPath]
           const manageOrcaRender = shimInstalled || oldRender !== undefined || Boolean(prevRender?.antialiasingMode || prevRender?.renderFont)
           if (manageOrcaRender && !hasOrcaDb && !orcaRunning && !orcaWriteBlocked) {
@@ -1465,7 +1777,7 @@ async function applyOutside(
                       orcaWriteBlocked = true
                       throw Object.assign(new Error('busy'), { rollbackSlot: prevRender, quietOrcaBusy: true })
                     }
-                    await $.fs.write(renderPath, text)
+                    await fencedWrite(renderPath, text, { hadBaseline: true, baselineText: oldRender, absentText: '{\n  "antialiasingMode": "cleartype"\n}\n' })
                   }
                 },
                 undefined,
@@ -1480,6 +1792,7 @@ async function applyOutside(
           }
         }
       }
+
 
       await planWt()
       await allDone([planIdes(), planWarp(), planHerdr(), planOrca()])

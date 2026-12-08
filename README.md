@@ -152,7 +152,7 @@ First switch to a non-Windows theme (accepting any prompt to update the terminal
 
 - In IDE settings, remove the Themmey-managed Modern theme scopes from `workbench.colorCustomizations` and `editor.tokenColorCustomizations`.
 - Remove the Ghostty theme directive, Kitty include, and Alacritty import for Themmey before deleting the corresponding theme files. Remove `DynamicProfiles/themmey.json` from iTerm2 after choosing a new default profile.
-- Remove `themmey*.json` from `~/.claude/themes`, the **Themmey** schemes from Windows Terminal, the two Themmey YAML files from Warp, and `themmey.json` (plus `render.json`, if present) from the Herdr app's folder. If you installed the Windows DirectWrite proxy, run `node herdr-render/install.mjs --uninstall` (or delete `dwrite.dll` beside `herdr-app.exe`). Use the Herdr settings backups to restore earlier color overrides and terminal theme tables.
+- Remove `themmey*.json` from `~/.claude/themes`, the **Themmey** schemes from Windows Terminal, the two Themmey YAML files from Warp, and `themmey.json` from the Herdr app's `themes` folder. If you installed the Windows DirectWrite proxy, run `node herdr-render/install.mjs --uninstall` (or delete `dwrite.dll` beside `herdr-app.exe`). Use the Herdr settings backups to restore earlier color overrides and terminal theme tables.
 
 Backups of settings changed by the picker are under `~/.claude/backups`.
 

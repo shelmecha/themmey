@@ -2171,6 +2171,216 @@ test('exact WT_PROFILE_ID omitted font.size defaults to 12pt over Store size, an
   expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'cleartype', font: 'Cascadia Mono' })
 })
 
+test('retroLock heals a late stale retro-state.json write after lease expiry', async ($, on) => {
+  const herdrDir = `${HOME}/.config/herdr-app`
+  const herdrSettings = `${herdrDir}/settings.json`
+  const retroStateFile = `${HOME}/.claude/themmey/retro-state.json`
+  const installedFiles = new Set<string>([
+    norm('C:/local/Microsoft/Windows/Fonts/BigBlueTermPlusNerdFontMono-Regular.ttf'),
+    norm('C:/Windows/Fonts/consola.ttf'),
+  ])
+  const storeMap = new Map<string, { value: unknown; version: number }>()
+  const { files, log } = world(
+    on,
+    { APPDATA: 'C:/roaming', LOCALAPPDATA: 'C:/local' },
+    path => installedFiles.has(norm(path)),
+    undefined,
+    true,
+    true,
+  )
+  on('store.get', async (_$, e) => {
+    const held = storeMap.get(e.key)
+    return e.isVersioned ? { value: held?.value, version: held?.version ?? 0 } : { value: held?.value }
+  })
+  on('store.set', async (_$, e) => {
+    const cur = storeMap.get(e.key)
+    const ver = cur?.version ?? 0
+    if (e.ifVersion !== undefined && e.ifVersion !== ver) {
+      return { value: { isSet: false, version: ver } }
+    }
+    storeMap.set(e.key, { value: e.value, version: ver + 1 })
+    return { value: { isSet: true, version: ver + 1 } }
+  })
+  const clock = mock.clock(on)
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  files.set(WT, JSON.stringify({
+    theme: 'dark',
+    schemes: [{ name: scheme(fallback) }],
+    profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback), font: { face: 'JetBrains Mono', size: 10 } }] },
+  }))
+  files.set(herdrSettings, JSON.stringify({ font: 'BitstromWera Nerd Font', font_size: 13 }, null, 2))
+  await $.session.start(START)
+
+  // 1) Stalled Session 1 retro-state.json write heals after Session 2 takes over and completes cleanly.
+  let releaseStall!: () => void
+  log.slow = { path: retroStateFile, done: new Promise<void>(resolve => { releaseStall = resolve }) }
+  const staleRun = $.command.run({ ...RUN, args: 'qbasic --font' })
+  await clock.settle()
+
+  const s1Cur = storeMap.get('retroLock')!
+  const s1Lock = s1Cur.value as { owner: string; at: number; inflights?: Record<string, { id: string; path: string; text: string }> }
+  const s1Inf = Object.values(s1Lock.inflights ?? {})[0]
+  expect(s1Inf?.path).toBe(retroStateFile)
+  expect(s1Inf?.text).toContain('BigBlueTermPlus')
+
+  // Simulate Session 2 expiring Session 1 (leaving Session 1's inflight recorded in evictedByPath) PLUS an already-expired Session 0 writer,
+  // committing PowerShell state, and releasing the lock with both outstanding writers A & B registered.
+  const session2Retro = JSON.stringify({
+    herdr: { [herdrSettings]: { font: { hadKey: true, original: 'BitstromWera Nerd Font', applied: 'Consolas' } } },
+  }, null, 2) + '\n'
+  const zeroText = JSON.stringify({ herdr: { [herdrSettings]: { font: { hadKey: true, original: 'X', applied: 'Y' } } } }, null, 2) + '\n'
+  files.set(retroStateFile, session2Retro)
+  storeMap.set('retroLock', {
+    value: {
+      owner: null,
+      at: 0,
+      evictedByPath: {
+        [retroStateFile]: {
+          writers: { 'expired-0': zeroText, [s1Inf!.id]: s1Inf!.text },
+          latestText: session2Retro,
+          hadLatest: true,
+          absentText: '{}\n',
+        },
+      },
+    },
+    version: s1Cur.version + 1,
+  })
+
+  // Unblock Session 1 (one of the two expired writers): it reconciles disk back to Session 2 while preserving expired-0's tracking entry.
+  log.slow = undefined
+  releaseStall()
+  const staleRes = await staleRun
+  expect(staleRes.text).toContain('retro settings skipped')
+  expect(files.get(retroStateFile)).toBe(session2Retro)
+  const midLock = storeMap.get('retroLock')?.value as { owner: string | null; evictedByPath?: Record<string, { writers: Record<string, string> }> }
+  expect(midLock.owner).toBeNull()
+  expect(Object.keys(midLock.evictedByPath![retroStateFile]!.writers)).toEqual(['expired-0'])
+
+  // 2) An in-progress WT settings write that stalls past lease expiry heals WT back to the newer session's JSON, omits WT success note, and clears retroLock to null.
+  storeMap.set('retroLock', { value: null, version: (storeMap.get('retroLock')?.version ?? 0) + 1 })
+  let releaseWtStall!: () => void
+  log.slow = { path: WT, done: new Promise<void>(resolve => { releaseWtStall = resolve }) }
+  const wtStaleRun = $.command.run({ ...RUN, args: 'command-prompt --font' })
+  await clock.settle()
+
+  const wtCur = storeMap.get('retroLock')!
+  const wtLock = wtCur.value as { owner: string; at: number; inflights?: Record<string, { id: string; path: string; text: string }> }
+  const wtInf = Object.values(wtLock.inflights ?? {})[0]
+  expect(wtInf?.path).toBe(WT)
+  const newerWt = JSON.stringify({
+    theme: 'dark',
+    schemes: [{ name: scheme(fallback) }],
+    profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: 'Newer Session', font: { face: 'Consolas', size: 11 } }] },
+  })
+  files.set(WT, newerWt)
+  storeMap.set('retroLock', {
+    value: {
+      owner: null,
+      at: 0,
+      evictedByPath: {
+        [WT]: {
+          writers: { [wtInf!.id]: wtInf!.text },
+          latestText: newerWt,
+          hadLatest: true,
+        },
+      },
+    },
+    version: wtCur.version + 1,
+  })
+  log.slow = undefined
+  releaseWtStall()
+  const wtStaleRes = await wtStaleRun
+  expect(wtStaleRes.text).toContain('Windows Terminal skipped')
+  expect(wtStaleRes.text).not.toContain('Windows Terminal scheme')
+  expect(files.get(WT)).toBe(newerWt)
+  expect(storeMap.get('retroLock')?.value).toBeNull()
+
+  // 3) Stalling while overwriting an already-active Herdr theme file preserves the prior theme baseline across lease expiry.
+  const herdrThemePath = `${herdrDir}/themes/themmey.json`
+  const priorTheme = JSON.stringify({ name: 'Prior Theme' })
+  files.set(herdrThemePath, priorTheme)
+  let releaseHerdrThemeStall!: () => void
+  log.slow = { path: herdrThemePath, done: new Promise<void>(resolve => { releaseHerdrThemeStall = resolve }) }
+  const herdrStaleRun = $.command.run({ ...RUN, args: 'command-prompt --font' })
+  await clock.settle()
+
+  const hCur = storeMap.get('retroLock')!
+  const hLock = hCur.value as { inflights?: Record<string, { id: string; path: string; text: string; baselineText?: string; hadBaseline?: boolean }> }
+  const hInf = Object.values(hLock.inflights ?? {})[0]
+  expect(hInf?.path).toBe(herdrThemePath)
+  expect(hInf?.hadBaseline).toBe(true)
+  expect(hInf?.baselineText).toBe(priorTheme)
+  storeMap.set('retroLock', {
+    value: {
+      owner: null,
+      at: 0,
+      evictedByPath: {
+        [herdrThemePath]: {
+          writers: { [hInf!.id]: hInf!.text },
+          latestText: priorTheme,
+          hadLatest: true,
+          absentText: '{}\n',
+        },
+      },
+    },
+    version: hCur.version + 1,
+  })
+  log.slow = undefined
+  releaseHerdrThemeStall()
+  const herdrStaleRes = await herdrStaleRun
+  expect(herdrStaleRes.text).toContain('Herdr skipped')
+  expect(files.get(herdrThemePath)).toBe(priorTheme)
+  expect(storeMap.get('retroLock')?.value).toBeNull()
+
+  // 4) Stalling on the second save(postState) inside withRetroState preserves the committed first save(preState) baseline.
+  await $.command.run({ ...RUN, args: 'command-prompt --font' })
+  const beforeRestoreRetro = files.get(retroStateFile)!
+  expect(beforeRestoreRetro).toContain('Lucida Console')
+  let retroWrites = 0
+  let releaseSecondSave!: () => void
+  log.writeFail = path => {
+    if (norm(path) === norm(retroStateFile)) {
+      retroWrites++
+      if (retroWrites === 2) {
+        log.slow = { path: retroStateFile, done: new Promise<void>(resolve => { releaseSecondSave = resolve }) }
+      }
+    }
+  }
+  const secondStaleRun = $.command.run({ ...RUN, args: 'dracula --no-font' })
+  await clock.settle()
+  log.writeFail = undefined
+
+  const s4Cur = storeMap.get('retroLock')!
+  const s4Lock = s4Cur.value as { inflights?: Record<string, { id: string; path: string; text: string; baselineText?: string; hadBaseline?: boolean }> }
+  const s4Inf = Object.values(s4Lock.inflights ?? {})[0]
+  expect(s4Inf?.path).toBe(retroStateFile)
+  expect(s4Inf?.hadBaseline).toBe(true)
+  const committedPreState = files.get(retroStateFile)!
+  expect(s4Inf?.baselineText).toBe(committedPreState)
+  expect(s4Inf?.baselineText).not.toBe(beforeRestoreRetro)
+  storeMap.set('retroLock', {
+    value: {
+      owner: null,
+      at: 0,
+      evictedByPath: {
+        [retroStateFile]: {
+          writers: { [s4Inf!.id]: s4Inf!.text },
+          latestText: s4Inf!.baselineText,
+          hadLatest: s4Inf!.hadBaseline,
+          absentText: '{}\n',
+        },
+      },
+    },
+    version: s4Cur.version + 1,
+  })
+  log.slow = undefined
+  releaseSecondSave()
+  await secondStaleRun
+  expect(files.get(retroStateFile)).toBe(committedPreState)
+  expect(storeMap.get('retroLock')?.value).toBeNull()
+})
+
 test('Orca offline SQLite sync, running deferral, DirectWrite render.json, and non-clobbering rollback', async ($, on) => {
   const orcaAppDir = 'E:/Portable/Orca'
   const orcaCliExe = `${orcaAppDir}/resources/bin/orca.exe`

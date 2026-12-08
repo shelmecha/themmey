@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- Era-matched Windows console fonts & cell spacing: `--font`, `--no-font`, and pressing `t` in the `WINDOWS` tab now select period-accurate fonts (`Fixedsys Excelsior` / `Courier New` on `Windows 3.1`, `Lucida Console` on `Command Prompt` and `Command Silver`, `Consolas` on `PowerShell`, `Cascadia Mono` on `Campbell`, and installed IBM VGA, `BigBlueTerm*`, `VT323`, CRT pixel fonts, or `Lucida Console` on `MS-DOS`, `QBasic`, and `Phosphor Amber`) with macOS and Linux counterparts (`fc-list` discovery), Windows Terminal active-profile font size matching, and synced line height, cell width, font weights, and intense text style across Windows Terminal, Herdr, Warp, and VS Code-family IDEs.
+- Cross-session `retroLock` lease & non-clobbering rollback: serializes read-modify-write access to `~/.claude/themmey/retro-state.json` via versioned CAS leases (`acquireRetroLock`) so concurrent sessions or rapid applies never clobber user-owned font, weight, or sizing edits when restoring or switching themes.
+- Herdr DirectWrite proxy (Windows): added optional app-local DirectWrite proxy (`herdr-render/` and `node herdr-render/install.mjs`) plus hot-reloaded `~/.config/herdr-app/render.json` so Herdr matches Windows Terminal's `aliased` / `grayscale` / `cleartype` rendering; fixed-grid pixel fonts keep 1-bit `aliased` strokes at native integer multiples (`1x`, `2x`, ...) and automatically smooth fractional `Ctrl++`/`Ctrl+-` zoom with `ClearType` (configurable via `"zoomAntialiasingMode"`).
+
 ## 0.4.1
 
 - Single-source release manifest & CI hygiene: removed duplicate `plugins[].version` from `.claude-plugin/marketplace.json` so `.claude-plugin/plugin.json` is the single SemVer source, pinned GitHub Actions to 40-char commit SHAs with explicit top-level `permissions: contents: read`, and added `scripts/release-hygiene.test.mjs`.
