@@ -1,0 +1,23 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "themmey",
+  "displayName": "Themmey",
+  "version": "0.6.0",
+  "description": "/themmey: preview and apply 175 dark, light, and classic Windows terminal and IDE color themes.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "shelmecha",
+    "url": "https://github.com/shelmecha"
+  },
+  "homepage": "https://github.com/shelmecha/themmey",
+  "repository": "https://github.com/shelmecha/themmey",
+  "license": "MIT",
+  "keywords": [
+    "theme",
+    "themes",
+    "herdr",
+    "windows-terminal",
+    "orca",
+    "vscode"
+  ]
+}

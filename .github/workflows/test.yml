@@ -34,6 +34,8 @@ jobs:
         run: node --test scripts/icons.test.mjs
       - name: Test Herdr DirectWrite shim installer
         run: node --test herdr-render/install.test.mjs
+      - name: Test Antigravity CLI plugin and Herdr mod
+        run: node --test agy-plugin/themmey.test.mjs
       - name: Test Herdr DirectWrite shim (Windows)
         if: runner.os == 'Windows'
         run: cargo test --manifest-path herdr-render/Cargo.toml

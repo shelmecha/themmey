@@ -8,10 +8,12 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 test('plugin.json version is single source of truth synced to top CHANGELOG.md heading', () => {
   const plugin = JSON.parse(readFileSync(join(ROOT, '.claude-plugin', 'plugin.json'), 'utf8'));
+  const agyPlugin = JSON.parse(readFileSync(join(ROOT, 'agy-plugin', 'plugin.json'), 'utf8'));
   const mkt = JSON.parse(readFileSync(join(ROOT, '.claude-plugin', 'marketplace.json'), 'utf8'));
   const changelog = readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8');
 
   assert.match(plugin.version, /^\d+\.\d+\.\d+/);
+  assert.equal(agyPlugin.version, plugin.version, 'agy-plugin/plugin.json version must match .claude-plugin/plugin.json');
   assert.equal(mkt.plugins[0].version, undefined, 'marketplace.json plugins[0] must omit duplicate version');
 
   const topHeading = changelog.split(/\r?\n/).find((l) => /^##\s+\[?v?\d+\.\d+\.\d+/.test(l));

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- Antigravity CLI (`agy`) `/themmey` plugin & standalone CLI (`agy-plugin/`, `node agy-plugin/install.mjs`): handles `/themmey` (`<name>`, `random`, `list`, `fav`, `font`, `--font`, `--no-font`, `--inline`) inside a `PreInvocation` hook at 0 model tokens without panicking `agy` `1.5.25` step scrubbing or intercepting multiline queued prompts, deduplicates replay/catchup wakeups across lagging transcripts, and persists favorites and `windowsFont` in a versioned atomic CAS store (`~/.claude/themmey/cli-store.json`) seeded read-only from Claude's plugin store.
+- Native Herdr GPUI overlay mod (`herdr-mod/`): opens a native keyboard- and scroll-wheel-driven theme picker (`DARK`, `LIGHT`, `WINDOWS`, `♥`, search, `r` random, `f` favorite, `t` retro font, `Enter` keep, `Esc` undo) from `/themmey` in `agy` or `herdr-app do mod.open '{"name":"themmey"}'`, deduplicating per-session backups and keeping unmanaged baseline themes pane-only until `Enter`.
+- Claude Code picker dark/light auto-switch (`hooks/register.tsx`): previewing, keeping (`Enter` or click), deferring via `/theme` live selection, and pressing `Esc` inside `/themmey` now switch terminals and synced apps between dark and light automatically without prompting, while direct non-picker `/themmey <name>` commands continue to ask before flipping terminal polarity.
+
 ## 0.5.0
 
 - Era-matched Windows console fonts & cell spacing: `--font`, `--no-font`, and pressing `t` in the `WINDOWS` tab now select period-accurate fonts (`Fixedsys Excelsior` / `Courier New` on `Windows 3.1`, `Lucida Console` on `Command Prompt` and `Command Silver`, `Consolas` on `PowerShell`, `Cascadia Mono` on `Campbell`, and installed IBM VGA, `BigBlueTerm*`, `VT323`, CRT pixel fonts, or `Lucida Console` on `MS-DOS`, `QBasic`, and `Phosphor Amber`) with macOS and Linux counterparts (`fc-list` discovery), Windows Terminal active-profile font size matching, and synced line height, cell width, font weights, and intense text style across Windows Terminal, Herdr, Warp, and VS Code-family IDEs.
