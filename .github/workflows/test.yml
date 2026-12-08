@@ -32,5 +32,10 @@ jobs:
         run: node --test scripts/build-site-data.test.mjs
       - name: Check Windows, Linux, and macOS terminal glyphs
         run: node --test scripts/icons.test.mjs
+      - name: Test Herdr DirectWrite shim installer
+        run: node --test herdr-render/install.test.mjs
+      - name: Test Herdr DirectWrite shim (Windows)
+        if: runner.os == 'Windows'
+        run: cargo test --manifest-path herdr-render/Cargo.toml
       - name: Check release hygiene
         run: node --test scripts/release-hygiene.test.mjs

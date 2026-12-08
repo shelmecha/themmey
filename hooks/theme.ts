@@ -279,13 +279,38 @@ export function toWtScheme(theme: Theme): WtScheme {
 
 /** Classic Windows/DOS era titlebar, cursor, and optional font profile for a `windows: true` theme. */
 export type RetroCursor = 'vintage' | 'filledBox'
-export type RetroAntialiasing = 'aliased' | 'cleartype'
-export type RetroFontSpec = { face: 'Consolas' | 'Lucida Console'; antialiasingMode: RetroAntialiasing }
-export type RetroSlot<T = unknown> = { hadKey: boolean; original?: T; applied: T; userOwned?: boolean; restoring?: boolean }
+export type RetroAntialiasing = 'aliased' | 'cleartype' | 'grayscale'
+export type RetroPlatform = 'windows' | 'macos' | 'linux'
+export type RetroFontOptions = {
+  platform?: RetroPlatform
+  installed?: ReadonlySet<string>
+  /** False only when a real Windows Fonts directory exists on disk without CascadiaMono.ttf (e.g. older Win10). */
+  hasSystemCascadia?: boolean
+}
+export type RetroFontSpec = {
+  face: string
+  /** Optional Windows Terminal-specific face when WT bundles a font (Cascadia Mono) not installed system-wide. */
+  wtFace?: string
+  antialiasingMode: RetroAntialiasing
+}
+export type RetroSlot<T = unknown> = {
+  hadKey: boolean
+  original?: T
+  applied: T
+  previousApplied?: T
+  userOwned?: boolean
+  restoring?: boolean
+}
 export type WtProfileRetroState = {
-  cursorShape?: RetroSlot<string>
-  fontFace?: RetroSlot<string>
-  antialiasingMode?: RetroSlot<string>
+  hadFontObject?: boolean
+  cursorShape?: RetroSlot<unknown>
+  fontFace?: RetroSlot<unknown>
+  fontSize?: RetroSlot<unknown>
+  fontWeight?: RetroSlot<unknown>
+  cellHeight?: RetroSlot<unknown>
+  cellWidth?: RetroSlot<unknown>
+  intenseTextStyle?: RetroSlot<unknown>
+  antialiasingMode?: RetroSlot<unknown>
 }
 export type WtRetroState = {
   theme?: RetroSlot<unknown>
@@ -295,6 +320,13 @@ export type HerdrRetroState = {
   font?: RetroSlot<unknown>
   ui_font?: RetroSlot<unknown>
   font_ligatures?: RetroSlot<unknown>
+  font_size?: RetroSlot<unknown>
+  font_weight?: RetroSlot<unknown>
+  font_weight_bold?: RetroSlot<unknown>
+  terminal_line_height?: RetroSlot<unknown>
+  terminal_cell_width?: RetroSlot<unknown>
+  antialiasingMode?: RetroSlot<string>
+  renderFont?: RetroSlot<string>
 }
 export type WarpRetroState = {
   font_name?: RetroSlot<string>
@@ -310,17 +342,50 @@ export type RetroState = {
 const sameSlotValue = (a: unknown, b: unknown): boolean =>
   a === b || (typeof a === 'object' && typeof b === 'object' && a !== null && b !== null && JSON.stringify(a) === JSON.stringify(b))
 
+const STAGED_DISK = Symbol('stagedDisk')
+type StagedDisk = { hasKey: boolean; current: unknown }
+
+function withStagedDisk<T>(slot: RetroSlot<T>, hasKey: boolean, current: T | undefined): RetroSlot<T> {
+  Object.defineProperty(slot, STAGED_DISK, { value: { hasKey, current }, enumerable: false })
+  return slot
+}
+
 export function mergeRestoring<T>(prev: T | undefined, next: T | undefined): T | undefined {
-  if (prev === undefined) return next
+  if (prev === undefined) return markRestoring(next)
   if (next === undefined) return markRestoring(prev)
   if (
     prev && next && typeof prev === 'object' && typeof next === 'object' &&
-    !Array.isArray(prev) && !Array.isArray(next) &&
-    !('applied' in prev && 'hadKey' in prev)
+    !Array.isArray(prev) && !Array.isArray(next)
   ) {
+    if ('applied' in prev && 'hadKey' in prev && 'applied' in next && 'hadKey' in next) {
+      const p = prev as RetroSlot
+      const n = next as RetroSlot & { [STAGED_DISK]?: StagedDisk }
+      if (n.userOwned) return next
+      const disk = n[STAGED_DISK]
+      if (disk !== undefined) {
+        const staged: Record<string, unknown> = { ...(next as Record<string, unknown>) }
+        if (!disk.hasKey) {
+          if (!n.hadKey) staged.restoring = true
+        } else if (n.hadKey && sameSlotValue(disk.current, n.original)) {
+          staged.restoring = true
+        } else if (!sameSlotValue(disk.current, n.applied)) {
+          staged.previousApplied = disk.current
+        }
+        return staged as T
+      }
+      const baseApplied = p.previousApplied !== undefined ? p.previousApplied : p.applied
+      const staged: Record<string, unknown> = { ...(next as Record<string, unknown>) }
+      if (p.restoring) staged.restoring = true
+      if (!sameSlotValue(baseApplied, n.applied)) staged.previousApplied = baseApplied
+      else if (p.previousApplied !== undefined) staged.previousApplied = p.previousApplied
+      return staged as T
+    }
     const out: Record<string, unknown> = { ...(next as Record<string, unknown>) }
     for (const [k, v] of Object.entries(prev as Record<string, unknown>)) {
       out[k] = k in out ? mergeRestoring(v, out[k]) : markRestoring(v)
+    }
+    for (const [k, v] of Object.entries(next as Record<string, unknown>)) {
+      if (!(k in prev)) out[k] = markRestoring(v)
     }
     return out as T
   }
@@ -329,30 +394,45 @@ export function mergeRestoring<T>(prev: T | undefined, next: T | undefined): T |
 
 export function markRestoring<T>(slot: T): T {
   if (!slot || typeof slot !== 'object' || Array.isArray(slot)) return slot
-  if ('applied' in slot && 'hadKey' in slot) return { ...slot, restoring: true } as T
+  if ('applied' in slot && 'hadKey' in slot) {
+    return (slot as RetroSlot).userOwned ? slot : ({ ...slot, restoring: true } as T)
+  }
   return Object.fromEntries(Object.entries(slot).map(([k, v]) => [k, markRestoring(v)])) as T
 }
 
 /**
  * Non-clobbering state machine for a single app setting:
  * - Applying (`want !== undefined`): snapshots the pre-Themmey value once, or marks `userOwned` if the user edited it manually so subsequent applies never overwrite it.
- * - Restoring (`want === undefined`): restores the snapshot only if the setting still matches what Themmey wrote.
+ * - Restoring (`want === undefined`): restores the snapshot only if the setting still matches what Themmey wrote (retaining `userOwned` across temporary releases when `keepOwnership` is set).
  */
 export function syncSlot<T>(
   hasKey: boolean,
   current: T | undefined,
   want: T | undefined,
   slot: RetroSlot<T> | undefined,
+  keepOwnership = false,
 ): { write: boolean; remove?: boolean; value?: T; slot: RetroSlot<T> | undefined } {
+  const matchesApplied = (s: RetroSlot<T>) =>
+    sameSlotValue(current, s.applied) || (s.previousApplied !== undefined && sameSlotValue(current, s.previousApplied))
+
   if (want !== undefined) {
     if (slot !== undefined) {
       const restoredToOriginal = Boolean(slot.restoring && (slot.hadKey ? sameSlotValue(current, slot.original) : !hasKey))
-      if (!restoredToOriginal && (slot.userOwned || !sameSlotValue(current, slot.applied))) {
-        return { write: false, slot: { ...slot, restoring: undefined, userOwned: true } }
+      if (!restoredToOriginal && (slot.userOwned || !matchesApplied(slot))) {
+        return {
+          write: false,
+          slot: { hadKey: slot.hadKey, ...(slot.hadKey ? { original: slot.original } : {}), applied: slot.applied, userOwned: true },
+        }
       }
-      const cleanSlot: RetroSlot<T> = slot.restoring
-        ? { hadKey: slot.hadKey, ...(slot.hadKey ? { original: slot.original } : {}), applied: want }
-        : { ...slot, applied: want }
+      const cleanSlot = withStagedDisk<T>(
+        {
+          hadKey: slot.hadKey,
+          ...(slot.hadKey ? { original: slot.original } : {}),
+          applied: want,
+        },
+        hasKey,
+        current,
+      )
       return sameSlotValue(current, want)
         ? { write: false, slot: cleanSlot }
         : { write: true, value: want, slot: cleanSlot }
@@ -360,20 +440,152 @@ export function syncSlot<T>(
     return {
       write: !sameSlotValue(current, want),
       value: want,
-      slot: { hadKey: hasKey, ...(hasKey ? { original: current } : {}), applied: want },
+      slot: withStagedDisk<T>({ hadKey: hasKey, ...(hasKey ? { original: current } : {}), applied: want }, hasKey, current),
     }
   }
   if (slot === undefined) return { write: false, slot: undefined }
   if (slot.restoring && (slot.hadKey ? sameSlotValue(current, slot.original) : !hasKey)) return { write: false, slot: undefined }
-  if (slot.userOwned || !sameSlotValue(current, slot.applied)) return { write: false, slot: undefined }
+  if (slot.userOwned || !matchesApplied(slot)) {
+    if (keepOwnership) {
+      return {
+        write: false,
+        slot: { hadKey: slot.hadKey, ...(slot.hadKey ? { original: slot.original } : {}), applied: slot.applied, userOwned: true },
+      }
+    }
+    return { write: false, slot: undefined }
+  }
   if (!slot.hadKey) return { write: true, remove: true, slot: undefined }
   return { write: !sameSlotValue(current, slot.original), value: slot.original, slot: undefined }
 }
 
-export function retroFontOf(theme: Theme): RetroFontSpec {
-  return theme.slug === 'campbell'
-    ? { face: 'Consolas', antialiasingMode: 'cleartype' }
-    : { face: 'Lucida Console', antialiasingMode: 'aliased' }
+export const RETRO_FONT_FILES: Readonly<Record<string, readonly string[]>> = {
+  'PxPlus IBM VGA8': ['PxPlus_IBM_VGA8.ttf'],
+  'PxPlus IBM VGA9': ['PxPlus_IBM_VGA9.ttf'],
+  'PxPlus IBM VGA 8x16': ['PxPlus_IBM_VGA_8x16.ttf'],
+  'PxPlus IBM VGA 9x16': ['PxPlus_IBM_VGA_9x16.ttf'],
+  'Ac437 IBM VGA 8x16': ['Ac437_IBM_VGA_8x16.ttf'],
+  'Ac437 IBM VGA 9x16': ['Ac437_IBM_VGA_9x16.ttf'],
+  'Mx437 IBM VGA 8x16': ['Mx437_IBM_VGA_8x16.ttf'],
+  'Mx437 IBM VGA 9x16': ['Mx437_IBM_VGA_9x16.ttf'],
+  'More Perfect DOS VGA': ['MorePerfectDOSVGA.ttf'],
+  'Perfect DOS VGA 437 Win': ['Perfect DOS VGA 437 Win.ttf'],
+  'Perfect DOS VGA 437': ['Perfect DOS VGA 437.ttf'],
+  'BigBlueTermPlus Nerd Font Mono': ['BigBlueTermPlusNerdFontMono-Regular.ttf'],
+  'BigBlueTerm437 Nerd Font Mono': ['BigBlueTerm437NerdFontMono-Regular.ttf'],
+  'Glass TTY VT220': ['Glass_TTY_VT220.ttf'],
+  'PxPlus IBM MDA': ['PxPlus_IBM_MDA.ttf'],
+  'Ac437 IBM MDA': ['Ac437_IBM_MDA.ttf'],
+  'Mx437 IBM MDA': ['Mx437_IBM_MDA.ttf'],
+  'VT323': ['VT323-Regular.ttf'],
+  '3270 Nerd Font Mono': ['3270NerdFontMono-Regular.ttf'],
+  'IBM 3270': ['3270-Regular.ttf', 'IBM3270-Regular.ttf'],
+  'Fixedsys Excelsior 3.01': ['FSEX300.ttf'],
+  'Fixedsys Excelsior': ['FSEX302.ttf'],
+  'Cascadia Mono': ['CascadiaMono.ttf'],
+  'Cascadia Mono PL': ['CascadiaMonoPL.ttf'],
+  'Consolas': ['consola.ttf', 'Consolas.ttf'],
+  'Courier New': ['cour.ttf', 'Courier_New.ttf', 'Courier New.ttf'],
+  'Liberation Mono': ['LiberationMono-Regular.ttf'],
+}
+
+const RETRO_VGA_FACES = [
+  'PxPlus IBM VGA8',
+  'PxPlus IBM VGA9',
+  'PxPlus IBM VGA 8x16',
+  'PxPlus IBM VGA 9x16',
+  'Ac437 IBM VGA 8x16',
+  'Ac437 IBM VGA 9x16',
+  'Mx437 IBM VGA 8x16',
+  'Mx437 IBM VGA 9x16',
+  'More Perfect DOS VGA',
+  'Perfect DOS VGA 437 Win',
+  'Perfect DOS VGA 437',
+  'BigBlueTermPlus Nerd Font Mono',
+  'BigBlueTerm437 Nerd Font Mono',
+  'VT323',
+] as const
+
+const RETRO_CRT_FACES = [
+  'Glass TTY VT220',
+  'PxPlus IBM MDA',
+  'Ac437 IBM MDA',
+  'Mx437 IBM MDA',
+  'VT323',
+  '3270 Nerd Font Mono',
+  'IBM 3270',
+] as const
+
+const RETRO_FIXEDSYS_FACES = ['Fixedsys Excelsior 3.01', 'Fixedsys Excelsior'] as const
+
+/** Optional font family names to probe on disk for a Windows theme slug and host platform. */
+export function retroFontProbesFor(slug: string, platform: RetroPlatform): readonly string[] {
+  switch (slug) {
+    case 'campbell':
+      return ['Cascadia Mono', 'Cascadia Mono PL']
+    case 'powershell':
+      return platform === 'windows' ? [] : ['Consolas']
+    case 'windows-3-1':
+      return platform === 'linux'
+        ? [...RETRO_FIXEDSYS_FACES, 'Courier New', 'Liberation Mono']
+        : RETRO_FIXEDSYS_FACES
+    case 'ms-dos':
+    case 'qbasic':
+      return RETRO_VGA_FACES
+    case 'phosphor-amber':
+      return RETRO_CRT_FACES
+    default:
+      return []
+  }
+}
+
+/** Era-accurate retro font and antialiasing profile for a `windows: true` theme. */
+export function retroFontOf(theme: Theme, options: RetroFontOptions = {}): RetroFontSpec {
+  const platform = options.platform ?? 'windows'
+  const pick = (names: readonly string[]) => names.find(name => options.installed?.has(name))
+  const stockFallback = platform === 'windows' ? 'Lucida Console' : platform === 'macos' ? 'Monaco' : 'DejaVu Sans Mono'
+
+  switch (theme.slug) {
+    case 'campbell':
+      if (platform === 'windows') {
+        if (!options.installed?.has('Cascadia Mono')) {
+          const pl = pick(['Cascadia Mono PL'])
+          if (pl) return { face: pl, wtFace: 'Cascadia Mono', antialiasingMode: 'cleartype' }
+        }
+        return options.hasSystemCascadia === false
+          ? { face: 'Consolas', wtFace: 'Cascadia Mono', antialiasingMode: 'cleartype' }
+          : { face: 'Cascadia Mono', antialiasingMode: 'cleartype' }
+      }
+      return {
+        face: pick(['Cascadia Mono', 'Cascadia Mono PL']) ?? (platform === 'macos' ? 'Menlo' : 'DejaVu Sans Mono'),
+        antialiasingMode: 'cleartype',
+      }
+    case 'powershell':
+      if (platform === 'windows') return { face: 'Consolas', antialiasingMode: 'cleartype' }
+      return {
+        face: pick(['Consolas']) ?? (platform === 'macos' ? 'Menlo' : 'DejaVu Sans Mono'),
+        antialiasingMode: 'cleartype',
+      }
+    case 'windows-3-1': {
+      const fixedsys = pick(RETRO_FIXEDSYS_FACES)
+      if (platform === 'linux') {
+        return {
+          face: fixedsys ?? pick(['Courier New', 'Liberation Mono']) ?? 'DejaVu Sans Mono',
+          antialiasingMode: 'aliased',
+        }
+      }
+      return { face: fixedsys ?? 'Courier New', antialiasingMode: 'aliased' }
+    }
+    case 'ms-dos':
+    case 'qbasic':
+      return { face: pick(RETRO_VGA_FACES) ?? stockFallback, antialiasingMode: 'aliased' }
+    case 'phosphor-amber': {
+      const crt = pick(RETRO_CRT_FACES)
+      const antialiasingMode: RetroAntialiasing = crt === '3270 Nerd Font Mono' || crt === 'IBM 3270' ? 'grayscale' : 'aliased'
+      return { face: crt ?? stockFallback, antialiasingMode }
+    }
+    default:
+      return { face: stockFallback, antialiasingMode: 'aliased' }
+  }
 }
 
 export function retroCursorOf(theme: Theme): RetroCursor {
@@ -769,13 +981,124 @@ export function updateHerdrSettings(text: string | undefined, theme: Theme): str
   return JSON.stringify({ ...settings, theme: HERDR_THEME, appearance: theme.dark ? 'dark' : 'light', colors: toHerdrColors(theme) }, null, 2) + '\n'
 }
 
-/** Syncs Herdr's optional retro terminal fonts (`font`, `font_ligatures`) without overwriting `ui_font` (auto-restores any legacy `ui_font` snapshot). */
+const HERDR_12PX_FACES = new Set(['BigBlueTermPlus Nerd Font Mono', 'BigBlueTerm437 Nerd Font Mono'])
+const HERDR_14PX_FACES = new Set(['PxPlus IBM MDA', 'Ac437 IBM MDA', 'Mx437 IBM MDA'])
+const HERDR_20PX_FACES = new Set(['Glass TTY VT220'])
+const HERDR_16PX_FACES = new Set([
+  'PxPlus IBM VGA8',
+  'PxPlus IBM VGA9',
+  'PxPlus IBM VGA 8x16',
+  'PxPlus IBM VGA 9x16',
+  'Ac437 IBM VGA 8x16',
+  'Ac437 IBM VGA 9x16',
+  'Mx437 IBM VGA 8x16',
+  'Mx437 IBM VGA 9x16',
+  'More Perfect DOS VGA',
+  'Perfect DOS VGA 437 Win',
+  'Perfect DOS VGA 437',
+  'Fixedsys Excelsior 3.01',
+  'Fixedsys Excelsior',
+  '3270 Nerd Font Mono',
+  'IBM 3270',
+  'VT323',
+])
+
+const HERDR_MODERN_16PX_FALLBACK_FACES = new Set(['Cascadia Mono', 'Cascadia Mono PL', 'Consolas', 'Menlo'])
+
+export type RetroFontMetrics = {
+  fixedSize: boolean
+  herdrFontSize: number
+  wtFontSize?: number
+  fontWeight: number
+  herdrBoldWeight: number
+  wtFontWeight: string
+  herdrLineHeight: number
+  herdrCellWidth: number
+  wtCellHeight: string
+  wtCellWidth: string
+  wtIntenseTextStyle?: string
+}
+
+/** Exact pixel font size in Herdr matching Windows Terminal (96 DPI) or 1:1 pixel-grid TrueType faces. */
+export function retroHerdrFontSizeOf(face: string, wtPointSize?: number): number {
+  if (HERDR_12PX_FACES.has(face)) return 12
+  if (HERDR_14PX_FACES.has(face)) return 14
+  if (HERDR_20PX_FACES.has(face)) return 20
+  if (HERDR_16PX_FACES.has(face)) return 16
+  if (typeof wtPointSize === 'number' && Number.isFinite(wtPointSize) && wtPointSize >= 6 && wtPointSize <= 54) {
+    return Math.round(((wtPointSize * 96) / 72) * 10000) / 10000
+  }
+  return HERDR_MODERN_16PX_FALLBACK_FACES.has(face) ? 16 : 13.3333
+}
+
+/** Era-matched cell spacing, weights, and sizes across Herdr and Windows Terminal for a retro font spec. */
+export function retroMetricsOf(
+  spec: RetroFontSpec,
+  options: { themeSlug?: string; wtPointSize?: number } = {},
+): RetroFontMetrics {
+  const fixedSize =
+    HERDR_12PX_FACES.has(spec.face) ||
+    HERDR_14PX_FACES.has(spec.face) ||
+    HERDR_20PX_FACES.has(spec.face) ||
+    HERDR_16PX_FACES.has(spec.face)
+  const herdrFontSize = retroHerdrFontSizeOf(spec.face, options.wtPointSize)
+  const wtFontSize = fixedSize ? Math.round(((herdrFontSize * 72) / 96) * 10000) / 10000 : undefined
+  const isModernWt =
+    options.themeSlug === 'campbell' ||
+    (!options.themeSlug && (spec.face === 'Cascadia Mono' || spec.face === 'Cascadia Mono PL'))
+
+  let herdrLineHeight = 1.05
+  let wtCellHeight = '1.05'
+  if (isModernWt) {
+    herdrLineHeight = 1.03
+    wtCellHeight = '1.2'
+  } else if (options.themeSlug === 'powershell' || (!options.themeSlug && spec.face === 'Consolas')) {
+    herdrLineHeight = 1
+    wtCellHeight = '1.17'
+  } else if (
+    spec.face === 'Courier New' ||
+    (options.themeSlug === 'windows-3-1' && !HERDR_16PX_FACES.has(spec.face))
+  ) {
+    herdrLineHeight = 1
+    wtCellHeight = '1.13'
+  } else if (spec.face === '3270 Nerd Font Mono' || spec.face === 'IBM 3270') {
+    herdrLineHeight = 1
+    wtCellHeight = '1.09'
+  } else if (
+    options.themeSlug === 'ms-dos' ||
+    options.themeSlug === 'qbasic' ||
+    options.themeSlug === 'phosphor-amber' ||
+    fixedSize
+  ) {
+    herdrLineHeight = 1
+    wtCellHeight = '1.0'
+  }
+
+  return {
+    fixedSize,
+    herdrFontSize,
+    ...(wtFontSize !== undefined ? { wtFontSize } : {}),
+    fontWeight: 400,
+    herdrBoldWeight: isModernWt ? 600 : 400,
+    wtFontWeight: 'normal',
+    herdrLineHeight,
+    herdrCellWidth: 1,
+    wtCellHeight,
+    wtCellWidth: '1.0ch',
+    ...(isModernWt ? {} : { wtIntenseTextStyle: 'none' }),
+  }
+}
+
+/** Syncs Herdr's optional retro terminal fonts and era-matched cell spacing (`font`, `font_ligatures`, `font_size`, weights, line/cell spacing) without overwriting `ui_font` (auto-restores any legacy `ui_font` snapshot). */
 export function updateHerdrFonts(
   text: string,
-  wantFace: string | undefined,
+  want: string | RetroFontSpec | undefined,
   state: HerdrRetroState = {},
+  options: { wtPointSize?: number; themeSlug?: string } = {},
 ): { text: string; state: HerdrRetroState } {
   const settings = JSON.parse(text?.trim() ? text : '{}') as Record<string, unknown>
+  const spec = typeof want === 'object' && want !== null ? want : undefined
+  const wantFace = typeof want === 'string' ? want : spec?.face
   const fontSync = syncSlot(Object.hasOwn(settings, 'font'), settings.font, wantFace, state.font)
   const uiSync = syncSlot(Object.hasOwn(settings, 'ui_font'), settings.ui_font, undefined, state.ui_font)
   const ligSync = syncSlot(Object.hasOwn(settings, 'font_ligatures'), settings.font_ligatures, wantFace ? false : undefined, state.font_ligatures)
@@ -783,14 +1106,136 @@ export function updateHerdrFonts(
   if (fontSync.slot) nextState.font = fontSync.slot
   if (uiSync.slot) nextState.ui_font = uiSync.slot
   if (ligSync.slot) nextState.font_ligatures = ligSync.slot
-  if (!fontSync.write && !uiSync.write && !ligSync.write) return { text, state: nextState }
+
+  const edits: Array<readonly [string, ReturnType<typeof syncSlot>]> = [
+    ['font', fontSync],
+    ['ui_font', uiSync],
+    ['font_ligatures', ligSync],
+  ]
+
+  if (
+    spec !== undefined ||
+    state.font_size !== undefined ||
+    state.font_weight !== undefined ||
+    state.font_weight_bold !== undefined ||
+    state.terminal_line_height !== undefined ||
+    state.terminal_cell_width !== undefined
+  ) {
+    const keepMetricOwnership = Boolean(spec && !fontSync.slot?.userOwned)
+    const metrics = keepMetricOwnership ? retroMetricsOf(spec!, options) : undefined
+    const sizeSync = syncSlot(
+      Object.hasOwn(settings, 'font_size'),
+      settings.font_size,
+      metrics?.herdrFontSize,
+      state.font_size,
+      keepMetricOwnership,
+    )
+    const weightSync = syncSlot(
+      Object.hasOwn(settings, 'font_weight'),
+      settings.font_weight,
+      metrics?.fontWeight,
+      state.font_weight,
+      keepMetricOwnership,
+    )
+    const boldSync = syncSlot(
+      Object.hasOwn(settings, 'font_weight_bold'),
+      settings.font_weight_bold,
+      metrics?.herdrBoldWeight,
+      state.font_weight_bold,
+      keepMetricOwnership,
+    )
+    const lineHeightSync = syncSlot(
+      Object.hasOwn(settings, 'terminal_line_height'),
+      settings.terminal_line_height,
+      metrics?.herdrLineHeight,
+      state.terminal_line_height,
+      keepMetricOwnership,
+    )
+    const cellWidthSync = syncSlot(
+      Object.hasOwn(settings, 'terminal_cell_width'),
+      settings.terminal_cell_width,
+      metrics?.herdrCellWidth,
+      state.terminal_cell_width,
+      keepMetricOwnership,
+    )
+    if (sizeSync.slot) nextState.font_size = sizeSync.slot
+    if (weightSync.slot) nextState.font_weight = weightSync.slot
+    if (boldSync.slot) nextState.font_weight_bold = boldSync.slot
+    if (lineHeightSync.slot) nextState.terminal_line_height = lineHeightSync.slot
+    if (cellWidthSync.slot) nextState.terminal_cell_width = cellWidthSync.slot
+    edits.push(
+      ['font_size', sizeSync],
+      ['font_weight', weightSync],
+      ['font_weight_bold', boldSync],
+      ['terminal_line_height', lineHeightSync],
+      ['terminal_cell_width', cellWidthSync],
+    )
+  }
+
+  if (edits.every(([, res]) => !res.write)) return { text, state: nextState }
   const next = { ...settings }
-  for (const [key, res] of [['font', fontSync], ['ui_font', uiSync], ['font_ligatures', ligSync]] as const) {
+  for (const [key, res] of edits) {
     if (!res.write) continue
     if (res.remove) delete next[key]
     else next[key] = res.value
   }
   return { text: matchStyle(text, JSON.stringify(next, null, 2) + '\n'), state: nextState }
+}
+
+/** Syncs Herdr's `render.json` DirectWrite proxy settings (`antialiasingMode`, `font`) non-destructively. */
+export function updateHerdrRender(
+  text: string | undefined,
+  want: { antialiasingMode: RetroAntialiasing; font: string } | undefined,
+  state: HerdrRetroState = {},
+  fontUserOwned = false,
+): { text: string | undefined; antialiasingMode?: RetroSlot<string>; renderFont?: RetroSlot<string> } {
+  let obj: Record<string, unknown> = {}
+  if (text?.trim()) {
+    try {
+      const parsed = JSON.parse(text) as unknown
+      if (isObject(parsed)) obj = { ...parsed }
+    } catch {
+      obj = {}
+    }
+  }
+  const hasAa = text !== undefined && Object.hasOwn(obj, 'antialiasingMode') && typeof obj.antialiasingMode === 'string'
+  const curAa = hasAa ? (obj.antialiasingMode as string) : undefined
+  // A !hadKey restore writes 'cleartype' rather than deleting the key; recognize it as the restored baseline on crash-recovery retries.
+  const restoredDefaultAa = Boolean(state.antialiasingMode?.restoring && !state.antialiasingMode.hadKey && curAa === 'cleartype')
+  const effectiveHasAa = hasAa && !restoredDefaultAa
+  const effectiveCurAa = effectiveHasAa ? curAa : undefined
+  const hasFont = text !== undefined && Object.hasOwn(obj, 'font') && typeof obj.font === 'string'
+  const curFont = hasFont ? (obj.font as string) : undefined
+
+  const effectiveAa = fontUserOwned ? undefined : want?.antialiasingMode
+  const effectiveFont = fontUserOwned ? undefined : want?.font
+  const inferredFontSlot: RetroSlot<string> | undefined =
+    state.renderFont ??
+    (state.antialiasingMode && !state.antialiasingMode.hadKey && typeof state.font?.applied === 'string'
+      ? { hadKey: false, applied: state.font.applied }
+      : undefined)
+  const aaRes = syncSlot(effectiveHasAa, effectiveCurAa, effectiveAa, state.antialiasingMode)
+  const fontRes = syncSlot(hasFont, curFont, effectiveFont, inferredFontSlot)
+
+  if (!aaRes.write && !fontRes.write) {
+    return { text, antialiasingMode: aaRes.slot, renderFont: fontRes.slot }
+  }
+
+  const nextObj = { ...obj }
+  if (aaRes.write) {
+    if (aaRes.remove) nextObj.antialiasingMode = 'cleartype'
+    else nextObj.antialiasingMode = aaRes.value
+  }
+  if (fontRes.write) {
+    if (fontRes.remove) delete nextObj.font
+    else nextObj.font = fontRes.value
+  }
+  const formatted = JSON.stringify(nextObj, null, 2) + '\n'
+  return {
+    text: text !== undefined ? matchStyle(text, formatted) : formatted,
+    antialiasingMode: aaRes.slot,
+    renderFont: fontRes.slot,
+  }
 }
 
 /** Herdr terminal UI colors (config.toml [theme.custom]), from the same colors as the Windows Terminal scheme. */
@@ -1376,7 +1821,87 @@ export const WT_BUILTIN_SCHEMES: readonly string[] = [
   'Solarized Light', 'Tango Dark', 'Tango Light', 'Dark+', 'CGA', 'IBM 5153', 'Ottosson',
 ]
 
-export type WtRetroOptions = { theme?: Theme; windowsFont?: boolean; state?: WtRetroState }
+const wtProfileKey = (p: Record<string, unknown>) =>
+  ((typeof p.guid === 'string' && p.guid) || (typeof p.name === 'string' && p.name) || 'default').toLowerCase()
+
+const WT_MANAGED_FONT_KEYS = new Set(['face', 'size', 'weight', 'cellHeight', 'cellWidth'])
+
+function inferHadFontObject(fontObj: Record<string, unknown> | undefined, pState: WtProfileRetroState | undefined): boolean {
+  if (pState?.hadFontObject !== undefined) return pState.hadFontObject
+  if (pState) {
+    const fontSlots = [pState.fontFace, pState.fontSize, pState.fontWeight, pState.cellHeight, pState.cellWidth]
+    if (fontSlots.some(Boolean)) {
+      if (fontSlots.some(s => s?.hadKey)) return true
+      return Boolean(fontObj && Object.keys(fontObj).some(k => !WT_MANAGED_FONT_KEYS.has(k)))
+    }
+  }
+  return Boolean(fontObj)
+}
+
+/** True iff `profileId` explicitly matches a profile's `guid` or `name` in the given WT settings.json text. */
+export function wtMatchesProfileId(text: string, profileId?: string | null): boolean {
+  if (!profileId) return false
+  try {
+    const settings = JSON.parse(text) as { profiles?: { list?: Array<Record<string, unknown>> } }
+    const list = settings.profiles?.list ?? []
+    const needle = profileId.toLowerCase()
+    return list.some(
+      p =>
+        (typeof p.guid === 'string' && p.guid.toLowerCase() === needle) ||
+        (typeof p.name === 'string' && p.name.toLowerCase() === needle),
+    )
+  } catch {
+    return false
+  }
+}
+
+/** Extracts the active Windows Terminal profile's configured point `font.size`, recovering pre-Themmey original and legacy flat sizes and falling back to `profiles.defaults`. */
+export function extractWtActiveFontSize(text: string, current?: string | null, prevState?: WtRetroState): number | undefined {
+  try {
+    const settings = JSON.parse(text) as {
+      defaultProfile?: unknown
+      profiles?: { defaults?: Record<string, unknown>; list?: Array<Record<string, unknown>> }
+    }
+    const list = settings.profiles?.list ?? []
+    const same = (a: unknown, b: unknown) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase()
+    const profile = [current, settings.defaultProfile, WT_PROFILE_GUID]
+      .map(want => list.find(p => same(p.guid, want) || same(p.name, want)))
+      .find(p => p !== undefined)
+    if (profile) {
+      const font = isObject(profile.font) ? profile.font : undefined
+      const size = font?.size
+      const pState = prevState?.profiles?.[wtProfileKey(profile)]
+      const hadFontObj = inferHadFontObject(font, pState)
+      const matchesThemmeySize = Boolean(
+        pState?.fontSize &&
+          !pState.fontSize.userOwned &&
+          (sameSlotValue(size, pState.fontSize.applied) ||
+            (pState.fontSize.previousApplied !== undefined && sameSlotValue(size, pState.fontSize.previousApplied))),
+      )
+      if (matchesThemmeySize) {
+        if (pState!.fontSize!.hadKey && typeof pState!.fontSize!.original === 'number' && Number.isFinite(pState!.fontSize!.original)) {
+          return pState!.fontSize!.original
+        }
+        if (!hadFontObj && typeof profile.fontSize === 'number' && Number.isFinite(profile.fontSize)) {
+          return profile.fontSize
+        }
+      } else if (typeof size === 'number' && Number.isFinite(size)) {
+        return size
+      } else if (!hadFontObj && typeof profile.fontSize === 'number' && Number.isFinite(profile.fontSize)) {
+        return profile.fontSize
+      }
+    }
+    const defaults = settings.profiles?.defaults
+    const defFont = isObject(defaults?.font) ? defaults!.font : undefined
+    if (typeof defFont?.size === 'number' && Number.isFinite(defFont.size)) return defFont.size
+    if (!defFont && typeof defaults?.fontSize === 'number' && Number.isFinite(defaults.fontSize)) return defaults.fontSize
+  } catch {
+    return undefined
+  }
+  return undefined
+}
+
+export type WtRetroOptions = { theme?: Theme; windowsFont?: boolean; font?: RetroFontSpec; state?: WtRetroState }
 
 export function updateWtSettings(text: string, scheme: WtScheme, current?: string | null, retro?: WtRetroOptions): string {
   return updateWtSettingsWithState(text, scheme, current, retro).text
@@ -1420,7 +1945,7 @@ export function updateWtSettingsWithState(
 
   const nextState: WtRetroState = {}
   if (retro) {
-    const { theme, windowsFont = false, state = {} } = retro
+    const { theme, windowsFont = false, font, state = {} } = retro
     const winTheme = theme?.windows ? toWtWindowTheme(theme) : undefined
     if (winTheme) {
       const keptThemes = (settings.themes ?? []).filter(t => t.name !== winTheme.name)
@@ -1440,13 +1965,11 @@ export function updateWtSettingsWithState(
       else settings.theme = themeSync.value
     }
 
-    const keyOf = (p: Record<string, unknown>) =>
-      ((typeof p.guid === 'string' && p.guid) || (typeof p.name === 'string' && p.name) || 'default').toLowerCase()
     const syncProfile = (target: Record<string, unknown>, pState: WtProfileRetroState, active: boolean): WtProfileRetroState => {
       const out: WtProfileRetroState = {}
-      const cursorSync = syncSlot(
+      const cursorSync = syncSlot<unknown>(
         Object.hasOwn(target, 'cursorShape'),
-        typeof target.cursorShape === 'string' ? target.cursorShape : undefined,
+        target.cursorShape,
         active && theme?.windows ? retroCursorOf(theme) : undefined,
         pState.cursorShape,
       )
@@ -1456,30 +1979,111 @@ export function updateWtSettingsWithState(
         else target.cursorShape = cursorSync.value
       }
 
-      const wantFont = active && theme?.windows && windowsFont ? retroFontOf(theme) : undefined
+      const wantFont = active && theme?.windows && windowsFont ? (font ?? retroFontOf(theme)) : undefined
       const fontObj = isObject(target.font) ? target.font : undefined
-      const faceSync = syncSlot(
-        Boolean(fontObj && Object.hasOwn(fontObj, 'face')),
-        typeof fontObj?.face === 'string' ? fontObj.face : undefined,
-        wantFont?.face,
+      const hadFontObj = inferHadFontObject(fontObj, pState)
+      const nextFont: Record<string, unknown> = fontObj ? { ...fontObj } : {}
+      let fontChanged = false
+      const hasFontKey = (key: string) => Boolean(fontObj && Object.hasOwn(fontObj, key))
+      const applyFontKey = <T>(key: string, res: { write: boolean; remove?: boolean; value?: T }) => {
+        if (!res.write) return
+        fontChanged = true
+        if (res.remove) delete nextFont[key]
+        else nextFont[key] = res.value
+      }
+
+      const faceSync = syncSlot<unknown>(
+        hasFontKey('face'),
+        fontObj?.face,
+        wantFont ? (wantFont.wtFace ?? wantFont.face) : undefined,
         pState.fontFace,
       )
       if (faceSync.slot) out.fontFace = faceSync.slot
-      if (faceSync.write) {
-        if (faceSync.remove) {
-          if (fontObj) {
-            delete fontObj.face
-            if (Object.keys(fontObj).length === 0) delete target.font
-          }
+      applyFontKey('face', faceSync)
+
+      // When the person manually overrides font.face (userOwned), release all font metrics and antialiasingMode so Consolas/user faces keep their own spacing and ClearType; otherwise keep ownership across temporary theme releases (e.g. QBasic font.size -> Command Prompt).
+      const keepFontSubOwnership = Boolean(wantFont && !faceSync.slot?.userOwned)
+      const activeMetrics = keepFontSubOwnership ? retroMetricsOf(wantFont!, { themeSlug: theme?.slug }) : undefined
+      const legacyFlatSize =
+        activeMetrics &&
+        activeMetrics.wtFontSize === undefined &&
+        !hadFontObj &&
+        typeof target.fontSize === 'number' &&
+        Number.isFinite(target.fontSize)
+          ? target.fontSize
+          : undefined
+
+      const sizeSync = syncSlot<unknown>(
+        hasFontKey('size'),
+        fontObj?.size,
+        activeMetrics ? (activeMetrics.wtFontSize ?? legacyFlatSize) : undefined,
+        pState.fontSize,
+        keepFontSubOwnership,
+      )
+      if (sizeSync.slot) out.fontSize = sizeSync.slot
+      applyFontKey('size', sizeSync)
+
+      const weightSync = syncSlot<unknown>(
+        hasFontKey('weight'),
+        fontObj?.weight,
+        activeMetrics?.wtFontWeight,
+        pState.fontWeight,
+        keepFontSubOwnership,
+      )
+      if (weightSync.slot) out.fontWeight = weightSync.slot
+      applyFontKey('weight', weightSync)
+
+      const cellHeightSync = syncSlot<unknown>(
+        hasFontKey('cellHeight'),
+        fontObj?.cellHeight,
+        activeMetrics?.wtCellHeight,
+        pState.cellHeight,
+        keepFontSubOwnership,
+      )
+      if (cellHeightSync.slot) out.cellHeight = cellHeightSync.slot
+      applyFontKey('cellHeight', cellHeightSync)
+
+      const cellWidthSync = syncSlot<unknown>(
+        hasFontKey('cellWidth'),
+        fontObj?.cellWidth,
+        activeMetrics?.wtCellWidth,
+        pState.cellWidth,
+        keepFontSubOwnership,
+      )
+      if (cellWidthSync.slot) out.cellWidth = cellWidthSync.slot
+      applyFontKey('cellWidth', cellWidthSync)
+
+      if (out.fontFace || out.fontSize || out.fontWeight || out.cellHeight || out.cellWidth) {
+        out.hadFontObject = hadFontObj
+      }
+
+      if (fontChanged) {
+        if (Object.keys(nextFont).length === 0) {
+          if (hadFontObj) target.font = {}
+          else delete target.font
         } else {
-          target.font = { ...(fontObj ?? {}), face: faceSync.value }
+          target.font = nextFont
         }
       }
 
-      const aaSync = syncSlot(
+      const intenseSync = syncSlot<unknown>(
+        Object.hasOwn(target, 'intenseTextStyle'),
+        target.intenseTextStyle,
+        activeMetrics?.wtIntenseTextStyle,
+        pState.intenseTextStyle,
+        keepFontSubOwnership,
+      )
+      if (intenseSync.slot) out.intenseTextStyle = intenseSync.slot
+      if (intenseSync.write) {
+        if (intenseSync.remove) delete target.intenseTextStyle
+        else target.intenseTextStyle = intenseSync.value
+      }
+
+      const wantAa = faceSync.slot?.userOwned ? undefined : wantFont?.antialiasingMode
+      const aaSync = syncSlot<unknown>(
         Object.hasOwn(target, 'antialiasingMode'),
-        typeof target.antialiasingMode === 'string' ? target.antialiasingMode : undefined,
-        wantFont?.antialiasingMode,
+        target.antialiasingMode,
+        wantAa,
         pState.antialiasingMode,
       )
       if (aaSync.slot) out.antialiasingMode = aaSync.slot
@@ -1490,12 +2094,12 @@ export function updateWtSettingsWithState(
       return out
     }
 
-    const activeKey = keyOf(profile)
+    const activeKey = wtProfileKey(profile)
     const prevProfiles = state.profiles ?? {}
     const nextProfiles: Record<string, WtProfileRetroState> = {}
     for (const [pKey, pState] of Object.entries(prevProfiles)) {
       if (pKey === activeKey) continue
-      const other = list.find(p => keyOf(p) === pKey)
+      const other = list.find(p => wtProfileKey(p) === pKey)
       if (!other) continue
       const res = syncProfile(other, pState, false)
       if (Object.keys(res).length) nextProfiles[pKey] = res
