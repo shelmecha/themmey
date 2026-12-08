@@ -72,7 +72,7 @@ Type `/themmey` to open the picker.
 | `t` | Toggle optional classic console fonts in WINDOWS (default off) |
 | `/` | Search by name (`Esc` clears the search) |
 
-Type `/themmey <name>` to apply a theme directly (pass `--font` or `--no-font` to toggle optional classic fonts on Windows themes).
+Type `/themmey <name>` to apply a theme directly (pass `--font` or `--no-font` to toggle optional era-matched console fonts and cell spacing on Windows themes: `Fixedsys Excelsior` (or `Courier New`) on Windows 3.1, `Lucida Console` on Command Prompt and Command Silver, `Consolas` on PowerShell, `Cascadia Mono` on Campbell, and installed IBM VGA or CRT pixel fonts or `Lucida Console` on MS-DOS, QBasic, and Phosphor Amber, with macOS and Linux counterparts, syncing line height, cell width, font size, and weights in Windows Terminal and Herdr; if you already had `--font` on, run `/themmey <name> --font` once to refresh).
 
 The terminals are shared by every Claude Code window, and each window keeps its colors until it restarts. So a pick that turns the terminals from dark to light (or back) asks first, and a try-on leaves them as they are.
 
@@ -125,6 +125,25 @@ Themmey finds `orca.exe` or `orca` on your `PATH` and also checks the standard m
 </details>
 
 <details>
+<summary><b>Herdr DirectWrite proxy (Windows)</b></summary>
+
+<br>
+
+Herdr draws its terminal via DirectWrite on Windows. To match Windows Terminal's crisp `aliased` / `grayscale` rendering for classic Windows themes (`--font`), install the optional app-local DirectWrite proxy (`dwrite.dll`, requires Rust/Cargo):
+
+```powershell
+node herdr-render/install.mjs
+```
+
+Once installed, `/themmey <theme> --font` syncs `~/.config/herdr-app/render.json` alongside sizing, weights, and cell spacing (restoring your originals when switching back). Fixed-grid bitmap fonts keep 1-bit `aliased` strokes at exact native integer multiples (`1x`, `2x`, ...) and automatically smooth with `ClearType` on fractional `Ctrl++`/`Ctrl+-` zoom (overrideable via `"zoomAntialiasingMode"` in `render.json`). To remove the proxy and revert to stock ClearType:
+
+```powershell
+node herdr-render/install.mjs --uninstall
+```
+
+</details>
+
+<details>
 <summary><b>Uninstall</b></summary>
 
 <br>
@@ -133,7 +152,7 @@ First switch to a non-Windows theme (accepting any prompt to update the terminal
 
 - In IDE settings, remove the Themmey-managed Modern theme scopes from `workbench.colorCustomizations` and `editor.tokenColorCustomizations`.
 - Remove the Ghostty theme directive, Kitty include, and Alacritty import for Themmey before deleting the corresponding theme files. Remove `DynamicProfiles/themmey.json` from iTerm2 after choosing a new default profile.
-- Remove `themmey*.json` from `~/.claude/themes`, the **Themmey** schemes from Windows Terminal, the two Themmey YAML files from Warp, and `themmey.json` from the Herdr app's themes folder. Use the Herdr settings backups to restore earlier color overrides and terminal theme tables.
+- Remove `themmey*.json` from `~/.claude/themes`, the **Themmey** schemes from Windows Terminal, the two Themmey YAML files from Warp, and `themmey.json` from the Herdr app's `themes` folder. If you installed the Windows DirectWrite proxy, run `node herdr-render/install.mjs --uninstall` (or delete `dwrite.dll` beside `herdr-app.exe`). Use the Herdr settings backups to restore earlier color overrides and terminal theme tables.
 
 Backups of settings changed by the picker are under `~/.claude/backups`.
 

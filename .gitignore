@@ -1,2 +1,8 @@
 node_modules/
 scratch/
+target/
+*.dll
+*.dll.old
+*.dll.old.*
+*.dll.new.*
+

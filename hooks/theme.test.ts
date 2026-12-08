@@ -74,9 +74,14 @@ import {
   toWtWindowTheme,
   retroCursorOf,
   retroFontOf,
+  retroFontProbesFor,
+  retroMetricsOf,
   syncSlot,
   updateWtSettingsWithState,
   updateHerdrFonts,
+  updateHerdrRender,
+  retroHerdrFontSizeOf,
+  extractWtActiveFontSize,
   updateWarpFont,
   updateVscodeSettingsWithState,
 } from './theme'
@@ -924,11 +929,78 @@ test('agy status line: colors come from every theme, and only Themmey own status
 test('Windows themes configure WT window chrome/cursor and optional non-clobbering retro fonts across WT, Herdr, Warp, VS Code, and Orca', () => {
   const winThemes = THEMES.filter(t => t.windows)
   const cmdPrompt = winThemes.find(t => t.slug === 'command-prompt')!
+  const cmdSilver = winThemes.find(t => t.slug === 'command-silver')!
   const campbell = winThemes.find(t => t.slug === 'campbell')!
+  const powershell = winThemes.find(t => t.slug === 'powershell')!
+  const win31 = winThemes.find(t => t.slug === 'windows-3-1')!
   const msdos = winThemes.find(t => t.slug === 'ms-dos')!
+  const qbasic = winThemes.find(t => t.slug === 'qbasic')!
+  const amber = winThemes.find(t => t.slug === 'phosphor-amber')!
 
-  expect(retroFontOf(campbell)).toEqual({ face: 'Consolas', antialiasingMode: 'cleartype' })
+  expect(retroFontOf(campbell)).toEqual({ face: 'Cascadia Mono', antialiasingMode: 'cleartype' })
+  expect(retroFontOf(campbell, { platform: 'windows', hasSystemCascadia: false })).toEqual({
+    face: 'Consolas',
+    wtFace: 'Cascadia Mono',
+    antialiasingMode: 'cleartype',
+  })
+  expect(retroFontOf(campbell, { platform: 'windows', hasSystemCascadia: false, installed: new Set(['Cascadia Mono PL']) })).toEqual({
+    face: 'Cascadia Mono PL',
+    wtFace: 'Cascadia Mono',
+    antialiasingMode: 'cleartype',
+  })
+  expect(retroFontOf(campbell, { platform: 'windows', installed: new Set(['Cascadia Mono PL']) })).toEqual({
+    face: 'Cascadia Mono PL',
+    wtFace: 'Cascadia Mono',
+    antialiasingMode: 'cleartype',
+  })
+  expect(retroFontProbesFor('campbell', 'windows')).toEqual(['Cascadia Mono', 'Cascadia Mono PL'])
+  expect(retroFontOf(powershell)).toEqual({ face: 'Consolas', antialiasingMode: 'cleartype' })
+  expect(retroFontOf(win31)).toEqual({ face: 'Courier New', antialiasingMode: 'aliased' })
   expect(retroFontOf(cmdPrompt)).toEqual({ face: 'Lucida Console', antialiasingMode: 'aliased' })
+  expect(retroFontOf(cmdSilver)).toEqual({ face: 'Lucida Console', antialiasingMode: 'aliased' })
+  expect(retroFontOf(msdos)).toEqual({ face: 'Lucida Console', antialiasingMode: 'aliased' })
+  expect(retroFontOf(qbasic)).toEqual({ face: 'Lucida Console', antialiasingMode: 'aliased' })
+  expect(retroFontOf(amber)).toEqual({ face: 'Lucida Console', antialiasingMode: 'aliased' })
+
+  // Installed optional retro TrueType fonts override era fallbacks with matching antialiasing.
+  expect(retroFontOf(msdos, { installed: new Set(['BigBlueTermPlus Nerd Font Mono']) })).toEqual({
+    face: 'BigBlueTermPlus Nerd Font Mono',
+    antialiasingMode: 'aliased',
+  })
+  expect(retroFontOf(qbasic, { installed: new Set(['VT323']) })).toEqual({
+    face: 'VT323',
+    antialiasingMode: 'aliased',
+  })
+  expect(retroFontOf(amber, { installed: new Set(['3270 Nerd Font Mono']) })).toEqual({
+    face: '3270 Nerd Font Mono',
+    antialiasingMode: 'grayscale',
+  })
+  expect(retroFontOf(amber, { installed: new Set(['VT323']) })).toEqual({
+    face: 'VT323',
+    antialiasingMode: 'aliased',
+  })
+  expect(retroFontOf(win31, { installed: new Set(['Fixedsys Excelsior 3.01']) })).toEqual({
+    face: 'Fixedsys Excelsior 3.01',
+    antialiasingMode: 'aliased',
+  })
+
+  // macOS & Linux platform counterparts and installed probes.
+  expect(retroFontOf(campbell, { platform: 'macos' })).toEqual({ face: 'Menlo', antialiasingMode: 'cleartype' })
+  expect(retroFontOf(campbell, { platform: 'linux' })).toEqual({ face: 'DejaVu Sans Mono', antialiasingMode: 'cleartype' })
+  expect(retroFontOf(powershell, { platform: 'macos' })).toEqual({ face: 'Menlo', antialiasingMode: 'cleartype' })
+  expect(retroFontOf(powershell, { platform: 'linux' })).toEqual({ face: 'DejaVu Sans Mono', antialiasingMode: 'cleartype' })
+  expect(retroFontOf(win31, { platform: 'macos' })).toEqual({ face: 'Courier New', antialiasingMode: 'aliased' })
+  expect(retroFontOf(win31, { platform: 'linux' })).toEqual({ face: 'DejaVu Sans Mono', antialiasingMode: 'aliased' })
+  expect(retroFontOf(win31, { platform: 'linux', installed: new Set(['Liberation Mono']) })).toEqual({
+    face: 'Liberation Mono',
+    antialiasingMode: 'aliased',
+  })
+  expect(retroFontOf(cmdPrompt, { platform: 'macos' })).toEqual({ face: 'Monaco', antialiasingMode: 'aliased' })
+  expect(retroFontOf(cmdPrompt, { platform: 'linux' })).toEqual({ face: 'DejaVu Sans Mono', antialiasingMode: 'aliased' })
+  expect(retroFontProbesFor('ms-dos', 'windows')).toContain('BigBlueTermPlus Nerd Font Mono')
+  expect(retroFontProbesFor('phosphor-amber', 'windows')).toContain('3270 Nerd Font Mono')
+  expect(retroFontProbesFor('powershell', 'windows')).toEqual([])
+  expect(retroFontProbesFor('powershell', 'linux')).toEqual(['Consolas'])
   expect(retroCursorOf(msdos)).toBe('filledBox')
   expect(retroCursorOf(cmdPrompt)).toBe('vintage')
   expect(toWtWindowTheme(cmdPrompt).window.useMica).toBe(false)
@@ -950,20 +1022,28 @@ test('Windows themes configure WT window chrome/cursor and optional non-clobberi
 
   const wtWithFont = updateWtSettingsWithState(wtNoFont.text, toWtScheme(cmdPrompt), undefined, { theme: cmdPrompt, windowsFont: true, state: wtNoFont.state })
   const wtWithFontJson = JSON.parse(wtWithFont.text)
-  expect(wtWithFontJson.profiles.list[0].font).toEqual({ face: 'Lucida Console', size: 10 })
+  expect(wtWithFontJson.profiles.list[0].font).toEqual({
+    face: 'Lucida Console',
+    size: 10,
+    weight: 'normal',
+    cellHeight: '1.05',
+    cellWidth: '1.0ch',
+  })
+  expect(wtWithFontJson.profiles.list[0].intenseTextStyle).toBe('none')
   expect(wtWithFontJson.profiles.list[0].antialiasingMode).toBe('aliased')
 
-  // User manually switches font in WT to 'Cascadia Mono' -> restoring does not overwrite it!
+  // User manually switches font in WT to 'Cascadia Mono' -> restoring does not overwrite it, and releases spacing/weights!
   const userEditedWt = JSON.stringify({
     ...wtWithFontJson,
-    profiles: { list: [{ ...wtWithFontJson.profiles.list[0], font: { face: 'Cascadia Mono', size: 10 } }] },
+    profiles: { list: [{ ...wtWithFontJson.profiles.list[0], font: { ...wtWithFontJson.profiles.list[0].font, face: 'Cascadia Mono', size: 10 } }] },
   })
   const wtRestored = updateWtSettingsWithState(userEditedWt, toWtScheme(fallback), undefined, { theme: fallback, windowsFont: false, state: wtWithFont.state })
   const wtRestoredJson = JSON.parse(wtRestored.text)
   expect(wtRestoredJson.theme).toBe('dark')
   expect(wtRestoredJson.themes).toBeUndefined()
   expect(wtRestoredJson.profiles.list[0].cursorShape).toBe('bar')
-  expect(wtRestoredJson.profiles.list[0].font.face).toBe('Cascadia Mono')
+  expect(wtRestoredJson.profiles.list[0].font).toEqual({ face: 'Cascadia Mono', size: 10 })
+  expect(wtRestoredJson.profiles.list[0].intenseTextStyle).toBeUndefined()
   expect(wtRestoredJson.profiles.list[0].antialiasingMode).toBeUndefined()
 
   // Herdr & Warp fonts snapshot & restore cleanly and preserve `ui_font` (plus migrate any legacy `ui_font` snapshot back).
@@ -1094,4 +1174,549 @@ test('Windows themes configure WT window chrome/cursor and optional non-clobberi
   expect(staged.profiles?.['{11111111-1111-1111-1111-111111111111}']?.fontFace?.restoring).toBe(true)
   const retryOff = updateWtSettingsWithState(appliedCmd.text, toWtScheme(campbell), '{11111111-1111-1111-1111-111111111111}', { theme: campbell, windowsFont: false, state: staged })
   expect(JSON.parse(retryOff.text).profiles.list[0].font.face).toBe('FontA')
+
+  // Manual font.face override in WT (e.g. MS-DOS -> manual Consolas -> QBasic) releases antialiasingMode so Consolas is never left paired with 'aliased'.
+  const dosInit = JSON.stringify({
+    theme: 'dark',
+    profiles: { list: [{ guid: '{11111111-1111-1111-1111-111111111111}', font: { face: 'JetBrains Mono' } }] },
+  })
+  const dosApplied = updateWtSettingsWithState(dosInit, toWtScheme(msdos), '{11111111-1111-1111-1111-111111111111}', { theme: msdos, windowsFont: true })
+  const dosJson = JSON.parse(dosApplied.text)
+  expect(dosJson.profiles.list[0].antialiasingMode).toBe('aliased')
+  dosJson.profiles.list[0].font.face = 'Consolas'
+  const qbasicAfterManual = updateWtSettingsWithState(JSON.stringify(dosJson), toWtScheme(qbasic), '{11111111-1111-1111-1111-111111111111}', {
+    theme: qbasic,
+    windowsFont: true,
+    state: dosApplied.state,
+  })
+  const qbasicJson = JSON.parse(qbasicAfterManual.text)
+  expect(qbasicJson.profiles.list[0].font.face).toBe('Consolas')
+  expect(qbasicJson.profiles.list[0].antialiasingMode).toBeUndefined()
+  expect(qbasicAfterManual.state.profiles?.['{11111111-1111-1111-1111-111111111111}']?.fontFace?.userOwned).toBe(true)
+
+  // When original had explicit antialiasingMode: 'cleartype' and user manually switches face to Consolas, switching to QBasic restores 'cleartype'; manual AA edits also stay intact.
+  const ctInit = JSON.stringify({
+    theme: 'dark',
+    profiles: { list: [{ guid: '{11111111-1111-1111-1111-111111111111}', font: { face: 'JetBrains Mono' }, antialiasingMode: 'cleartype' }] },
+  })
+  const ctDos = updateWtSettingsWithState(ctInit, toWtScheme(msdos), '{11111111-1111-1111-1111-111111111111}', { theme: msdos, windowsFont: true })
+  const ctDosJson = JSON.parse(ctDos.text)
+  ctDosJson.profiles.list[0].font.face = 'Consolas'
+  const ctQbasic = updateWtSettingsWithState(JSON.stringify(ctDosJson), toWtScheme(qbasic), '{11111111-1111-1111-1111-111111111111}', {
+    theme: qbasic,
+    windowsFont: true,
+    state: ctDos.state,
+  })
+  expect(JSON.parse(ctQbasic.text).profiles.list[0].antialiasingMode).toBe('cleartype')
+})
+
+test('Herdr & WT era metrics, spacing sync, WT point-size recovery, and render.json sync', () => {
+  expect(retroHerdrFontSizeOf('Lucida Console', 10)).toBe(13.3333)
+  expect(retroHerdrFontSizeOf('Lucida Console', 11)).toBe(14.6667)
+  expect(retroHerdrFontSizeOf('Lucida Console')).toBe(13.3333)
+  expect(retroHerdrFontSizeOf('Consolas')).toBe(16)
+  expect(retroHerdrFontSizeOf('BigBlueTermPlus Nerd Font Mono', 10)).toBe(12)
+  expect(retroHerdrFontSizeOf('PxPlus IBM VGA8', 10)).toBe(16)
+  expect(retroHerdrFontSizeOf('PxPlus IBM VGA 8x16', 10)).toBe(16)
+  expect(retroHerdrFontSizeOf('Ac437 IBM MDA', 10)).toBe(14)
+  expect(retroHerdrFontSizeOf('Glass TTY VT220', 10)).toBe(20)
+
+  // retroMetricsOf across all 8 Windows themes + VileR v2.2 pixel faces
+  expect(retroMetricsOf({ face: 'BigBlueTermPlus Nerd Font Mono', antialiasingMode: 'aliased' }, { themeSlug: 'qbasic', wtPointSize: 10 })).toEqual({
+    fixedSize: true, herdrFontSize: 12, wtFontSize: 9, fontWeight: 400, herdrBoldWeight: 400, wtFontWeight: 'normal',
+    herdrLineHeight: 1, herdrCellWidth: 1, wtCellHeight: '1.0', wtCellWidth: '1.0ch', wtIntenseTextStyle: 'none',
+  })
+  expect(retroMetricsOf({ face: 'PxPlus IBM VGA 8x16', antialiasingMode: 'aliased' }, { themeSlug: 'ms-dos', wtPointSize: 10 })).toEqual({
+    fixedSize: true, herdrFontSize: 16, wtFontSize: 12, fontWeight: 400, herdrBoldWeight: 400, wtFontWeight: 'normal',
+    herdrLineHeight: 1, herdrCellWidth: 1, wtCellHeight: '1.0', wtCellWidth: '1.0ch', wtIntenseTextStyle: 'none',
+  })
+  expect(retroMetricsOf({ face: 'Ac437 IBM MDA', antialiasingMode: 'aliased' }, { themeSlug: 'phosphor-amber', wtPointSize: 10 }).wtFontSize).toBe(10.5)
+  expect(retroMetricsOf({ face: '3270 Nerd Font Mono', antialiasingMode: 'grayscale' }, { themeSlug: 'phosphor-amber', wtPointSize: 10 })).toEqual({
+    fixedSize: true, herdrFontSize: 16, wtFontSize: 12, fontWeight: 400, herdrBoldWeight: 400, wtFontWeight: 'normal',
+    herdrLineHeight: 1, herdrCellWidth: 1, wtCellHeight: '1.09', wtCellWidth: '1.0ch', wtIntenseTextStyle: 'none',
+  })
+  expect(retroMetricsOf({ face: 'Courier New', antialiasingMode: 'aliased' }, { themeSlug: 'windows-3-1', wtPointSize: 10 })).toEqual({
+    fixedSize: false, herdrFontSize: 13.3333, fontWeight: 400, herdrBoldWeight: 400, wtFontWeight: 'normal',
+    herdrLineHeight: 1, herdrCellWidth: 1, wtCellHeight: '1.13', wtCellWidth: '1.0ch', wtIntenseTextStyle: 'none',
+  })
+  expect(retroMetricsOf({ face: 'Fixedsys Excelsior 3.01', antialiasingMode: 'aliased' }, { themeSlug: 'windows-3-1', wtPointSize: 10 })).toEqual({
+    fixedSize: true, herdrFontSize: 16, wtFontSize: 12, fontWeight: 400, herdrBoldWeight: 400, wtFontWeight: 'normal',
+    herdrLineHeight: 1, herdrCellWidth: 1, wtCellHeight: '1.0', wtCellWidth: '1.0ch', wtIntenseTextStyle: 'none',
+  })
+  expect(retroMetricsOf({ face: 'Lucida Console', antialiasingMode: 'aliased' }, { themeSlug: 'command-prompt', wtPointSize: 10 })).toEqual({
+    fixedSize: false, herdrFontSize: 13.3333, fontWeight: 400, herdrBoldWeight: 400, wtFontWeight: 'normal',
+    herdrLineHeight: 1.05, herdrCellWidth: 1, wtCellHeight: '1.05', wtCellWidth: '1.0ch', wtIntenseTextStyle: 'none',
+  })
+  expect(retroMetricsOf({ face: 'Lucida Console', antialiasingMode: 'aliased' }, { themeSlug: 'command-silver', wtPointSize: 10 }).wtCellHeight).toBe('1.05')
+  expect(retroMetricsOf({ face: 'Consolas', antialiasingMode: 'cleartype' }, { themeSlug: 'powershell', wtPointSize: 10 })).toEqual({
+    fixedSize: false, herdrFontSize: 13.3333, fontWeight: 400, herdrBoldWeight: 400, wtFontWeight: 'normal',
+    herdrLineHeight: 1, herdrCellWidth: 1, wtCellHeight: '1.17', wtCellWidth: '1.0ch', wtIntenseTextStyle: 'none',
+  })
+  expect(retroMetricsOf({ face: 'Cascadia Mono', antialiasingMode: 'cleartype' }, { themeSlug: 'campbell', wtPointSize: 10 })).toEqual({
+    fixedSize: false, herdrFontSize: 13.3333, fontWeight: 400, herdrBoldWeight: 600, wtFontWeight: 'normal',
+    herdrLineHeight: 1.03, herdrCellWidth: 1, wtCellHeight: '1.2', wtCellWidth: '1.0ch',
+  })
+
+  const wtSample = JSON.stringify({
+    defaultProfile: '{11111111-1111-1111-1111-111111111111}',
+    profiles: {
+      defaults: { font: { size: 9 } },
+      list: [
+        { guid: '{11111111-1111-1111-1111-111111111111}', font: { face: 'Lucida Console', size: 10 } },
+        { guid: '{22222222-2222-2222-2222-222222222222}', font: { face: 'Consolas' } },
+      ],
+    },
+  })
+  expect(extractWtActiveFontSize(wtSample)).toBe(10)
+  expect(extractWtActiveFontSize(wtSample, '{22222222-2222-2222-2222-222222222222}')).toBe(9)
+  // Recover pre-Themmey WT point size even while Themmey has temporarily applied a fixed pixel size (9pt or !hadKey 12pt -> defaults.font.size 9).
+  expect(
+    extractWtActiveFontSize(
+      wtSample.replace('"size": 10', '"size": 9'),
+      '{11111111-1111-1111-1111-111111111111}',
+      { profiles: { '{11111111-1111-1111-1111-111111111111}': { fontSize: { hadKey: true, original: 10, applied: 9 } } } },
+    ),
+  ).toBe(10)
+  expect(
+    extractWtActiveFontSize(
+      JSON.stringify({
+        profiles: {
+          defaults: { font: { size: 11 } },
+          list: [{ guid: '{22222222-2222-2222-2222-222222222222}', font: { face: 'PxPlus IBM VGA8', size: 12 } }],
+        },
+      }),
+      '{22222222-2222-2222-2222-222222222222}',
+      { profiles: { '{22222222-2222-2222-2222-222222222222}': { fontSize: { hadKey: false, applied: 12 } } } },
+    ),
+  ).toBe(11)
+
+  const initSettings = JSON.stringify({
+    font: 'Geist Mono',
+    font_size: 14,
+    font_weight: 200,
+    font_weight_bold: 600,
+    terminal_line_height: 1.4,
+    terminal_cell_width: 1.1,
+    font_ligatures: true,
+  }, null, 2) + '\n'
+
+  // Applying QBasic (BigBlueTermPlus) syncs 12px size, 400/400 weights, 1.0 line height, and 1.0 cell width.
+  const qbasicSpec = { face: 'BigBlueTermPlus Nerd Font Mono', antialiasingMode: 'aliased' as const }
+  const qbasicApplied = updateHerdrFonts(initSettings, qbasicSpec, {}, { wtPointSize: 10, themeSlug: 'qbasic' })
+  expect(JSON.parse(qbasicApplied.text)).toMatchObject({
+    font: 'BigBlueTermPlus Nerd Font Mono',
+    font_size: 12,
+    font_weight: 400,
+    font_weight_bold: 400,
+    terminal_line_height: 1,
+    terminal_cell_width: 1,
+    font_ligatures: false,
+  })
+
+  // Switching to Command Prompt syncs 13.3333px Lucida Console and 1.05 line height.
+  const cmdApplied = updateHerdrFonts(qbasicApplied.text, { face: 'Lucida Console', antialiasingMode: 'aliased' }, qbasicApplied.state, {
+    wtPointSize: 10,
+    themeSlug: 'command-prompt',
+  })
+  expect(JSON.parse(cmdApplied.text)).toMatchObject({
+    font: 'Lucida Console',
+    font_size: 13.3333,
+    font_weight: 400,
+    font_weight_bold: 400,
+    terminal_line_height: 1.05,
+    terminal_cell_width: 1,
+  })
+
+  // Switching to PowerShell (Consolas, cleartype) syncs 1.0 line height and 400 bold weight; Campbell syncs 1.03 line height and 600 bold weight.
+  const psApplied = updateHerdrFonts(cmdApplied.text, { face: 'Consolas', antialiasingMode: 'cleartype' }, cmdApplied.state, {
+    wtPointSize: 10,
+    themeSlug: 'powershell',
+  })
+  expect(JSON.parse(psApplied.text)).toMatchObject({
+    font: 'Consolas',
+    font_size: 13.3333,
+    font_weight: 400,
+    font_weight_bold: 400,
+    terminal_line_height: 1,
+    terminal_cell_width: 1,
+  })
+  const campbellApplied = updateHerdrFonts(psApplied.text, { face: 'Cascadia Mono', antialiasingMode: 'cleartype' }, psApplied.state, {
+    wtPointSize: 10,
+    themeSlug: 'campbell',
+  })
+  expect(JSON.parse(campbellApplied.text)).toMatchObject({
+    font: 'Cascadia Mono',
+    font_size: 13.3333,
+    font_weight: 400,
+    font_weight_bold: 600,
+    terminal_line_height: 1.03,
+    terminal_cell_width: 1,
+  })
+
+  // Manual terminal_line_height edit protects only line height as userOwned while font changes still apply.
+  const manualLh = JSON.stringify({ ...JSON.parse(campbellApplied.text), terminal_line_height: 1.5 }, null, 2) + '\n'
+  const afterManualLh = updateHerdrFonts(manualLh, qbasicSpec, campbellApplied.state, { wtPointSize: 10, themeSlug: 'qbasic' })
+  expect(afterManualLh.state.terminal_line_height?.userOwned).toBe(true)
+  expect(JSON.parse(afterManualLh.text)).toMatchObject({
+    font: 'BigBlueTermPlus Nerd Font Mono',
+    font_size: 12,
+    terminal_line_height: 1.5,
+  })
+
+  // Manual font edit marks font userOwned and restores Themmey-managed size/weights/cell_width while preserving manual terminal_line_height.
+  const manualSettings = JSON.stringify({ ...JSON.parse(afterManualLh.text), font: 'JetBrains Mono' }, null, 2) + '\n'
+  const afterManual = updateHerdrFonts(manualSettings, { face: 'Lucida Console', antialiasingMode: 'aliased' }, afterManualLh.state)
+  expect(afterManual.state.font?.userOwned).toBe(true)
+  expect(JSON.parse(afterManual.text)).toMatchObject({
+    font: 'JetBrains Mono',
+    font_size: 14,
+    font_weight: 200,
+    font_weight_bold: 600,
+    terminal_line_height: 1.5,
+    terminal_cell_width: 1.1,
+  })
+
+  // Full restore when leaving retro mode restores font_ligatures too, leaving manual terminal_line_height untouched.
+  const restored = updateHerdrFonts(afterManual.text, undefined, afterManual.state)
+  expect(JSON.parse(restored.text)).toMatchObject({
+    font: 'JetBrains Mono',
+    font_size: 14,
+    font_weight: 200,
+    font_weight_bold: 600,
+    terminal_line_height: 1.5,
+    terminal_cell_width: 1.1,
+    font_ligatures: true,
+  })
+
+  // WT multi-theme switch sequence (QBasic -> Command Prompt -> Windows 3.1 -> PowerShell -> Campbell -> non-Windows restore) + manual cellHeight protection
+  const wtThemes = THEMES.filter(t => t.windows)
+  const tQbasic = wtThemes.find(t => t.slug === 'qbasic')!
+  const tCmdPrompt = wtThemes.find(t => t.slug === 'command-prompt')!
+  const tWin31 = wtThemes.find(t => t.slug === 'windows-3-1')!
+  const tPowerShell = wtThemes.find(t => t.slug === 'powershell')!
+  const tCampbell = wtThemes.find(t => t.slug === 'campbell')!
+  const wtInit = JSON.stringify({
+    theme: 'dark',
+    profiles: {
+      list: [{
+        guid: '{11111111-1111-1111-1111-111111111111}',
+        cursorShape: 'vintage',
+        font: { face: 'JetBrains Mono', size: 10, weight: 'medium', cellHeight: '1.6' },
+        intenseTextStyle: 'all',
+      }],
+    },
+  })
+  const w1 = updateWtSettingsWithState(wtInit, toWtScheme(tQbasic), '{11111111-1111-1111-1111-111111111111}', {
+    theme: tQbasic,
+    windowsFont: true,
+    font: retroFontOf(tQbasic, { installed: new Set(['BigBlueTermPlus Nerd Font Mono']) }),
+  })
+  expect(JSON.parse(w1.text).profiles.list[0]).toMatchObject({
+    font: { face: 'BigBlueTermPlus Nerd Font Mono', size: 9, weight: 'normal', cellHeight: '1.0', cellWidth: '1.0ch' },
+    intenseTextStyle: 'none',
+    antialiasingMode: 'aliased',
+  })
+  const w2 = updateWtSettingsWithState(w1.text, toWtScheme(tCmdPrompt), '{11111111-1111-1111-1111-111111111111}', {
+    theme: tCmdPrompt,
+    windowsFont: true,
+    state: w1.state,
+  })
+  expect(JSON.parse(w2.text).profiles.list[0].font).toEqual({
+    face: 'Lucida Console', size: 10, weight: 'normal', cellHeight: '1.05', cellWidth: '1.0ch',
+  })
+  const w3 = updateWtSettingsWithState(w2.text, toWtScheme(tWin31), '{11111111-1111-1111-1111-111111111111}', {
+    theme: tWin31,
+    windowsFont: true,
+    state: w2.state,
+  })
+  expect(JSON.parse(w3.text).profiles.list[0].font.cellHeight).toBe('1.13')
+  const w4 = updateWtSettingsWithState(w3.text, toWtScheme(tPowerShell), '{11111111-1111-1111-1111-111111111111}', {
+    theme: tPowerShell,
+    windowsFont: true,
+    state: w3.state,
+  })
+  expect(JSON.parse(w4.text).profiles.list[0].font).toMatchObject({ face: 'Consolas', cellHeight: '1.17' })
+  const w5 = updateWtSettingsWithState(w4.text, toWtScheme(tCampbell), '{11111111-1111-1111-1111-111111111111}', {
+    theme: tCampbell,
+    windowsFont: true,
+    state: w4.state,
+  })
+  const w5Json = JSON.parse(w5.text)
+  expect(w5Json.profiles.list[0].font).toMatchObject({ face: 'Cascadia Mono', size: 10, weight: 'normal', cellHeight: '1.2', cellWidth: '1.0ch' })
+  expect(w5Json.profiles.list[0].intenseTextStyle).toBe('all')
+  // Manual cellHeight edit in WT stays protected when switching themes and restoring
+  w5Json.profiles.list[0].font.cellHeight = '1.45'
+  const w6 = updateWtSettingsWithState(JSON.stringify(w5Json), toWtScheme(tQbasic), '{11111111-1111-1111-1111-111111111111}', {
+    theme: tQbasic,
+    windowsFont: true,
+    font: retroFontOf(tQbasic, { installed: new Set(['BigBlueTermPlus Nerd Font Mono']) }),
+    state: w5.state,
+  })
+  expect(w6.state.profiles?.['{11111111-1111-1111-1111-111111111111}']?.cellHeight?.userOwned).toBe(true)
+  expect(JSON.parse(w6.text).profiles.list[0].font).toMatchObject({ face: 'BigBlueTermPlus Nerd Font Mono', size: 9, cellHeight: '1.45' })
+  const wRestored = updateWtSettingsWithState(w6.text, toWtScheme(fallback), '{11111111-1111-1111-1111-111111111111}', {
+    theme: fallback,
+    windowsFont: false,
+    state: w6.state,
+  })
+  expect(JSON.parse(wRestored.text).profiles.list[0].font).toEqual({ face: 'JetBrains Mono', size: 10, weight: 'medium', cellHeight: '1.45' })
+
+  // Manual font.size = 17 and intenseTextStyle = "bright" edited on QBasic survive hops through Command Prompt & Campbell and stay protected back on QBasic!
+  const qInit = JSON.stringify({
+    theme: 'dark',
+    profiles: { list: [{ guid: '{11111111-1111-1111-1111-111111111111}', font: { face: 'JetBrains Mono', size: 10 } }] },
+  })
+  const q1 = updateWtSettingsWithState(qInit, toWtScheme(tQbasic), '{11111111-1111-1111-1111-111111111111}', {
+    theme: tQbasic,
+    windowsFont: true,
+    font: retroFontOf(tQbasic, { installed: new Set(['BigBlueTermPlus Nerd Font Mono']) }),
+  })
+  const q1Json = JSON.parse(q1.text)
+  q1Json.profiles.list[0].font.size = 17
+  q1Json.profiles.list[0].intenseTextStyle = 'bright'
+  const qToCmd = updateWtSettingsWithState(JSON.stringify(q1Json), toWtScheme(tCmdPrompt), '{11111111-1111-1111-1111-111111111111}', {
+    theme: tCmdPrompt,
+    windowsFont: true,
+    state: q1.state,
+  })
+  const qToCamp = updateWtSettingsWithState(qToCmd.text, toWtScheme(tCampbell), '{11111111-1111-1111-1111-111111111111}', {
+    theme: tCampbell,
+    windowsFont: true,
+    state: qToCmd.state,
+  })
+  const qBack = updateWtSettingsWithState(qToCamp.text, toWtScheme(tQbasic), '{11111111-1111-1111-1111-111111111111}', {
+    theme: tQbasic,
+    windowsFont: true,
+    font: retroFontOf(tQbasic, { installed: new Set(['BigBlueTermPlus Nerd Font Mono']) }),
+    state: qToCamp.state,
+  })
+  const qBackJson = JSON.parse(qBack.text)
+  expect(qBackJson.profiles.list[0].font.size).toBe(17)
+  expect(qBackJson.profiles.list[0].intenseTextStyle).toBe('bright')
+  const qExit = updateWtSettingsWithState(qBack.text, toWtScheme(fallback), '{11111111-1111-1111-1111-111111111111}', {
+    theme: fallback,
+    windowsFont: false,
+    state: qBack.state,
+  })
+  expect(qExit.state).toEqual({})
+  expect(JSON.parse(qExit.text).profiles.list[0].font.size).toBe(17)
+  expect(JSON.parse(qExit.text).profiles.list[0].intenseTextStyle).toBe('bright')
+
+  // Original "font": {} and explicit null fields round-trip identically on restore
+  for (const initFont of [{}, { cellHeight: null, weight: null }]) {
+    const emptyWt = JSON.stringify({
+      theme: 'dark',
+      profiles: { list: [{ guid: '{11111111-1111-1111-1111-111111111111}', font: initFont }] },
+    })
+    const emptyApplied = updateWtSettingsWithState(emptyWt, toWtScheme(tQbasic), '{11111111-1111-1111-1111-111111111111}', {
+      theme: tQbasic,
+      windowsFont: true,
+      font: retroFontOf(tQbasic, { installed: new Set(['BigBlueTermPlus Nerd Font Mono']) }),
+    })
+    const emptyRestored = updateWtSettingsWithState(emptyApplied.text, toWtScheme(fallback), '{11111111-1111-1111-1111-111111111111}', {
+      theme: fallback,
+      windowsFont: false,
+      state: emptyApplied.state,
+    })
+    expect(JSON.parse(emptyRestored.text).profiles.list[0].font).toEqual(initFont)
+  }
+
+  // Legacy flat fontSize: 17 (with defaults.font.size = 11 and no profile.font) is preserved into scalable Command Prompt and cleanly deleted on exit
+  const flatWt = JSON.stringify({
+    theme: 'dark',
+    profiles: {
+      defaults: { font: { size: 11 } },
+      list: [{ guid: '{11111111-1111-1111-1111-111111111111}', fontSize: 17 }],
+    },
+  })
+  expect(extractWtActiveFontSize(flatWt, '{11111111-1111-1111-1111-111111111111}')).toBe(17)
+  const flatQ = updateWtSettingsWithState(flatWt, toWtScheme(tQbasic), '{11111111-1111-1111-1111-111111111111}', {
+    theme: tQbasic,
+    windowsFont: true,
+    font: retroFontOf(tQbasic, { installed: new Set(['BigBlueTermPlus Nerd Font Mono']) }),
+  })
+  expect(extractWtActiveFontSize(flatQ.text, '{11111111-1111-1111-1111-111111111111}', flatQ.state)).toBe(17)
+  const flatCmd = updateWtSettingsWithState(flatQ.text, toWtScheme(tCmdPrompt), '{11111111-1111-1111-1111-111111111111}', {
+    theme: tCmdPrompt,
+    windowsFont: true,
+    state: flatQ.state,
+  })
+  expect(JSON.parse(flatCmd.text).profiles.list[0].font.size).toBe(17)
+  const flatRestored = updateWtSettingsWithState(flatCmd.text, toWtScheme(fallback), '{11111111-1111-1111-1111-111111111111}', {
+    theme: fallback,
+    windowsFont: false,
+    state: flatCmd.state,
+  })
+  expect(JSON.parse(flatRestored.text).profiles.list[0].font).toBeUndefined()
+  expect(JSON.parse(flatRestored.text).profiles.list[0].fontSize).toBe(17)
+
+  // Interrupted switch (mergeRestoring staging QBasic -> Command Prompt without writing WT) recovers Lucida Console and 1.05 on retry instead of marking BigBlueTermPlus userOwned
+  const intCmd = updateWtSettingsWithState(q1.text, toWtScheme(tCmdPrompt), '{11111111-1111-1111-1111-111111111111}', {
+    theme: tCmdPrompt,
+    windowsFont: true,
+    state: q1.state,
+  })
+  const intStaged = mergeRestoring(q1.state, intCmd.state)!
+  const intRetry = updateWtSettingsWithState(q1.text, toWtScheme(tCmdPrompt), '{11111111-1111-1111-1111-111111111111}', {
+    theme: tCmdPrompt,
+    windowsFont: true,
+    state: intStaged,
+  })
+  expect(intRetry.state.profiles?.['{11111111-1111-1111-1111-111111111111}']?.fontFace?.userOwned).toBeUndefined()
+  expect(JSON.parse(intRetry.text).profiles.list[0].font).toEqual({
+    face: 'Lucida Console', size: 10, weight: 'normal', cellHeight: '1.05', cellWidth: '1.0ch',
+  })
+  const intExit = updateWtSettingsWithState(intRetry.text, toWtScheme(fallback), '{11111111-1111-1111-1111-111111111111}', {
+    theme: fallback,
+    windowsFont: false,
+    state: intRetry.state,
+  })
+  expect(JSON.parse(intExit.text).profiles.list[0].font).toEqual({ face: 'JetBrains Mono', size: 10 })
+
+  // Twice-interrupted switch (QBasic -> Command Prompt staged & crashed twice before WT write) still recovers Lucida Console cleanly on retry #2
+  const intDoubleStaged = mergeRestoring(intStaged, intRetry.state)!
+  const intRetry2 = updateWtSettingsWithState(q1.text, toWtScheme(tCmdPrompt), '{11111111-1111-1111-1111-111111111111}', {
+    theme: tCmdPrompt,
+    windowsFont: true,
+    state: intDoubleStaged,
+  })
+  expect(intRetry2.state.profiles?.['{11111111-1111-1111-1111-111111111111}']?.fontFace?.userOwned).toBeUndefined()
+  expect(JSON.parse(intRetry2.text).profiles.list[0].font.face).toBe('Lucida Console')
+
+  // Mixed interruption: QBasic -> Command Prompt writes WT Lucida Console while journal keeps intStaged -> PowerShell stages without WT write -> retry PowerShell switches cleanly without userOwned
+  const mixedPsAttempt = updateWtSettingsWithState(intCmd.text, toWtScheme(tPowerShell), '{11111111-1111-1111-1111-111111111111}', {
+    theme: tPowerShell,
+    windowsFont: true,
+    state: intStaged,
+  })
+  const mixedPsStaged = mergeRestoring(intStaged, mixedPsAttempt.state)!
+  expect(mixedPsStaged.profiles?.['{11111111-1111-1111-1111-111111111111}']?.fontFace?.previousApplied).toBe('Lucida Console')
+  const mixedPsRetry = updateWtSettingsWithState(intCmd.text, toWtScheme(tPowerShell), '{11111111-1111-1111-1111-111111111111}', {
+    theme: tPowerShell,
+    windowsFont: true,
+    state: mixedPsStaged,
+  })
+  expect(mixedPsRetry.state.profiles?.['{11111111-1111-1111-1111-111111111111}']?.fontFace?.userOwned).toBeUndefined()
+  expect(JSON.parse(mixedPsRetry.text).profiles.list[0].font.face).toBe('Consolas')
+  const mixedExit = updateWtSettingsWithState(mixedPsRetry.text, toWtScheme(fallback), '{11111111-1111-1111-1111-111111111111}', {
+    theme: fallback,
+    windowsFont: false,
+    state: mixedPsRetry.state,
+  })
+  expect(JSON.parse(mixedExit.text).profiles.list[0].font).toEqual({ face: 'JetBrains Mono', size: 10 })
+
+  // First apply interrupted after staging preState and before WT write (including twice-interrupted retry!) still applies QBasic cleanly without marking JetBrains Mono userOwned
+  const firstStaged = mergeRestoring(undefined, q1.state)!
+  const firstRetry1 = updateWtSettingsWithState(qInit, toWtScheme(tQbasic), '{11111111-1111-1111-1111-111111111111}', {
+    theme: tQbasic,
+    windowsFont: true,
+    font: retroFontOf(tQbasic, { installed: new Set(['BigBlueTermPlus Nerd Font Mono']) }),
+    state: firstStaged,
+  })
+  expect(firstRetry1.state.profiles?.['{11111111-1111-1111-1111-111111111111}']?.fontFace?.userOwned).toBeUndefined()
+  expect(JSON.parse(firstRetry1.text).profiles.list[0].font.face).toBe('BigBlueTermPlus Nerd Font Mono')
+  const firstDoubleStaged = mergeRestoring(firstStaged, firstRetry1.state)!
+  const firstRetry2 = updateWtSettingsWithState(qInit, toWtScheme(tQbasic), '{11111111-1111-1111-1111-111111111111}', {
+    theme: tQbasic,
+    windowsFont: true,
+    font: retroFontOf(tQbasic, { installed: new Set(['BigBlueTermPlus Nerd Font Mono']) }),
+    state: firstDoubleStaged,
+  })
+  expect(JSON.parse(firstRetry2.text).profiles.list[0].font.face).toBe('BigBlueTermPlus Nerd Font Mono')
+
+  // Legacy Pass-1 journal missing `hadFontObject` on flat fontSize: 17 reads 17pt over 11pt defaults and deletes generated `font` on exit
+  const pass1Wt = JSON.stringify({
+    theme: 'dark',
+    profiles: {
+      defaults: { font: { size: 11 } },
+      list: [{ guid: '{11111111-1111-1111-1111-111111111111}', fontSize: 17, font: { face: 'Lucida Console' } }],
+    },
+  })
+  const pass1State = {
+    profiles: {
+      '{11111111-1111-1111-1111-111111111111}': { fontFace: { hadKey: false, applied: 'Lucida Console' } },
+    },
+  }
+  expect(extractWtActiveFontSize(pass1Wt, '{11111111-1111-1111-1111-111111111111}', pass1State)).toBe(17)
+  const pass1Exit = updateWtSettingsWithState(pass1Wt, toWtScheme(fallback), '{11111111-1111-1111-1111-111111111111}', {
+    theme: fallback,
+    windowsFont: false,
+    state: pass1State,
+  })
+  expect(JSON.parse(pass1Exit.text).profiles.list[0].font).toBeUndefined()
+  expect(JSON.parse(pass1Exit.text).profiles.list[0].fontSize).toBe(17)
+
+  // updateHerdrRender creates, updates while preserving user keys like scope, and restores cleanly.
+  const r1 = updateHerdrRender(undefined, { antialiasingMode: 'aliased', font: 'Lucida Console' })
+  expect(JSON.parse(r1.text!)).toEqual({ antialiasingMode: 'aliased', font: 'Lucida Console' })
+  const withScope = JSON.stringify({ ...JSON.parse(r1.text!), scope: 'all' }, null, 2) + '\n'
+  const r2 = updateHerdrRender(withScope, { antialiasingMode: 'grayscale', font: '3270 Nerd Font Mono' }, {
+    antialiasingMode: r1.antialiasingMode,
+    renderFont: r1.renderFont,
+  })
+  expect(JSON.parse(r2.text!)).toEqual({ antialiasingMode: 'grayscale', font: '3270 Nerd Font Mono', scope: 'all' })
+  const r3 = updateHerdrRender(r2.text, undefined, { antialiasingMode: r2.antialiasingMode, renderFont: r2.renderFont })
+  expect(JSON.parse(r3.text!)).toEqual({ antialiasingMode: 'cleartype', scope: 'all' })
+  expect(r3.antialiasingMode).toBeUndefined()
+  expect(r3.renderFont).toBeUndefined()
+
+  // Pre-existing render.json font filter + mode are both snapshotted and restored, and manual filter edits are preserved.
+  const preRender = JSON.stringify({ antialiasingMode: 'grayscale', font: 'Consolas', scope: 'font' }, null, 2) + '\n'
+  const rPre1 = updateHerdrRender(preRender, { antialiasingMode: 'aliased', font: 'Lucida Console' })
+  expect(JSON.parse(rPre1.text!)).toEqual({ antialiasingMode: 'aliased', font: 'Lucida Console', scope: 'font' })
+  const rPreRestored = updateHerdrRender(rPre1.text, undefined, {
+    antialiasingMode: rPre1.antialiasingMode,
+    renderFont: rPre1.renderFont,
+  })
+  expect(JSON.parse(rPreRestored.text!)).toEqual({ antialiasingMode: 'grayscale', font: 'Consolas', scope: 'font' })
+
+  const manualFilter = JSON.stringify({ antialiasingMode: 'aliased', font: 'Lucida Console, Consolas' }, null, 2) + '\n'
+  const rManual = updateHerdrRender(manualFilter, { antialiasingMode: 'grayscale', font: '3270 Nerd Font Mono' }, {
+    antialiasingMode: r1.antialiasingMode,
+    renderFont: r1.renderFont,
+  })
+  expect(rManual.renderFont?.userOwned).toBe(true)
+  expect(JSON.parse(rManual.text!)).toEqual({ antialiasingMode: 'grayscale', font: 'Lucida Console, Consolas' })
+
+  // Cleartype Windows theme -> --no-font strips Themmey's render.json font filter cleanly.
+  const rCt = updateHerdrRender(undefined, { antialiasingMode: 'cleartype', font: 'Consolas' })
+  const rCtOff = updateHerdrRender(rCt.text, undefined, { antialiasingMode: rCt.antialiasingMode, renderFont: rCt.renderFont })
+  expect(JSON.parse(rCtOff.text!)).toEqual({ antialiasingMode: 'cleartype' })
+
+  // fontUserOwned releases render.json antialiasingMode and font back to original.
+  const r4 = updateHerdrRender(r2.text, { antialiasingMode: 'aliased', font: 'Consolas' }, {
+    antialiasingMode: r2.antialiasingMode,
+    renderFont: r2.renderFont,
+  }, true)
+  expect(JSON.parse(r4.text!)).toEqual({ antialiasingMode: 'cleartype', scope: 'all' })
+
+  // Legacy state without renderFont infers applied font cleanly: preserves manual edit on restore, removes Themmey's font on reapply -> restore.
+  const legacyRenderState = {
+    font: { hadKey: true, original: 'Geist', applied: 'Lucida Console' },
+    antialiasingMode: { hadKey: false, applied: 'aliased' },
+  }
+  const legacyManualEdit = JSON.stringify({ antialiasingMode: 'aliased', font: 'Custom Filter' }, null, 2) + '\n'
+  const legacyManualOff = updateHerdrRender(legacyManualEdit, undefined, legacyRenderState)
+  expect(JSON.parse(legacyManualOff.text!)).toEqual({ antialiasingMode: 'cleartype', font: 'Custom Filter' })
+
+  const legacyClean = JSON.stringify({ antialiasingMode: 'aliased', font: 'Lucida Console' }, null, 2) + '\n'
+  const legacyReapply = updateHerdrRender(legacyClean, { antialiasingMode: 'cleartype', font: 'Consolas' }, legacyRenderState)
+  expect(JSON.parse(legacyReapply.text!)).toEqual({ antialiasingMode: 'cleartype', font: 'Consolas' })
+  const legacyReapplyOff = updateHerdrRender(legacyReapply.text, undefined, {
+    antialiasingMode: legacyReapply.antialiasingMode,
+    renderFont: legacyReapply.renderFont,
+  })
+  expect(JSON.parse(legacyReapplyOff.text!)).toEqual({ antialiasingMode: 'cleartype' })
+
+  // Crash recovery: if post-restore journal save failed (restoring:true, !hadKey) after writing cleartype, next aliased apply recovers instead of marking userOwned.
+  const crashedRestore = updateHerdrRender(
+    JSON.stringify({ antialiasingMode: 'cleartype' }, null, 2) + '\n',
+    { antialiasingMode: 'aliased', font: 'Lucida Console' },
+    {
+      antialiasingMode: { hadKey: false, applied: 'aliased', restoring: true },
+      renderFont: { hadKey: false, applied: 'Lucida Console', restoring: true },
+    },
+  )
+  expect(crashedRestore.antialiasingMode?.userOwned).toBeUndefined()
+  expect(JSON.parse(crashedRestore.text!)).toEqual({ antialiasingMode: 'aliased', font: 'Lucida Console' })
 })
