@@ -34,14 +34,19 @@ import {
   toOrcaRequest,
   toWarpTheme,
   toWtScheme,
+  RETRO_FONT_FILES,
+  extractWtActiveFontSize,
   retroFontOf,
+  retroFontProbesFor,
   updateAlacrittyConfig,
   updateClaudeSettings,
   updateGhosttyConfig,
   updateHerdrFonts,
+  updateHerdrRender,
   updateHerdrSettings,
   updateHerdrTuiConfig,
   updateKittyConfig,
+  updateOrcaSettings,
   updateStatusLineTheme,
   updateAgySettings,
   updateVscodeSettingsWithState,
@@ -49,9 +54,11 @@ import {
   updateWarpFont,
   updateWarpSettings,
   updateWtSettingsWithState,
+  wtMatchesProfileId,
+  toOrcaAppearanceSnapshot,
   warpThemeName,
 } from './theme'
-import type { HerdrRetroState, RetroSlot, RetroState, WarpRetroState, WtRetroState } from './theme'
+import type { HerdrRetroState, OrcaRenderRetroState, OrcaRetroState, RetroFontSpec, RetroPlatform, RetroSlot, RetroState, WarpRetroState, WtRetroState } from './theme'
 import { cardLabel, cardRows, galleryLayout, moveIn, moveKeys, nextTab, tabs, themesIn, toggleFavorite } from './gallery'
 import type { MoveKey, Tab } from './gallery'
 import { splitBoxes, splitReply } from './labels'
@@ -543,10 +550,12 @@ export const FLIP_QUESTION = 'Other open Claude Code windows keep their old colo
 export const FLIP_YES = 'Change the terminals'
 export const FLIP_NO = 'Only this Claude Code'
 
-type RetroSlotGroup = 'wt' | 'herdr' | 'warp' | 'vscode'
+type RetroSlotGroup = 'wt' | 'herdr' | 'orca' | 'orcaRender' | 'warp' | 'vscode'
 type RetroSlotMap = {
   wt: WtRetroState
   herdr: HerdrRetroState
+  orca: OrcaRetroState
+  orcaRender: OrcaRenderRetroState
   warp: WarpRetroState
   vscode: RetroSlot<string>
 }
@@ -576,11 +585,120 @@ function setRetroSlot<K extends RetroSlotGroup>(
   return next
 }
 
-/** Serializes read-modify-write access to `retro-state.json` across parallel app syncs and overlapping applies. */
+const RETRO_LOCK_TTL_MS = 10_000
+const RETRO_LOCK_POLL_MS = 25
+const RETRO_LOCK_MAX_ATTEMPTS = 440
+let retroLockSeq = 0
+
+type RetroLock = { owner: string; at: number }
+
+const isRetroLock = (v: unknown): v is RetroLock =>
+  Boolean(
+    v &&
+    typeof v === 'object' &&
+    typeof (v as RetroLock).owner === 'string' &&
+    typeof (v as RetroLock).at === 'number' &&
+    Number.isFinite((v as RetroLock).at),
+  )
+
+async function acquireRetroLock($: EngineInterface): Promise<{
+  refresh: () => Promise<void>
+  assertHeld: () => Promise<void>
+  release: () => Promise<void>
+}> {
+  const token = `${Date.now()}-${++retroLockSeq}-${Math.random().toString(36).slice(2, 10)}`
+  let readErrors = 0
+  let writeErrors = 0
+  let seenVersion = -1
+  let sameVersionSleeps = 0
+
+  for (let attempt = 0; attempt < RETRO_LOCK_MAX_ATTEMPTS; attempt++) {
+    let held: { value: unknown; version: number }
+    try {
+      held = await $.store.get('retroLock', { isVersioned: true })
+      readErrors = 0
+    } catch {
+      if (++readErrors >= 3) {
+        throw new Error('retroLock store unavailable')
+      }
+      try {
+        await $.clock.sleep(RETRO_LOCK_POLL_MS)
+      } catch {
+        throw new Error('retroLock sleep interrupted')
+      }
+      continue
+    }
+
+    const now = Date.now()
+    if (held.version !== seenVersion) {
+      seenVersion = held.version
+      sameVersionSleeps = 0
+    }
+    const active =
+      isRetroLock(held.value) &&
+      held.value.owner !== token &&
+      held.value.at <= now + 1_000 &&
+      now - held.value.at < RETRO_LOCK_TTL_MS &&
+      sameVersionSleeps * RETRO_LOCK_POLL_MS < RETRO_LOCK_TTL_MS
+
+    if (!active) {
+      try {
+        const claim = await $.store.set('retroLock', { owner: token, at: now }, { ifVersion: held.version })
+        writeErrors = 0
+        if (claim.isSet) {
+          const assertHeld = async () => {
+            const cur = await $.store.get('retroLock', { isVersioned: true })
+            if (!isRetroLock(cur.value) || cur.value.owner !== token) {
+              throw new Error('retroLock lease lost')
+            }
+            const refreshed = await $.store.set('retroLock', { owner: token, at: Date.now() }, { ifVersion: cur.version })
+            if (!refreshed.isSet) {
+              throw new Error('retroLock lease lost')
+            }
+          }
+          return {
+            refresh: async () => {
+              try {
+                const cur = await $.store.get('retroLock', { isVersioned: true })
+                if (isRetroLock(cur.value) && cur.value.owner === token) {
+                  await $.store.set('retroLock', { owner: token, at: Date.now() }, { ifVersion: cur.version })
+                }
+              } catch {}
+            },
+            assertHeld,
+            release: async () => {
+              try {
+                const cur = await $.store.get('retroLock', { isVersioned: true })
+                if (isRetroLock(cur.value) && cur.value.owner === token) {
+                  await $.store.set('retroLock', null, { ifVersion: cur.version })
+                }
+              } catch {}
+            },
+          }
+        }
+        continue
+      } catch {
+        if (++writeErrors >= 3) {
+          throw new Error('retroLock claim failed')
+        }
+      }
+    }
+
+    try {
+      await $.clock.sleep(RETRO_LOCK_POLL_MS)
+      sameVersionSleeps++
+    } catch {
+      throw new Error('retroLock sleep interrupted')
+    }
+  }
+  throw new Error('retroLock busy')
+}
+
+/** Serializes read-modify-write access to `retro-state.json` across parallel app syncs, overlapping applies, and concurrent sessions. */
 async function withRetroState<T>(
   $: EngineInterface,
   retroPath: string,
-  fn: (ctx: { state: RetroState; save: (next: RetroState) => Promise<void> }) => Promise<T>,
+  fn: (ctx: { state: RetroState; save: (next: RetroState) => Promise<void>; assertHeld: () => Promise<void> }) => Promise<T>,
 ): Promise<T> {
   let resolveOut!: (v: T) => void
   let rejectOut!: (e: unknown) => void
@@ -589,7 +707,11 @@ async function withRetroState<T>(
     rejectOut = rej
   })
   retroChain = retroChain.then(async () => {
+    let lock: { refresh: () => Promise<void>; assertHeld: () => Promise<void>; release: () => Promise<void> } | undefined
+    let result!: T
+    let hasResult = false
     try {
+      lock = await acquireRetroLock($)
       const raw = await readOr($, retroPath)
       let state: RetroState = {}
       if (raw) {
@@ -601,15 +723,25 @@ async function withRetroState<T>(
         }
       }
       let wrote = raw !== undefined
+      const assertHeld = async () => {
+        await lock?.assertHeld()
+      }
       const save = async (next: RetroState) => {
         if (Object.keys(next).length === 0 && !wrote) return
+        await assertHeld()
         await $.fs.write(retroPath, JSON.stringify(next, null, 2) + '\n')
         wrote = true
       }
-      resolveOut(await fn({ state, save }))
+      result = await fn({ state, save, assertHeld })
+      hasResult = true
     } catch (error) {
+      await lock?.release()
+      lock = undefined
       rejectOut(error)
+    } finally {
+      await lock?.release()
     }
+    if (hasResult) resolveOut(result)
   })
   return out
 }
@@ -644,6 +776,117 @@ async function applyOutsideAsked(
   return { ...res, didRun: true }
 }
 
+const LINUX_FC_TTL_MS = 10_000
+const linuxFcCache = new Map<string, { families: Set<string>; at: number }>()
+let linuxFcSeq = 0
+
+async function queryLinuxFontFamilies($: EngineInterface, cacheKey: string, fresh = false): Promise<Set<string>> {
+  const cached = linuxFcCache.get(cacheKey)
+  if (!fresh && cached && Date.now() - cached.at < LINUX_FC_TTL_MS) return cached.families
+  const seq = ++linuxFcSeq
+  const families = new Set<string>()
+  try {
+    const ran = await $.process.run(['fc-list', '--format=%{family}\n'], { timeoutMs: 600 })
+    if (ran.exitCode === 0 && !ran.isStdoutTruncated && !ran.isStderrTruncated && ran.stdout) {
+      for (const line of ran.stdout.split(/\r?\n/)) {
+        for (const part of line.split(',')) {
+          const trimmed = part.trim()
+          if (trimmed) families.add(trimmed)
+        }
+      }
+      if (seq === linuxFcSeq) {
+        if (linuxFcCache.size >= 8) linuxFcCache.clear()
+        linuxFcCache.set(cacheKey, { families, at: Date.now() })
+      }
+    }
+  } catch {
+    // fc-list is optional; fall back to direct file probes and stock DejaVu Sans Mono without caching failures.
+  }
+  return families
+}
+
+/** Detects the host platform and installed optional retro TrueType fonts for a `windows: true` theme. */
+async function detectRetroFont(
+  $: EngineInterface,
+  theme: Theme,
+  dirs: { root: string; local: string; appData: string; xdgData: string; appSupport: string },
+  fresh = false,
+): Promise<RetroFontSpec> {
+  const safeExists = async (path: string) => {
+    try {
+      return await $.fs.exists(path)
+    } catch {
+      return false
+    }
+  }
+  const platform: RetroPlatform = dirs.appData || dirs.local
+    ? 'windows'
+    : await safeExists(dirs.appSupport)
+      ? 'macos'
+      : 'linux'
+
+  let fontDirs: string[]
+  if (platform === 'windows') {
+    const sysRoot = fsPath((await $.env.get('SystemRoot')) || (await $.env.get('SYSTEMROOT')) || (await $.env.get('WINDIR')) || '')
+    const drive = /^[a-zA-Z]:/.exec(dirs.local || dirs.appData || dirs.root)?.[0] ?? 'C:'
+    const winRoot = sysRoot || `${drive}/Windows`
+    fontDirs = [`${winRoot}/Fonts`, ...(dirs.local ? [`${dirs.local}/Microsoft/Windows/Fonts`] : [])]
+  } else if (platform === 'macos') {
+    fontDirs = [`${dirs.root}/Library/Fonts`, '/Library/Fonts', '/System/Library/Fonts', '/System/Library/Fonts/Supplemental']
+  } else {
+    fontDirs = [
+      `${dirs.xdgData}/fonts`,
+      `${dirs.xdgData}/fonts/truetype`,
+      `${dirs.xdgData}/fonts/TTF`,
+      `${dirs.xdgData}/fonts/NerdFonts`,
+      `${dirs.root}/.fonts`,
+      `${dirs.root}/.fonts/truetype`,
+      `${dirs.root}/.fonts/NerdFonts`,
+      '/usr/local/share/fonts',
+      '/usr/share/fonts/truetype',
+      '/usr/share/fonts/TTF',
+      '/usr/share/fonts/truetype/cascadia-code',
+      '/usr/share/fonts/CascadiaCode',
+      '/usr/share/fonts/truetype/msttcorefonts',
+      '/usr/share/fonts/truetype/liberation',
+      '/usr/share/fonts/truetype/liberation2',
+      '/usr/share/fonts/liberation-mono-fonts',
+    ]
+  }
+
+  const probes = retroFontProbesFor(theme.slug, platform)
+  const installed = new Set<string>()
+  await Promise.all(
+    probes.map(async face => {
+      const files = RETRO_FONT_FILES[face] ?? []
+      for (const dir of fontDirs) {
+        for (const file of files) {
+          if (await safeExists(`${dir}/${file}`)) {
+            installed.add(face)
+            return
+          }
+        }
+      }
+    }),
+  )
+
+  if (platform === 'linux' && probes.length > 0 && !installed.has(probes[0]!)) {
+    const fcFamilies = await queryLinuxFontFamilies($, `${dirs.root}|${dirs.xdgData}`, fresh)
+    for (const face of probes) {
+      if (fcFamilies.has(face)) installed.add(face)
+    }
+  }
+
+  let hasSystemCascadia: boolean | undefined
+  if (platform === 'windows' && theme.slug === 'campbell') {
+    const winFonts = fontDirs[0]!
+    if (await safeExists(`${winFonts}/consola.ttf`)) {
+      hasSystemCascadia = installed.has('Cascadia Mono')
+    }
+  }
+  return retroFontOf(theme, { platform, installed, hasSystemCascadia })
+}
+
 /**
  * What Claude Code's own theme setting does not reach: every terminal and editor, the accent file and the status
  * lines. No two apps share a file, so the apps are written together: a pick costs the time of the slowest one, not
@@ -664,7 +907,9 @@ async function applyOutside(
   const appSupport = `${root}/Library/Application Support`
 
   const windowsFont = winFontAtApply ?? ((await $.store.get('windowsFont')) === true)
-  const wantRetroFont = theme.windows && windowsFont ? retroFontOf(theme) : undefined
+  const wantRetroFont = theme.windows && windowsFont
+    ? await detectRetroFont($, theme, { root, local, appData, xdgData, appSupport }, wait)
+    : undefined
   const retroPath = `${root}/.claude/themmey/retro-state.json`
   let fontDegraded = false
   let restoreFailed = false
@@ -696,7 +941,7 @@ async function applyOutside(
     fallbackText: string
     slotChanged: boolean
     nextSlot: RetroSlotMap[RetroSlotGroup] | undefined
-    writeApp: (text: string) => Promise<void>
+    writeApp: (text: string, degraded?: boolean) => Promise<void>
     onSuccess?: () => void
     onError?: (err: unknown) => void
   }
@@ -705,18 +950,51 @@ async function applyOutside(
     if (!slot) return false
     if (group === 'wt') {
       const wtSlot = slot as WtRetroState
-      return Object.values(wtSlot.profiles ?? {}).some(p => Boolean(p.fontFace || p.antialiasingMode))
+      return Object.values(wtSlot.profiles ?? {}).some(p =>
+        Boolean(p.fontFace || p.fontSize || p.fontWeight || p.cellHeight || p.cellWidth || p.intenseTextStyle || p.antialiasingMode),
+      )
+    }
+    if (group === 'orca') {
+      const orcaSlot = slot as OrcaRetroState
+      return Boolean(
+        orcaSlot.terminalFontFamily ||
+          orcaSlot.terminalFontSize ||
+          orcaSlot.terminalFontWeight ||
+          orcaSlot.terminalFontWeightBold ||
+          orcaSlot.terminalLineHeight ||
+          orcaSlot.terminalLigatures ||
+          orcaSlot.codeFontSmoothing,
+      )
+    }
+    if (group === 'orcaRender') {
+      const renderSlot = slot as OrcaRenderRetroState
+      return Boolean(renderSlot.antialiasingMode || renderSlot.renderFont)
     }
     return true
   }
 
-  // Run all retro-capable app syncs (WT, VS Code IDEs, Warp, Herdr) under a single journal lock so reads, pre-save, writes, and rollbacks stay serialized against overlapping apply/follow calls.
+  let resolveOrcaGate!: (offlineSynced: boolean) => void
+  const orcaGate = new Promise<boolean>(resolve => {
+    resolveOrcaGate = resolve
+  })
+
+  // Run all retro-capable app syncs (WT, VS Code IDEs, Warp, Herdr, Orca) under a single journal lock so reads, pre-save, writes, and rollbacks stay serialized against overlapping apply/follow calls.
   const retroApps = async (notes: Notes) => {
-    await withRetroState($, retroPath, async ({ state, save }) => {
-      const plans: RetroPlan[] = []
-      let wtFound = false
-      let wtWritten = false
-      let wtProfileId: string | undefined
+    let orcaOfflineDone = false
+    try {
+      await withRetroState($, retroPath, async ({ state, save, assertHeld }) => {
+        const plans: RetroPlan[] = []
+        const safeExists = async (path: string) => {
+          try {
+            return await $.fs.exists(path)
+          } catch {
+            return false
+          }
+        }
+        let wtFound = false
+        let wtWritten = false
+        let wtProfileId: string | undefined
+        let wtPointSize: number | undefined
 
       const addPlan = <K extends RetroSlotGroup>(
         group: K,
@@ -725,7 +1003,7 @@ async function applyOutside(
         applying: boolean,
         oldText: string | undefined,
         compute: (text: string | undefined, prev: RetroSlotMap[K] | undefined, useRetro: boolean) => { text: string; slot?: RetroSlotMap[K] },
-        writeApp: (text: string) => Promise<void>,
+        writeApp: (text: string, degraded?: boolean) => Promise<void>,
         onSuccess?: () => void,
         onError?: (err: unknown) => void,
       ) => {
@@ -751,11 +1029,16 @@ async function applyOutside(
 
       const planWt = async () => {
         wtProfileId = await $.env.get('WT_PROFILE_ID')
-        await allDone((local ? WT_SETTINGS : []).map(async candidate => {
+        const wtPointSizes: Array<{ size: number | undefined; exact: boolean } | undefined> = []
+        await allDone((local ? WT_SETTINGS : []).map(async (candidate, idx) => {
           const wtPath = `${local}/${candidate}`
           const wtText = await readOr($, wtPath)
           if (wtText === undefined) return
           wtFound = true
+          wtPointSizes[idx] = {
+            size: extractWtActiveFontSize(wtText, wtProfileId, state.wt?.[wtPath]),
+            exact: wtMatchesProfileId(wtText, wtProfileId),
+          }
           try {
             addPlan(
               'wt',
@@ -768,7 +1051,7 @@ async function applyOutside(
                   text!,
                   toWtScheme(theme),
                   wtProfileId,
-                  useRetro ? { theme, windowsFont, state: prev } : prev ? { state: prev } : undefined,
+                  useRetro ? { theme, windowsFont, font: wantRetroFont, state: prev } : prev ? { state: prev } : undefined,
                 )
                 return { text: updated.text, slot: updated.state }
               },
@@ -783,6 +1066,8 @@ async function applyOutside(
             notes.push(`Windows Terminal skipped (${String(error).slice(0, 80)})`)
           }
         }))
+        const exactWt = wtPointSizes.find(x => x?.exact)
+        wtPointSize = exactWt ? (exactWt.size ?? 12) : wtPointSizes.find(x => x?.size !== undefined)?.size
       }
 
       const ideRoots = [appData || xdgConfig]
@@ -866,11 +1151,35 @@ async function applyOutside(
       }
 
       const planHerdr = async () => {
-        for (const dir of new Set([`${root}/.config/herdr-app`, `${xdgConfig}/herdr-app`])) {
+        let shimInstalled = Boolean(local && (await safeExists(`${local}/Programs/herdr-app/dwrite.dll`)))
+        if (!shimInstalled && (local || appData)) {
+          const pathEnv = (await $.env.get('PATH')) ?? (await $.env.get('Path')) ?? ''
+          for (const rawDir of pathEnv.split(';')) {
+            const binDir = fsPath(rawDir.trim().replace(/^"|"$/g, ''))
+            if (!binDir) continue
+            if ((await safeExists(`${binDir}/herdr-app.exe`)) && (await safeExists(`${binDir}/dwrite.dll`))) {
+              shimInstalled = true
+              break
+            }
+          }
+        }
+        const herdrAppHome = fsPath((await $.env.get('HERDR_APP_HOME')) || '')
+        const herdrDirs = new Set([
+          ...(herdrAppHome ? [herdrAppHome] : []),
+          `${root}/.config/herdr-app`,
+          `${xdgConfig}/herdr-app`,
+        ])
+        for (const dir of herdrDirs) {
           await attempt(notes, 'Herdr', async () => {
             if (!(await $.fs.exists(dir))) return
             const path = `${dir}/settings.json`
             const oldText = await readConfig(path)
+            const renderPath = `${dir}/render.json`
+            const oldRender = await readConfig(renderPath)
+            const prevState = state.herdr?.[path]
+            const manageRender = shimInstalled || oldRender !== undefined || Boolean(prevState?.antialiasingMode || prevState?.renderFont)
+            let nextRenderText: string | undefined
+            let computedRenderState: Pick<HerdrRetroState, 'antialiasingMode' | 'renderFont'> = {}
             addPlan(
               'herdr',
               path,
@@ -880,15 +1189,55 @@ async function applyOutside(
               (text, prev, useRetro) => {
                 const baseNext = updateHerdrSettings(text, theme)
                 const res = useRetro
-                  ? updateHerdrFonts(baseNext, wantRetroFont?.face, prev)
+                  ? updateHerdrFonts(baseNext, wantRetroFont, prev, { wtPointSize, themeSlug: theme.slug })
                   : prev
-                    ? updateHerdrFonts(baseNext, undefined, prev)
+                    ? updateHerdrFonts(baseNext, undefined, prev, { wtPointSize, themeSlug: theme.slug })
                     : { text: baseNext, state: {} }
-                return { text: res.text, slot: res.state }
+                const nextState: HerdrRetroState = { ...res.state }
+                if (manageRender) {
+                  const renderWant = useRetro && wantRetroFont
+                    ? { antialiasingMode: wantRetroFont.antialiasingMode, font: wantRetroFont.face }
+                    : undefined
+                  const renderRes = useRetro || prev?.antialiasingMode || prev?.renderFont
+                    ? updateHerdrRender(oldRender, renderWant, prev, Boolean(res.state.font?.userOwned))
+                    : { text: oldRender }
+                  if (renderRes.antialiasingMode) nextState.antialiasingMode = renderRes.antialiasingMode
+                  if (renderRes.renderFont) nextState.renderFont = renderRes.renderFont
+                  if (prev === prevState && useRetro === Boolean(wantRetroFont)) {
+                    nextRenderText = renderRes.text
+                    computedRenderState = {
+                      ...(renderRes.antialiasingMode ? { antialiasingMode: renderRes.antialiasingMode } : {}),
+                      ...(renderRes.renderFont ? { renderFont: renderRes.renderFont } : {}),
+                    }
+                  }
+                }
+                return { text: res.text, slot: nextState }
               },
-              async text => {
+              async (text, degraded) => {
                 await $.fs.write(`${dir}/themes/${HERDR_THEME}.json`, toHerdrTheme(theme))
-                await writeConfig(path, 'herdrSettings', 'settings.json', oldText, text)
+                let wroteRender = false
+                if (!degraded && manageRender && nextRenderText !== undefined && nextRenderText !== oldRender) {
+                  await $.fs.write(renderPath, nextRenderText)
+                  wroteRender = true
+                }
+                try {
+                  await writeConfig(path, 'herdrSettings', 'settings.json', oldText, text)
+                } catch (error) {
+                  if (wroteRender) {
+                    try {
+                      await $.fs.write(renderPath, oldRender ?? '{\n  "antialiasingMode": "cleartype"\n}\n')
+                    } catch {
+                      const kept: HerdrRetroState = { ...(prevState ?? {}) }
+                      if (computedRenderState.antialiasingMode !== undefined) kept.antialiasingMode = computedRenderState.antialiasingMode
+                      else delete kept.antialiasingMode
+                      if (computedRenderState.renderFont !== undefined) kept.renderFont = computedRenderState.renderFont
+                      else delete kept.renderFont
+                      const rollbackSlot = nonEmptySlot(kept)
+                      throw Object.assign(error instanceof Error ? error : new Error(String(error)), { rollbackSlot })
+                    }
+                  }
+                  throw error
+                }
               },
               () => notes.push('Herdr theme'),
             )
@@ -896,7 +1245,244 @@ async function applyOutside(
         }
       }
 
-      await allDone([planWt(), planIdes(), planWarp(), planHerdr()])
+      const planOrca = async () => {
+        const [cli, explicitUserDataPath, explicitUserData] = await Promise.all([
+          orcaCli($),
+          $.env.get('ORCA_USER_DATA_PATH'),
+          $.env.get('ORCA_USER_DATA'),
+        ])
+        const resolvedOverrideData = explicitUserDataPath || explicitUserData
+        const hasAppSupport = !resolvedOverrideData && !appData && appSupport ? await safeExists(appSupport) : false
+        const orcaDataDir =
+          fsPath(resolvedOverrideData || '') ||
+          (appData ? `${appData}/orca` : hasAppSupport ? `${appSupport}/orca` : `${xdgConfig}/orca`)
+        const probeOrcaRunningStatus = async (statusCli: string | undefined): Promise<'running' | 'stopped' | 'unknown'> => {
+          if (!statusCli) return 'unknown'
+          try {
+            const statusRun = await $.process.run([statusCli, 'status', '--json'], { timeoutMs: ORCA_WAIT_MS })
+            if (statusRun.exitCode !== 0 || !statusRun.stdout) return 'unknown'
+            const statusObj = JSON.parse(statusRun.stdout) as {
+              ok?: boolean
+              result?: { app?: { running?: unknown } }
+              app?: { running?: unknown }
+            }
+            if (statusObj?.ok === false) return 'unknown'
+            const flag = statusObj?.result?.app?.running ?? statusObj?.app?.running
+            return typeof flag === 'boolean' ? (flag ? 'running' : 'stopped') : 'unknown'
+          } catch {
+            return 'unknown'
+          }
+        }
+        const [orcaAppDir, hasIndex, hasIndexBak, hasDefaultDb] = await Promise.all([
+          resolveOrcaAppDir($, cli, { local, appData }),
+          safeExists(`${orcaDataDir}/orca-profile-index.json`),
+          safeExists(`${orcaDataDir}/orca-profile-index.json.bak`),
+          safeExists(`${orcaDataDir}/profiles/local-default/profile-state.db`),
+        ])
+        const shimInstalled = Boolean(orcaAppDir && (await safeExists(`${orcaAppDir}/dwrite.dll`)))
+        const hasOrcaDb = hasIndex || hasIndexBak || hasDefaultDb
+
+        let orcaFontUserOwned = false
+        let orcaRunning = false
+        let orcaWriteBlocked = false
+        let orcaOfflineReady = false
+        let prevOrcaSnapshot: OrcaRetroState | undefined
+        const orcaStatusCli =
+          orcaAppDir && (await safeExists(`${orcaAppDir}/resources/bin/orca.exe`))
+            ? `${orcaAppDir}/resources/bin/orca.exe`
+            : orcaAppDir && (await safeExists(`${orcaAppDir}/resources/bin/orca`))
+              ? `${orcaAppDir}/resources/bin/orca`
+              : cli
+        if (hasOrcaDb) {
+          await attempt(notes, 'Orca', async () => {
+            const syncScript = await ensureOrcaSyncScript($, root)
+            if (!syncScript) return
+            const readRun = await $.process.run(['node', syncScript, '--read', '--user-data', orcaDataDir], { timeoutMs: 3000 })
+            if (readRun.exitCode !== 0 || !readRun.stdout) return
+            let readRes:
+              | {
+                  ok?: boolean
+                  busy?: boolean
+                  profileId?: string
+                  dbPath?: string
+                  revision?: number
+                  docRevision?: number
+                  settingsJson?: string
+                  appearanceJson?: string
+                }
+              | undefined
+            try {
+              readRes = JSON.parse(readRun.stdout) as typeof readRes
+            } catch {
+              return
+            }
+            if (!readRes?.ok || !readRes.dbPath || typeof readRes.settingsJson !== 'string') return
+            const statusProbe = orcaStatusCli ? await probeOrcaRunningStatus(orcaStatusCli) : 'stopped'
+            orcaRunning = Boolean(readRes.busy) || statusProbe === 'running'
+            const dbKey = fsPath(readRes.dbPath)
+            const prevOrca = state.orca?.[dbKey]
+            prevOrcaSnapshot = prevOrca
+            orcaFontUserOwned = Boolean(prevOrca?.terminalFontFamily?.userOwned)
+
+            if (orcaRunning) {
+              orcaWriteBlocked = true
+              if (wantRetroFont || hasTrackedFont('orca', prevOrca)) {
+                notes.push('Orca font/spacing queued for when Orca is closed')
+              }
+              return
+            }
+            if (statusProbe === 'unknown') {
+              orcaWriteBlocked = true
+              notes.push('Orca skipped (status unavailable)')
+              return
+            }
+            orcaOfflineReady = true
+
+            const fontArgs = {
+              platform: (appData ? 'windows' : hasAppSupport ? 'macos' : 'linux') as RetroPlatform,
+              installed: wantRetroFont ? new Set([wantRetroFont.face]) : undefined,
+            }
+            const nextAppearance = toOrcaAppearanceSnapshot(theme, readRes.appearanceJson)
+            addPlan(
+              'orca',
+              dbKey,
+              'Orca',
+              Boolean(theme.windows),
+              readRes.settingsJson,
+              (text, prev, useRetro) => {
+                const res = updateOrcaSettings(text, {
+                  theme,
+                  applyRetro: useRetro,
+                  windowsFont: useRetro && Boolean(wantRetroFont),
+                  state: prev,
+                  ...(useRetro && wantRetroFont ? { font: wantRetroFont } : {}),
+                  fontOptions: fontArgs,
+                  wtPointSize,
+                  shimInstalled,
+                  applyPalette: true,
+                })
+                if (prev === prevOrca && useRetro === Boolean(theme.windows)) {
+                  orcaFontUserOwned = Boolean(res.state.terminalFontFamily?.userOwned)
+                }
+                return { text: res.text, slot: res.state }
+              },
+              async (text) => {
+                await orcaDir($)
+                if (text === readRes!.settingsJson && nextAppearance === readRes!.appearanceJson) return
+                const payloadPath = `${root}/.claude/themmey/.orca-write.json`
+                await $.fs.write(
+                  payloadPath,
+                  JSON.stringify({
+                    userDataDir: orcaDataDir,
+                    expectedProfileId: readRes!.profileId,
+                    expectedRevision: readRes!.revision,
+                    expectedDocRevision: readRes!.docRevision,
+                    settingsJson: text,
+                    appearanceJson: nextAppearance,
+                  }),
+                )
+                const writeRun = await $.process.run(
+                  ['node', syncScript, '--write', '--user-data', orcaDataDir, '--payload-file', payloadPath],
+                  { timeoutMs: 3000 },
+                )
+                let writeRes: { ok?: boolean; reason?: string } | undefined
+                try {
+                  if (writeRun.stdout) writeRes = JSON.parse(writeRun.stdout) as { ok?: boolean; reason?: string }
+                } catch {}
+                if (writeRun.exitCode === 0 && writeRes?.reason === 'busy') {
+                  orcaWriteBlocked = true
+                  throw Object.assign(new Error('busy'), { rollbackSlot: prevOrca, quietOrcaBusy: true })
+                }
+                if (writeRun.exitCode !== 0 || !writeRes?.ok) {
+                  orcaWriteBlocked = true
+                  throw new Error(writeRes?.reason || `exit ${writeRun.exitCode}`)
+                }
+              },
+              () => {
+                orcaOfflineDone = true
+                notes.push(ORCA_DONE)
+              },
+              err => {
+                orcaWriteBlocked = true
+                if (err && typeof err === 'object' && 'quietOrcaBusy' in err) {
+                  if (wantRetroFont || hasTrackedFont('orca', prevOrcaSnapshot)) {
+                    notes.push('Orca font/spacing queued for when Orca is closed')
+                  }
+                } else {
+                  const reason = err instanceof Error ? err.message : String(err)
+                  notes.push(`Orca skipped (${reason.slice(0, 80)})`)
+                }
+              },
+            )
+          })
+        }
+
+        if (!orcaOfflineReady) orcaWriteBlocked = true
+
+        if (orcaAppDir) {
+          const renderPath = `${orcaAppDir}/render.json`
+          const oldRender = await readConfig(renderPath)
+          const prevRender = state.orcaRender?.[renderPath]
+          const manageOrcaRender = shimInstalled || oldRender !== undefined || Boolean(prevRender?.antialiasingMode || prevRender?.renderFont)
+          if (manageOrcaRender && !hasOrcaDb && !orcaRunning && !orcaWriteBlocked) {
+            const statusProbe = await probeOrcaRunningStatus(orcaStatusCli)
+            if (statusProbe === 'running') {
+              orcaRunning = true
+              orcaWriteBlocked = true
+            } else if (statusProbe !== 'stopped') {
+              orcaWriteBlocked = true
+            }
+          }
+          if (manageOrcaRender && !orcaRunning && !orcaWriteBlocked) {
+            await attempt(notes, 'Orca render', async () => {
+              addPlan(
+                'orcaRender',
+                renderPath,
+                'Orca render',
+                Boolean(wantRetroFont),
+                oldRender,
+                (text, prev, useRetro) => {
+                  const renderWant =
+                    useRetro && wantRetroFont
+                      ? { antialiasingMode: wantRetroFont.antialiasingMode, font: wantRetroFont.face }
+                      : undefined
+                  const res =
+                    useRetro || prev?.antialiasingMode || prev?.renderFont
+                      ? updateHerdrRender(text, renderWant, prev, orcaFontUserOwned)
+                      : { text }
+                  const slot: OrcaRenderRetroState = {
+                    ...(res.antialiasingMode ? { antialiasingMode: res.antialiasingMode } : {}),
+                    ...(res.renderFont ? { renderFont: res.renderFont } : {}),
+                  }
+                  return { text: res.text ?? text ?? '', slot }
+                },
+                async (text) => {
+                  if (orcaWriteBlocked) {
+                    throw Object.assign(new Error('orca blocked'), { rollbackSlot: prevRender, quietOrcaBusy: true })
+                  }
+                  if (text && text !== oldRender) {
+                    if ((await probeOrcaRunningStatus(orcaStatusCli)) !== 'stopped') {
+                      orcaWriteBlocked = true
+                      throw Object.assign(new Error('busy'), { rollbackSlot: prevRender, quietOrcaBusy: true })
+                    }
+                    await $.fs.write(renderPath, text)
+                  }
+                },
+                undefined,
+                err => {
+                  if (!(err && typeof err === 'object' && 'quietOrcaBusy' in err)) {
+                    const reason = err instanceof Error ? err.message : String(err)
+                    notes.push(`Orca render skipped (${reason.slice(0, 80)})`)
+                  }
+                },
+              )
+            })
+          }
+        }
+      }
+
+      await planWt()
+      await allDone([planIdes(), planWarp(), planHerdr(), planOrca()])
 
       let preState: RetroState = state
       let anyPreChanged = false
@@ -924,12 +1510,14 @@ async function applyOutside(
       for (let i = 0; i < plans.length; i++) {
         const plan = plans[i]!
         const staged = stagedByPlan[i]
-        if (saveDegraded && plan.slotChanged) {
+        const degraded = saveDegraded && plan.slotChanged
+        if (degraded) {
           if (wantRetroFont && !plan.hadFont) fontDegraded = true
           if (plan.hadFont && !wantRetroFont) restoreFailed = true
         }
+        await assertHeld()
         try {
-          await plan.writeApp(saveDegraded && plan.slotChanged ? plan.fallbackText : plan.nextText)
+          await plan.writeApp(degraded ? plan.fallbackText : plan.nextText, degraded)
           plan.onSuccess?.()
           if (!saveDegraded && JSON.stringify(staged) !== JSON.stringify(plan.nextSlot)) {
             postState = setRetroSlot(postState, plan.group, plan.path, plan.nextSlot as never)
@@ -938,8 +1526,12 @@ async function applyOutside(
         } catch (error) {
           if (wantRetroFont && !plan.hadFont) fontDegraded = true
           if (plan.hadFont && !wantRetroFont) restoreFailed = true
-          if (!saveDegraded && JSON.stringify(staged) !== JSON.stringify(plan.prev)) {
-            postState = setRetroSlot(postState, plan.group, plan.path, plan.prev as never)
+          const fallbackSlot =
+            error && typeof error === 'object' && 'rollbackSlot' in error
+              ? (error as { rollbackSlot?: RetroSlotMap[RetroSlotGroup] }).rollbackSlot
+              : plan.prev
+          if (!saveDegraded && JSON.stringify(staged) !== JSON.stringify(fallbackSlot)) {
+            postState = setRetroSlot(postState, plan.group, plan.path, fallbackSlot as never)
             anyPostChanged = true
           }
           if (plan.onError) plan.onError(error)
@@ -954,7 +1546,13 @@ async function applyOutside(
       }
       if (wtWritten) notes.push('Windows Terminal scheme')
       else if (!wtFound) notes.push('Windows Terminal not found, skipped')
-    })
+      })
+    } catch (error) {
+      if (wantRetroFont) fontDegraded = true
+      notes.push(`retro settings skipped (${String(error).slice(0, 80)})`)
+    } finally {
+      resolveOrcaGate(orcaOfflineDone)
+    }
   }
   const reload = async (signal: string, name: string) => {
     try {
@@ -1049,8 +1647,9 @@ async function applyOutside(
     }
   }
 
-  // 3c. Orca: sends the palette to the bundled worker. Skipped unless Orca and the plugin folder are there.
+  // 3c. Orca: offline SQLite sync when closed; otherwise live worker palette RPC.
   const orca = async (notes: Notes) => {
+    if (await orcaGate) return
     const sent = queueOrca($, theme)
     if (wait) notes.push(...(await sent))
   }
@@ -1120,6 +1719,78 @@ const HERDR_WAIT_MS = 3000
 // The worker's files. They are copied out of the plugin, because the plugin's own folder changes with each
 // update and Orca approves a development plugin by its folder.
 const ORCA_WORKER = ['orca-plugin.json', 'src/worker.mjs']
+
+async function resolveOrcaAppDir(
+  $: EngineInterface,
+  cli: string | undefined,
+  { local, appData }: { local: string; appData: string },
+): Promise<string | undefined> {
+  const [explicitRaw, pathA, pathB] = await Promise.all([
+    $.env.get('ORCA_APP_DIR'),
+    $.env.get('PATH'),
+    $.env.get('Path'),
+  ])
+  const explicit = fsPath(explicitRaw || '')
+  if (!local && !appData && !explicit) return undefined
+
+  const pathEnv = pathA ?? pathB
+  const hasResources = async (dir: string) => {
+    try {
+      const [binExe, binPosix] = await Promise.all([
+        $.fs.exists(`${dir}/resources/bin/orca.exe`),
+        $.fs.exists(`${dir}/resources/bin/orca`),
+      ])
+      if (!binExe && !binPosix) return false
+      const [asar, app] = await Promise.all([
+        $.fs.exists(`${dir}/resources/app.asar`),
+        $.fs.exists(`${dir}/resources/app`),
+      ])
+      return asar || app
+    } catch {
+      return false
+    }
+  }
+  if (explicit) return (await hasResources(explicit)) ? explicit : undefined
+
+  const candidateDirs: string[] = []
+  const addAppFromExe = (exe: string | undefined) => {
+    if (!exe) return
+    const normExe = fsPath(exe)
+    const binMatch = normExe.match(/^(.*)\/resources\/bin\/orca(?:\.exe)?$/i)
+    if (binMatch?.[1]) {
+      candidateDirs.push(binMatch[1])
+      return
+    }
+    const exeMatch = normExe.match(/^(.*)\/orca(?:\.exe)?$/i)
+    if (exeMatch?.[1]) candidateDirs.push(exeMatch[1])
+  }
+
+  addAppFromExe(cli)
+  for (const exe of orcaCandidates(pathEnv, Boolean(pathEnv?.includes(';') || local || appData))) {
+    addAppFromExe(exe)
+  }
+  if (local) candidateDirs.push(`${local}/Programs/Orca`, `${local}/Programs/orca`)
+  candidateDirs.push('D:/Apps/Orca')
+
+  const uniqueDirs = [...new Set(candidateDirs.filter(Boolean))]
+  const checked = await Promise.all(uniqueDirs.map(async dir => ((await hasResources(dir)) ? dir : undefined)))
+  return checked.find(Boolean)
+}
+
+async function ensureOrcaSyncScript($: EngineInterface, root: string): Promise<string | undefined> {
+  const from = `${$.plugin.root.replace(/\\/g, '/')}/orca-settings/sync-orca.mjs`
+  const to = `${root}/.claude/themmey/sync-orca.mjs`
+  try {
+    const source = await readOr($, from)
+    if (source !== undefined) {
+      if ((await readOr($, to)) !== source) await $.fs.write(to, source)
+      return to
+    }
+    return (await $.fs.exists(to)) ? to : undefined
+  } catch {
+    return undefined
+  }
+}
 
 /** The folder Orca loads the worker from: THEMMEY_ORCA_SYNC_DIR, else ~/.claude/themmey/orca-sync, kept equal to the bundled one. */
 async function orcaDir($: EngineInterface): Promise<string | undefined> {

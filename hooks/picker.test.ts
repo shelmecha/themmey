@@ -53,7 +53,7 @@ class Files extends Map<string, string> {
 }
 
 /** A file system in memory and a log of everything the plugin asked the outside world for. */
-function world(on: On, env: Record<string, string> = {}, extraExists?: (path: string) => boolean, extraRead?: (path: string) => string | undefined, windows = true) {
+function world(on: On, env: Record<string, string> = {}, extraExists?: (path: string) => boolean, extraRead?: (path: string) => string | undefined, windows = true, customStore = false) {
   // The Windows test engine prepends the current drive to absolute POSIX paths.
   const normalize = windows ? norm : (path: string) => norm(path).replace(/^[A-Za-z]:(?=\\)/, '')
   const files = new Files(normalize)
@@ -73,10 +73,11 @@ function world(on: On, env: Record<string, string> = {}, extraExists?: (path: st
     toasts: [] as string[], config: [] as unknown[], opened: [] as unknown[], closed: [] as string[], asked: [] as string[], answer: FLIP_YES,
     // A slow disk: a write to this path ends only when the test lets it.
     slow: undefined as { path: string; done: Promise<void> } | undefined,
+    writeFail: undefined as ((path: string, text: string) => void) | undefined,
   }
   // Paths the engine keeps closed to a plugin's write.
   const sealed = new Set<string>()
-  mock.store(on)
+  if (!customStore) mock.store(on)
   mock.env(on, windows ? { USERPROFILE: HOME, LOCALAPPDATA: 'C:/local', ...env } : env)
   // A path exists when it is a file, or a folder that holds one.
   on('fs.exists', async (_$, e) => ({
@@ -89,6 +90,7 @@ function world(on: On, env: Record<string, string> = {}, extraExists?: (path: st
   })
   on('fs.write', async (_$, e) => {
     if (sealed.has(norm(e.path))) throw new Error('a Claude Code settings file is not for plugins')
+    log.writeFail?.(e.path, e.text)
     if (log.slow && norm(log.slow.path) === norm(e.path)) await log.slow.done
     if ((e as { ifVersion?: number }).ifVersion === 0) {
       if (files.has(e.path)) return { value: { isSet: false, version: 0 } }
@@ -1336,7 +1338,7 @@ test('Windows section opens on WINDOWS, uses retro prompt/chrome, and keeps font
   sealed.delete(norm(retroStateFile))
   await $.command.run({ ...RUN, args: 'command-prompt --font' })
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
-  // Sealing retro-state.json while switching to Campbell keeps Lucida Console in sync on disk so unsealing applies Consolas.
+  // Sealing retro-state.json while switching to Campbell keeps Lucida Console in sync on disk so unsealing applies Cascadia Mono.
   sealed.add(norm(retroStateFile))
   await $.command.run({ ...RUN, args: 'campbell --font' })
   wt = JSON.parse(files.get(WT)!)
@@ -1344,11 +1346,11 @@ test('Windows section opens on WINDOWS, uses retro prompt/chrome, and keeps font
   expect(wt.profiles.list[0].font.face).toBe('Lucida Console')
   sealed.delete(norm(retroStateFile))
   await $.command.run({ ...RUN, args: 'campbell --font' })
-  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Consolas')
-  // Sealing retro-state.json while restoring keeps WT in sync with disk so unsealing and switching applies Consolas cleanly.
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Cascadia Mono')
+  // Sealing retro-state.json while restoring keeps WT in sync with disk so unsealing and switching applies Cascadia Mono cleanly.
   sealed.add(norm(retroStateFile))
   await $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
-  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Consolas')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Cascadia Mono')
   sealed.delete(norm(retroStateFile))
   await $.command.run({ ...RUN, args: 'command-prompt --font' })
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
@@ -1467,11 +1469,1034 @@ test('Windows section opens on WINDOWS, uses retro prompt/chrome, and keeps font
   await $.command.run({ ...RUN, args: 'campbell --font' })
   sealed.add(norm(WT))
   await $.command.run({ ...RUN, args: 'campbell --no-font' })
-  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Consolas')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Cascadia Mono')
   expect(JSON.parse(files.get(retroStateFile)!).wt[WT].profiles['{61c54bbd-c2c6-5271-96e7-009a87ff44bf}'].fontFace.original).toBe('JetBrains Mono')
   sealed.delete(norm(WT))
   await $.command.run({ ...RUN, args: 'campbell --no-font' })
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('JetBrains Mono')
   await $.command.run({ ...RUN, args: fallback.slug })
   expect(JSON.parse(files.get(retroStateFile)!)).toEqual({})
+})
+
+test('Windows themes apply era-specific fonts, detect installed retro TTFs, and fall back cleanly on Win10', async ($, on) => {
+  const vsSettings = 'C:/roaming/Code/User/settings.json'
+  const herdrSettings = `${HOME}/.config/herdr-app/settings.json`
+  const warpSettings = 'C:/local/warp/Warp/config/settings.toml'
+  const installedFiles = new Set<string>([
+    norm('C:/Windows/Fonts/consola.ttf'),
+    norm('C:/local/Microsoft/Windows/Fonts/BigBlueTermPlusNerdFontMono-Regular.ttf'),
+    norm('C:/local/Microsoft/Windows/Fonts/3270NerdFontMono-Regular.ttf'),
+  ])
+  const { files } = world(
+    on,
+    { APPDATA: 'C:/roaming', LOCALAPPDATA: 'C:/local' },
+    path => installedFiles.has(norm(path)),
+  )
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  files.set(WT, JSON.stringify({
+    theme: 'dark',
+    schemes: [{ name: scheme(fallback) }],
+    profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback), cursorShape: 'bar', font: { face: 'JetBrains Mono', size: 10 } }] },
+  }))
+  files.set(vsSettings, JSON.stringify({ 'editor.fontSize': 14 }, null, 2))
+  files.set(herdrSettings, JSON.stringify({ font: 'Geist Mono', ui_font: 'Geist', font_ligatures: true }, null, 2))
+  files.set('C:/roaming/warp/Warp/other', '')
+  files.set(warpSettings, '[appearance.text]\nfont_name = "Fira Code"\n')
+  await $.session.start(START)
+
+  // PowerShell -> Consolas + cleartype
+  await $.command.run({ ...RUN, args: 'powershell --font' })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Consolas')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].antialiasingMode).toBe('cleartype')
+  expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBe('Consolas')
+  expect(JSON.parse(files.get(herdrSettings)!).font).toBe('Consolas')
+  expect(files.get(warpSettings)).toContain('font_name = "Consolas"')
+
+  // Windows 3.1 -> Courier New + aliased
+  await $.command.run({ ...RUN, args: 'windows-3-1 --font' })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Courier New')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].antialiasingMode).toBe('aliased')
+  expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBe('Courier New')
+  expect(JSON.parse(files.get(herdrSettings)!).font).toBe('Courier New')
+  expect(files.get(warpSettings)).toContain('font_name = "Courier New"')
+
+  // MS-DOS & QBasic -> installed BigBlueTermPlus Nerd Font Mono + aliased across WT, Herdr, Warp, and VS Code
+  await $.command.run({ ...RUN, args: 'ms-dos --font' })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('BigBlueTermPlus Nerd Font Mono')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].antialiasingMode).toBe('aliased')
+  expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBe('BigBlueTermPlus Nerd Font Mono')
+  expect(JSON.parse(files.get(herdrSettings)!).font).toBe('BigBlueTermPlus Nerd Font Mono')
+  expect(files.get(warpSettings)).toContain('font_name = "BigBlueTermPlus Nerd Font Mono"')
+
+  await $.command.run({ ...RUN, args: 'qbasic --font' })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('BigBlueTermPlus Nerd Font Mono')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].antialiasingMode).toBe('aliased')
+
+  // Phosphor Amber -> installed 3270 Nerd Font Mono + grayscale
+  await $.command.run({ ...RUN, args: 'phosphor-amber --font' })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('3270 Nerd Font Mono')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].antialiasingMode).toBe('grayscale')
+  expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBe('3270 Nerd Font Mono')
+
+  // Win10 fallback (consola.ttf present without CascadiaMono.ttf) -> WT gets Cascadia Mono, non-WT apps get Consolas
+  await $.command.run({ ...RUN, args: 'campbell --font' })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Cascadia Mono')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].antialiasingMode).toBe('cleartype')
+  expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBe('Consolas')
+  expect(JSON.parse(files.get(herdrSettings)!).font).toBe('Consolas')
+  expect(files.get(warpSettings)).toContain('font_name = "Consolas"')
+
+  // PL-only Win10 (CascadiaMonoPL.ttf present without CascadiaMono.ttf) -> WT gets Cascadia Mono, non-WT apps get Cascadia Mono PL
+  installedFiles.add(norm('C:/Windows/Fonts/CascadiaMonoPL.ttf'))
+  await $.command.run({ ...RUN, args: 'campbell --font' })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Cascadia Mono')
+  expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBe('Cascadia Mono PL')
+  expect(JSON.parse(files.get(herdrSettings)!).font).toBe('Cascadia Mono PL')
+  expect(files.get(warpSettings)).toContain('font_name = "Cascadia Mono PL"')
+  installedFiles.delete(norm('C:/Windows/Fonts/CascadiaMonoPL.ttf'))
+
+  // MS-DOS -> manual WT edit to Consolas -> QBasic keeps Consolas and drops 'aliased'
+  await $.command.run({ ...RUN, args: 'ms-dos --font' })
+  const wtCur = JSON.parse(files.get(WT)!)
+  expect(wtCur.profiles.list[0].antialiasingMode).toBe('aliased')
+  wtCur.profiles.list[0].font.face = 'Consolas'
+  files.set(WT, JSON.stringify(wtCur))
+  await $.command.run({ ...RUN, args: 'qbasic --font' })
+  const wtAfterManual = JSON.parse(files.get(WT)!)
+  expect(wtAfterManual.profiles.list[0].font.face).toBe('Consolas')
+  expect(wtAfterManual.profiles.list[0].antialiasingMode).toBeUndefined()
+
+  // Switching back to a non-Windows theme restores all original fonts and clears retro-state.json
+  await $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Consolas')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].antialiasingMode).toBeUndefined()
+  expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBeUndefined()
+  expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({ font: 'Geist Mono', ui_font: 'Geist', font_ligatures: true })
+  expect(files.get(warpSettings)).toContain('font_name = "Fira Code"')
+  expect(JSON.parse(files.get(`${HOME}/.claude/themmey/retro-state.json`)!)).toEqual({})
+})
+
+test('Redirected AppData uses SystemRoot for Windows font detection and honors PL-only without consola.ttf', async ($, on) => {
+  const redirWt = 'D:/local/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json'
+  const redirVs = 'D:/roaming/Code/User/settings.json'
+  const redirInstalled = new Set<string>([norm('C:/Windows/Fonts/consola.ttf')])
+  const redir = world(
+    on,
+    { APPDATA: 'D:/roaming', LOCALAPPDATA: 'D:/local', SystemRoot: 'C:/Windows' },
+    path => redirInstalled.has(norm(path)),
+  )
+  redir.files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  redir.files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  redir.files.set(redirWt, JSON.stringify({
+    theme: 'dark',
+    schemes: [{ name: scheme(fallback) }],
+    profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback), font: { face: 'JetBrains Mono' } }] },
+  }))
+  redir.files.set(redirVs, JSON.stringify({ 'editor.fontSize': 14 }, null, 2))
+  await $.session.start(START)
+  await $.command.run({ ...RUN, args: 'campbell --font' })
+  expect(JSON.parse(redir.files.get(redirWt)!).profiles.list[0].font.face).toBe('Cascadia Mono')
+  expect(JSON.parse(redir.files.get(redirVs)!)['terminal.integrated.fontFamily']).toBe('Consolas')
+
+  // Even when consola.ttf is absent/unreadable, CascadiaMonoPL.ttf is honored for non-WT apps instead of plain Cascadia Mono.
+  redirInstalled.clear()
+  redirInstalled.add(norm('C:/Windows/Fonts/CascadiaMonoPL.ttf'))
+  await $.command.run({ ...RUN, args: 'campbell --font' })
+  expect(JSON.parse(redir.files.get(redirWt)!).profiles.list[0].font.face).toBe('Cascadia Mono')
+  expect(JSON.parse(redir.files.get(redirVs)!)['terminal.integrated.fontFamily']).toBe('Cascadia Mono PL')
+})
+
+test('Linux fc-list discovers nested retro fonts when direct directory probes miss them and retries after failures', async ($, on) => {
+  const home = '/home/linus-fonts'
+  const xdgConfig = `${home}/.config`
+  const xdgData = `${home}/.local/share`
+  const linuxWorld = world(on, { HOME: home, XDG_CONFIG_HOME: xdgConfig, XDG_DATA_HOME: xdgData }, undefined, undefined, false)
+  const clock = mock.clock(on)
+  const fcCalls: string[][] = []
+  let fcAttempt = 0
+  on('process.run', async (_$, e) => {
+    fcCalls.push([...e.argv])
+    if (e.argv[0] === 'fc-list') {
+      fcAttempt++
+      if (fcAttempt === 1) {
+        return { value: { exitCode: 1, stdout: '', stderr: 'timeout', isStdoutTruncated: false, isStderrTruncated: false } }
+      }
+      if (fcAttempt === 2) {
+        return { value: { exitCode: 0, stdout: 'DejaVu Sans Mono\n', stderr: '', isStdoutTruncated: true, isStderrTruncated: false } }
+      }
+      if (fcAttempt === 3) {
+        return { value: { exitCode: 0, stdout: 'DejaVu Sans Mono\n', stderr: 'warn', isStdoutTruncated: false, isStderrTruncated: true } }
+      }
+      if (fcAttempt === 4) {
+        return { value: { exitCode: 0, stdout: 'DejaVu Sans Mono\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+      }
+      return { value: { exitCode: 0, stdout: 'PxPlus IBM VGA8\nDejaVu Sans Mono\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  linuxWorld.files.set(`${home}/.claude/settings.json`, JSON.stringify({ theme: LIVE }, null, 2))
+  linuxWorld.files.set(`${home}/.claude/themes/themmey.json`, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  linuxWorld.files.set(`${xdgConfig}/Code/User/settings.json`, '{}')
+  linuxWorld.files.set(`${xdgConfig}/herdr-app/settings.json`, '{"font":"Geist Mono"}')
+  linuxWorld.files.set(`${xdgData}/warp-terminal/other`, '')
+  linuxWorld.files.set(`${xdgConfig}/warp-terminal/settings.toml`, '[appearance.text]\nfont_name = "Fira Code"\n')
+  await $.session.start({ ...START, cwd: home })
+
+  // Non-zero exit and truncated stdout/stderr results fall back to DejaVu Sans Mono without poisoning the cache.
+  for (let i = 0; i < 4; i++) {
+    await $.command.run({ ...RUN, args: 'ms-dos --font' })
+    expect(JSON.parse(linuxWorld.files.get(`${xdgConfig}/Code/User/settings.json`)!)['terminal.integrated.fontFamily']).toBe('DejaVu Sans Mono')
+  }
+
+  // Explicit command refresh bypasses the 10s cache immediately (discovering newly installed fonts), while picker try-on reuses the fresh cache.
+  await $.command.run({ ...RUN, args: 'ms-dos --font' })
+  expect(fcCalls.filter(argv => argv[0] === 'fc-list')).toHaveLength(5)
+  expect(JSON.parse(linuxWorld.files.get(`${xdgConfig}/Code/User/settings.json`)!)['terminal.integrated.fontFamily']).toBe('PxPlus IBM VGA8')
+  expect(JSON.parse(linuxWorld.files.get(`${xdgConfig}/herdr-app/settings.json`)!).font).toBe('PxPlus IBM VGA8')
+  expect(linuxWorld.files.get(`${xdgConfig}/warp-terminal/settings.toml`)).toContain('font_name = "PxPlus IBM VGA8"')
+
+  await $.command.run({ ...RUN, args: '' })
+  const ui = await mount($)
+  await $.ui.scroll({ ...pane, offset: 1, by: 1, bodyRows: 30, contentRows: 40, pointer: { column: 4, row: 8 }, origin: person })
+  await clock.advance(500)
+  await drained()
+  expect(JSON.parse(linuxWorld.files.get(`${home}/.claude/themes/themmey.json`)!).name).toBe(
+    toLiveTheme(list.find(t => t.slug === 'phosphor-amber')!).name,
+  )
+  expect(fcCalls.filter(argv => argv[0] === 'fc-list')).toHaveLength(5)
+  await ui.unmount()
+})
+
+test('Herdr dwrite.dll shim syncs render.json and crisp font metrics across Windows themes and skips render.json when absent', async ($, on) => {
+  const herdrDir = `${HOME}/.config/herdr-app`
+  const herdrSettings = `${herdrDir}/settings.json`
+  const herdrRender = `${herdrDir}/render.json`
+  const shimDll = 'C:/local/Programs/herdr-app/dwrite.dll'
+  const installedFiles = new Set<string>([
+    norm('C:/Windows/Fonts/consola.ttf'),
+    norm('C:/local/Microsoft/Windows/Fonts/3270NerdFontMono-Regular.ttf'),
+    norm(shimDll),
+  ])
+  const { files, log, sealed } = world(
+    on,
+    { APPDATA: 'C:/roaming', LOCALAPPDATA: 'C:/local' },
+    path => installedFiles.has(norm(path)),
+  )
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  const wtWithOrigSpacing = JSON.stringify({
+    theme: 'dark',
+    schemes: [{ name: scheme(fallback) }],
+    profiles: {
+      list: [{
+        guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}',
+        colorScheme: scheme(fallback),
+        font: { face: 'JetBrains Mono', size: 10, weight: 'medium', cellHeight: '1.6' },
+      }],
+    },
+  })
+  files.set(WT, wtWithOrigSpacing)
+  files.set(herdrSettings, JSON.stringify({
+    font: 'BitstromWera Nerd Font',
+    ui_font: 'Lucida Console',
+    font_size: 12,
+    font_weight: 200,
+    font_weight_bold: 600,
+    terminal_line_height: 1.4,
+    terminal_cell_width: 1.1,
+    font_ligatures: true,
+  }, null, 2))
+  await $.session.start(START)
+
+  // QBasic --font (Lucida Console fallback, aliased) -> render.json aliased + 13.3333 / 400 / 400 / 1 / 1 in Herdr & 1.0 in WT
+  await $.command.run({ ...RUN, args: 'qbasic --font' })
+  expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'aliased', font: 'Lucida Console' })
+  expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({
+    font: 'Lucida Console',
+    ui_font: 'Lucida Console',
+    font_size: 13.3333,
+    font_weight: 400,
+    font_weight_bold: 400,
+    terminal_line_height: 1,
+    terminal_cell_width: 1,
+    font_ligatures: false,
+  })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0]).toMatchObject({
+    font: { face: 'Lucida Console', size: 10, weight: 'normal', cellHeight: '1.0', cellWidth: '1.0ch' },
+    intenseTextStyle: 'none',
+    antialiasingMode: 'aliased',
+  })
+
+  // Command Prompt --font -> 1.05 line height in Herdr and '1.05' cellHeight in WT
+  await $.command.run({ ...RUN, args: 'command-prompt --font' })
+  expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({
+    font: 'Lucida Console',
+    font_size: 13.3333,
+    terminal_line_height: 1.05,
+    terminal_cell_width: 1,
+  })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font).toMatchObject({
+    face: 'Lucida Console',
+    size: 10,
+    cellHeight: '1.05',
+    cellWidth: '1.0ch',
+  })
+
+  // PowerShell --font (Consolas, cleartype) -> render.json cleartype + 1.0 / '1.17' spacing
+  await $.command.run({ ...RUN, args: 'powershell --font' })
+  expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'cleartype', font: 'Consolas' })
+  expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({
+    font: 'Consolas',
+    font_size: 13.3333,
+    font_weight: 400,
+    font_weight_bold: 400,
+    terminal_line_height: 1,
+    terminal_cell_width: 1,
+    font_ligatures: false,
+  })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0]).toMatchObject({
+    font: { face: 'Consolas', size: 10, weight: 'normal', cellHeight: '1.17', cellWidth: '1.0ch' },
+    intenseTextStyle: 'none',
+    antialiasingMode: 'cleartype',
+  })
+
+  // Campbell --font (Cascadia Mono, cleartype) -> 1.03 / '1.2' spacing + 600 bold weight + no intenseTextStyle: 'none'
+  await $.command.run({ ...RUN, args: 'campbell --font' })
+  expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({
+    font: 'Consolas',
+    font_size: 13.3333,
+    font_weight: 400,
+    font_weight_bold: 600,
+    terminal_line_height: 1.03,
+    terminal_cell_width: 1,
+  })
+  const campbellWt = JSON.parse(files.get(WT)!).profiles.list[0]
+  expect(campbellWt.font).toMatchObject({ face: 'Cascadia Mono', size: 10, weight: 'normal', cellHeight: '1.2', cellWidth: '1.0ch' })
+  expect(campbellWt.intenseTextStyle).toBeUndefined()
+
+  // Phosphor Amber --font (3270 Nerd Font Mono, grayscale) -> render.json grayscale, 16px / 12pt, 1.0 / '1.09'
+  await $.command.run({ ...RUN, args: 'phosphor-amber --font' })
+  expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'grayscale', font: '3270 Nerd Font Mono' })
+  expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({
+    font: '3270 Nerd Font Mono',
+    font_size: 16,
+    font_weight: 400,
+    font_weight_bold: 400,
+    terminal_line_height: 1,
+    terminal_cell_width: 1,
+  })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font).toMatchObject({
+    face: '3270 Nerd Font Mono',
+    size: 12,
+    cellHeight: '1.09',
+    cellWidth: '1.0ch',
+  })
+
+  // Sealed retro-state.json leaves render.json untouched when switching back to --no-font
+  const retroStateFile = `${HOME}/.claude/themmey/retro-state.json`
+  sealed.add(norm(retroStateFile))
+  await $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
+  expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'grayscale', font: '3270 Nerd Font Mono' })
+  sealed.delete(norm(retroStateFile))
+
+  // Sealed settings.json after render.json write rolls back render.json cleanly so retro-state and disk stay in sync
+  sealed.add(norm(herdrSettings))
+  await $.command.run({ ...RUN, args: 'qbasic --font' })
+  expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'grayscale', font: '3270 Nerd Font Mono' })
+  sealed.delete(norm(herdrSettings))
+
+  // Double-failure: settings.json fails AND render.json rollback write fails -> retro-state retains the written render slots so a later --no-font restores render.json cleanly
+  sealed.add(norm(herdrSettings))
+  log.writeFail = (p, text) => {
+    if (norm(p) === norm(herdrRender) && JSON.parse(text).antialiasingMode === 'grayscale') {
+      log.writeFail = undefined
+      throw new Error('render rollback sealed')
+    }
+  }
+  await $.command.run({ ...RUN, args: 'qbasic --font' })
+  expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'aliased', font: 'Lucida Console' })
+  expect(JSON.parse(files.get(retroStateFile)!).herdr[herdrSettings].antialiasingMode.applied).toBe('aliased')
+  sealed.delete(norm(herdrSettings))
+
+  // Non-Windows theme restores render.json to cleartype (without font) and restores all settings.json and WT slots
+  await $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
+  expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'cleartype' })
+  expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({
+    font: 'BitstromWera Nerd Font',
+    ui_font: 'Lucida Console',
+    font_size: 12,
+    font_weight: 200,
+    font_weight_bold: 600,
+    terminal_line_height: 1.4,
+    terminal_cell_width: 1.1,
+    font_ligatures: true,
+  })
+  const restoredWt = JSON.parse(files.get(WT)!).profiles.list[0]
+  expect(restoredWt.font).toEqual({ face: 'JetBrains Mono', size: 10, weight: 'medium', cellHeight: '1.6' })
+  expect(restoredWt.intenseTextStyle).toBeUndefined()
+  expect(restoredWt.antialiasingMode).toBeUndefined()
+  expect(JSON.parse(files.get(retroStateFile)!)).toEqual({})
+
+  // Crash-recovery with absent render.json (!hadKey): if retro-state.json fails on final post-restore save after --no-font wrote cleartype, next qbasic --font recovers aliased cleanly.
+  files.delete(norm(herdrRender))
+  await $.command.run({ ...RUN, args: 'qbasic --font' })
+  expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'aliased', font: 'Lucida Console' })
+  let failSecondJournalSave = 0
+  log.writeFail = p => {
+    if (norm(p) === norm(retroStateFile)) {
+      failSecondJournalSave++
+      if (failSecondJournalSave === 2) {
+        log.writeFail = undefined
+        throw new Error('post-restore save failed')
+      }
+    }
+  }
+  await $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
+  expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'cleartype' })
+  expect(JSON.parse(files.get(retroStateFile)!).herdr[herdrSettings].antialiasingMode).toEqual({
+    hadKey: false,
+    applied: 'aliased',
+    restoring: true,
+  })
+  await $.command.run({ ...RUN, args: 'qbasic --font' })
+  expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'aliased', font: 'Lucida Console' })
+  await $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
+  expect(JSON.parse(files.get(retroStateFile)!)).toEqual({})
+
+  // Without dwrite.dll or an existing render.json, no render.json is created
+  installedFiles.delete(norm(shimDll))
+  files.delete(norm(herdrRender))
+  await $.command.run({ ...RUN, args: 'qbasic --font' })
+  expect(files.has(herdrRender)).toBe(false)
+})
+
+test('WT Store size takes deterministic precedence over Preview, and HERDR_APP_HOME is synced', async ($, on) => {
+  const customHerdr = 'D:/custom-herdr-home'
+  const herdrSettings = `${customHerdr}/settings.json`
+  const herdrRender = `${customHerdr}/render.json`
+  const installedFiles = new Set<string>([norm('C:/local/Programs/herdr-app/dwrite.dll')])
+  const { files } = world(
+    on,
+    { LOCALAPPDATA: 'C:/local', HERDR_APP_HOME: customHerdr },
+    path => installedFiles.has(norm(path)),
+  )
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  files.set(WT, JSON.stringify({
+    theme: 'dark',
+    schemes: [{ name: scheme(fallback) }],
+    profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback), font: { face: 'JetBrains Mono', size: 10 } }] },
+  }))
+  files.set(WT_PREVIEW, JSON.stringify({
+    theme: 'dark',
+    schemes: [{ name: scheme(fallback) }],
+    profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback), font: { face: 'JetBrains Mono', size: 14 } }] },
+  }))
+  files.set(herdrSettings, JSON.stringify({ font: 'Geist Mono', font_size: 12 }, null, 2))
+  await $.session.start(START)
+
+  await $.command.run({ ...RUN, args: 'qbasic --font' })
+  // Store WT size (10 -> 13.3333) wins over Preview WT size (14 -> 18.6667), and HERDR_APP_HOME receives render.json.
+  expect(JSON.parse(files.get(herdrSettings)!).font_size).toBe(13.3333)
+  expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'aliased', font: 'Lucida Console' })
+})
+
+test('exact WT_PROFILE_ID match in Preview beats Store defaultProfile fallback', async ($, on) => {
+  const customHerdr = 'D:/custom-herdr-home'
+  const herdrSettings = `${customHerdr}/settings.json`
+  const previewOnlyGuid = '{aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee}'
+  const installedFiles = new Set<string>([norm('C:/local/Programs/herdr-app/dwrite.dll')])
+  const { files } = world(
+    on,
+    { LOCALAPPDATA: 'C:/local', HERDR_APP_HOME: customHerdr, WT_PROFILE_ID: previewOnlyGuid },
+    path => installedFiles.has(norm(path)),
+  )
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  files.set(WT, JSON.stringify({
+    theme: 'dark',
+    defaultProfile: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}',
+    schemes: [{ name: scheme(fallback) }],
+    profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback), font: { face: 'JetBrains Mono', size: 10 } }] },
+  }))
+  files.set(WT_PREVIEW, JSON.stringify({
+    theme: 'dark',
+    schemes: [{ name: scheme(fallback) }],
+    profiles: { list: [{ guid: previewOnlyGuid, colorScheme: scheme(fallback), font: { face: 'JetBrains Mono', size: 14 } }] },
+  }))
+  files.set(herdrSettings, JSON.stringify({ font: 'Geist Mono', font_size: 12 }, null, 2))
+  await $.session.start(START)
+
+  await $.command.run({ ...RUN, args: 'qbasic --font' })
+  expect(JSON.parse(files.get(herdrSettings)!).font_size).toBe(18.6667)
+})
+
+test('mixed post-write and pre-write interruptions across WT and Herdr render.json recover cleanly on retry', async ($, on) => {
+  const herdrDir = `${HOME}/.config/herdr-app`
+  const herdrSettings = `${herdrDir}/settings.json`
+  const herdrRender = `${herdrDir}/render.json`
+  const retroStateFile = `${HOME}/.claude/themmey/retro-state.json`
+  const installedFiles = new Set<string>([
+    norm('C:/local/Microsoft/Windows/Fonts/BigBlueTermPlusNerdFontMono-Regular.ttf'),
+    norm('C:/Windows/Fonts/consola.ttf'),
+    norm('C:/local/Programs/herdr-app/dwrite.dll'),
+  ])
+  const { files, log } = world(
+    on,
+    { APPDATA: 'C:/roaming', LOCALAPPDATA: 'C:/local' },
+    path => installedFiles.has(norm(path)),
+  )
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  files.set(WT, JSON.stringify({
+    theme: 'dark',
+    schemes: [{ name: scheme(fallback) }],
+    profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback), font: { face: 'JetBrains Mono', size: 10 } }] },
+  }))
+  files.set(herdrSettings, JSON.stringify({ font: 'BitstromWera Nerd Font', font_size: 12 }, null, 2))
+  await $.session.start(START)
+
+  await $.command.run({ ...RUN, args: 'qbasic --font' })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('BigBlueTermPlus Nerd Font Mono')
+  expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'aliased', font: 'BigBlueTermPlus Nerd Font Mono' })
+
+  // 1) Command Prompt writes WT + Herdr, then fails postState journal save (#2 retroState write).
+  let retroWrites = 0
+  log.writeFail = p => {
+    if (norm(p) === norm(retroStateFile) && ++retroWrites === 2) throw new Error('postState interrupted')
+  }
+  await $.command.run({ ...RUN, args: 'command-prompt --font' })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
+  expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'aliased', font: 'Lucida Console' })
+
+  // 2) PowerShell saves preState (#1 retroState write), then fails app writes AND postState (#2 retroState write) before WT/Herdr are written.
+  retroWrites = 0
+  log.writeFail = p => {
+    const np = norm(p)
+    if (np === norm(retroStateFile) && ++retroWrites === 2) throw new Error('rollback save interrupted')
+    if (np === norm(WT) || np === norm(herdrRender) || np === norm(herdrSettings)) throw new Error('app write interrupted')
+  }
+  await $.command.run({ ...RUN, args: 'powershell --font' })
+  log.writeFail = undefined
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
+  expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'aliased', font: 'Lucida Console' })
+
+  // 3) Retry PowerShell applies Consolas/cleartype cleanly without marking Lucida Console userOwned, then --no-font restores all originals.
+  await $.command.run({ ...RUN, args: 'powershell --font' })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Consolas')
+  expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'cleartype', font: 'Consolas' })
+  await $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font).toEqual({ face: 'JetBrains Mono', size: 10 })
+  expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'cleartype' })
+  expect(JSON.parse(files.get(retroStateFile)!)).toEqual({})
+})
+
+test('retroLock serializes concurrent session applies and recovers after crashed lock expiry', async ($, on) => {
+  const herdrDir = `${HOME}/.config/herdr-app`
+  const herdrSettings = `${herdrDir}/settings.json`
+  const retroStateFile = `${HOME}/.claude/themmey/retro-state.json`
+  const installedFiles = new Set<string>([
+    norm('C:/local/Microsoft/Windows/Fonts/BigBlueTermPlusNerdFontMono-Regular.ttf'),
+    norm('C:/Windows/Fonts/consola.ttf'),
+    norm('C:/local/Programs/herdr-app/dwrite.dll'),
+  ])
+  const storeMap = new Map<string, { value: unknown; version: number }>()
+  let failStoreReads = 0
+  on('store.get', async (_$, e) => {
+    if (e.key === 'retroLock' && failStoreReads > 0) {
+      failStoreReads--
+      throw new Error('store read unavailable')
+    }
+    const held = storeMap.get(e.key)
+    return e.isVersioned ? { value: held?.value, version: held?.version ?? 0 } : { value: held?.value }
+  })
+  on('store.set', async (_$, e) => {
+    const cur = storeMap.get(e.key)
+    const ver = cur?.version ?? 0
+    if (e.ifVersion !== undefined && e.ifVersion !== ver) {
+      return { value: { isSet: false, version: ver } }
+    }
+    storeMap.set(e.key, { value: e.value, version: ver + 1 })
+    return { value: { isSet: true, version: ver + 1 } }
+  })
+  const { files, log } = world(
+    on,
+    { APPDATA: 'C:/roaming', LOCALAPPDATA: 'C:/local' },
+    path => installedFiles.has(norm(path)),
+    undefined,
+    true,
+    true,
+  )
+  const clock = mock.clock(on)
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  files.set(WT, JSON.stringify({
+    theme: 'dark',
+    schemes: [{ name: scheme(fallback) }],
+    profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback), font: { face: 'JetBrains Mono', size: 10 } }] },
+  }))
+  files.set(herdrSettings, JSON.stringify({ font: 'BitstromWera Nerd Font', font_size: 12 }, null, 2))
+  await $.session.start(START)
+
+  // 1) Lease held while WT write is in flight, then released cleanly on completion.
+  let finishSlow = () => {}
+  log.slow = { path: WT, done: new Promise<void>(resolve => { finishSlow = resolve }) }
+  const run1 = $.command.run({ ...RUN, args: 'qbasic --font' })
+  await clock.settle()
+  expect(storeMap.get('retroLock')?.value).toMatchObject({
+    owner: expect.any(String),
+    at: expect.any(Number),
+  })
+  log.slow = undefined
+  finishSlow()
+  await run1
+  expect(storeMap.get('retroLock')?.value).toBeNull()
+
+  // 2) Active foreign retroLock delays reading WT/retro-state until released, avoiding clobbering another session's apply.
+  storeMap.set('retroLock', { value: { owner: 'other-session', at: Date.now() }, version: (storeMap.get('retroLock')?.version ?? 0) + 1 })
+  const run2 = $.command.run({ ...RUN, args: 'powershell --font' })
+  await clock.advance(50)
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('BigBlueTermPlus Nerd Font Mono')
+
+  const otherWt = JSON.parse(files.get(WT)!)
+  otherWt.profiles.list[0].colorScheme = scheme(list.find(t => t.slug === 'command-prompt')!)
+  otherWt.profiles.list[0].antialiasingMode = 'aliased'
+  otherWt.profiles.list[0].intenseTextStyle = 'none'
+  otherWt.profiles.list[0].font = {
+    face: 'Lucida Console',
+    size: 10,
+    weight: 'normal',
+    cellHeight: '1.05',
+    cellWidth: '1.0ch',
+  }
+  files.set(WT, JSON.stringify(otherWt))
+  const otherRetro = JSON.parse(files.get(retroStateFile)!)
+  const wtProf = otherRetro.wt[WT.replace(/\//g, '\\')] ?? otherRetro.wt[WT]
+  wtProf.profiles['{61c54bbd-c2c6-5271-96e7-009a87ff44bf}'].fontFace.applied = 'Lucida Console'
+  wtProf.profiles['{61c54bbd-c2c6-5271-96e7-009a87ff44bf}'].fontSize.applied = 10
+  wtProf.profiles['{61c54bbd-c2c6-5271-96e7-009a87ff44bf}'].cellHeight.applied = '1.05'
+  files.set(retroStateFile, JSON.stringify(otherRetro, null, 2) + '\n')
+  storeMap.set('retroLock', { value: null, version: (storeMap.get('retroLock')?.version ?? 0) + 1 })
+
+  await clock.advance(25)
+  await run2
+  const wtProfAfter2Json = JSON.parse(files.get(WT)!).profiles.list[0]
+  expect(wtProfAfter2Json.font.face).toBe('Consolas')
+  expect(wtProfAfter2Json.font.cellHeight).toBe('1.17')
+  expect(wtProfAfter2Json.antialiasingMode).toBe('cleartype')
+  const retroAfter2 = JSON.parse(files.get(retroStateFile)!)
+  const wtProfAfter2 = (retroAfter2.wt[WT.replace(/\//g, '\\')] ?? retroAfter2.wt[WT]).profiles['{61c54bbd-c2c6-5271-96e7-009a87ff44bf}']
+  expect(wtProfAfter2.fontFace).toMatchObject({ hadKey: true, original: 'JetBrains Mono', applied: 'Consolas' })
+  expect(wtProfAfter2.fontFace.userOwned).toBeUndefined()
+  expect(storeMap.get('retroLock')?.value).toBeNull()
+
+  // 3) Crashed foreign holder expires after TTL so --no-font still restores originals cleanly.
+  storeMap.set('retroLock', { value: { owner: 'crashed-session', at: Date.now() }, version: (storeMap.get('retroLock')?.version ?? 0) + 1 })
+  const run3 = $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
+  await clock.advance(10_100)
+  await run3
+  expect(storeMap.get('retroLock')?.value).toBeNull()
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font).toEqual({ face: 'JetBrains Mono', size: 10 })
+  expect(JSON.parse(files.get(herdrSettings)!).font).toBe('BitstromWera Nerd Font')
+  expect(JSON.parse(files.get(retroStateFile)!)).toEqual({})
+
+  // 4) Lease-loss fencing: if another holder steals the lock mid-apply, the stale session aborts before writing Herdr or overwriting retro-state.
+  const herdrBeforeFencing = files.get(herdrSettings)!
+  log.slow = { path: WT, done: new Promise<void>(resolve => { finishSlow = resolve }) }
+  const run4 = $.command.run({ ...RUN, args: 'qbasic --font' })
+  await clock.settle()
+  storeMap.set('retroLock', { value: { owner: 'stealer-session', at: Date.now() }, version: (storeMap.get('retroLock')?.version ?? 0) + 1 })
+  log.slow = undefined
+  finishSlow()
+  const fencedOut = await run4
+  expect(fencedOut.text).toContain('retro settings skipped')
+  expect(files.get(herdrSettings)).toBe(herdrBeforeFencing)
+  // Stale session did not overwrite retro-state with a postState, keeping the preState WT snapshot so --no-font recovers cleanly.
+  storeMap.set('retroLock', { value: null, version: (storeMap.get('retroLock')?.version ?? 0) + 1 })
+  await $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font).toEqual({ face: 'JetBrains Mono', size: 10 })
+  expect(JSON.parse(files.get(herdrSettings)!).font).toBe('BitstromWera Nerd Font')
+  expect(JSON.parse(files.get(retroStateFile)!)).toEqual({})
+
+  // 5) Initial store.get failures fail closed instead of dropping locking and bypassing another session's lease.
+  storeMap.set('retroLock', { value: { owner: 'active-foreign', at: Date.now() }, version: (storeMap.get('retroLock')?.version ?? 0) + 1 })
+  failStoreReads = 3
+  const wtBeforeError = files.get(WT)!
+  const errP = $.command.run({ ...RUN, args: 'qbasic --font' })
+  await clock.advance(100)
+  const errOut = await errP
+  expect(errOut.text).toContain('retro settings skipped')
+  expect(files.get(WT)).toBe(wtBeforeError)
+})
+
+test('exact WT_PROFILE_ID omitted font.size defaults to 12pt over Store size, and PATH herdr-app.exe shim triggers render.json', async ($, on) => {
+  const herdrDir = `${HOME}/.config/herdr-app`
+  const herdrSettings = `${herdrDir}/settings.json`
+  const herdrRender = `${herdrDir}/render.json`
+  const customBin = 'C:/custom-herdr-bin'
+  const installedFiles = new Set<string>([
+    norm('C:/Windows/Fonts/CascadiaMono.ttf'),
+    norm(`${customBin}/herdr-app.exe`),
+    norm(`${customBin}/dwrite.dll`),
+  ])
+  const { files } = world(
+    on,
+    {
+      APPDATA: 'C:/roaming',
+      LOCALAPPDATA: 'C:/local',
+      WT_PROFILE_ID: '{22222222-2222-2222-2222-222222222222}',
+      PATH: customBin,
+    },
+    path => installedFiles.has(norm(path)),
+  )
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  files.set(WT, JSON.stringify({
+    theme: 'dark',
+    schemes: [{ name: scheme(fallback) }],
+    profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback), font: { face: 'JetBrains Mono', size: 10 } }] },
+  }))
+  files.set(WT_PREVIEW, JSON.stringify({
+    theme: 'dark',
+    schemes: [{ name: scheme(fallback) }],
+    profiles: { list: [{ guid: '{22222222-2222-2222-2222-222222222222}', colorScheme: scheme(fallback), font: { face: 'Fira Code' } }] },
+  }))
+  files.set(herdrSettings, JSON.stringify({ font: 'BitstromWera Nerd Font', font_size: 13 }, null, 2))
+  await $.session.start(START)
+
+  await $.command.run({ ...RUN, args: 'campbell --font' })
+  // Exact WT_PROFILE_ID had omitted font.size -> defaults to 12pt (= 16px in Herdr) rather than Store's 10pt (= 13px).
+  expect(JSON.parse(files.get(herdrSettings)!).font_size).toBe(16)
+  expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'cleartype', font: 'Cascadia Mono' })
+})
+
+test('Orca offline SQLite sync, running deferral, DirectWrite render.json, and non-clobbering rollback', async ($, on) => {
+  const orcaAppDir = 'E:/Portable/Orca'
+  const orcaCliExe = `${orcaAppDir}/resources/bin/orca.exe`
+  const fakeStandaloneShim = 'C:/fake-orca-shims/orca.exe'
+  const notionDir = 'C:/Apps/Notion'
+  const orcaRender = `${orcaAppDir}/render.json`
+  const orcaData = 'C:/roaming/orca'
+  const orcaIndex = `${orcaData}/orca-profile-index.json`
+  const orcaDbPath = `${orcaData}/profiles/local-default/profile-state.db`
+  const retroStateFile = `${HOME}/.claude/themmey/retro-state.json`
+  const installedFiles = new Set<string>([
+    norm('C:/local/Microsoft/Windows/Fonts/BigBlueTermPlusNerdFontMono-Regular.ttf'),
+    norm('C:/Windows/Fonts/CascadiaMono.ttf'),
+    norm(`${notionDir}/Notion.exe`),
+    norm(`${notionDir}/resources/app.asar`),
+    norm(fakeStandaloneShim),
+    norm(`${orcaAppDir}/Orca.exe`),
+    norm(`${orcaAppDir}/resources/app.asar`),
+    norm(`${orcaAppDir}/dwrite.dll`),
+    norm(orcaCliExe),
+  ])
+  const bundledSync = (path: string) =>
+    norm(path).endsWith(norm('/orca-settings/sync-orca.mjs')) ||
+    norm(path).endsWith(norm('/orca-sync/orca-plugin.json')) ||
+    norm(path).endsWith(norm('/orca-sync/src/worker.mjs'))
+  const { files } = world(
+    on,
+    {
+      APPDATA: 'C:/roaming',
+      LOCALAPPDATA: 'C:/local',
+      PATH: `${notionDir};C:/fake-orca-shims;${orcaAppDir}/resources/bin`,
+      ORCA_USER_DATA: orcaData,
+    },
+    path => installedFiles.has(norm(path)) || (!norm(path).startsWith(norm(HOME)) && bundledSync(path)),
+    path => (!norm(path).startsWith(norm(HOME)) && bundledSync(path) ? `// bundled ${path}` : undefined),
+  )
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  files.set(WT, JSON.stringify({
+    theme: 'dark',
+    schemes: [{ name: scheme(fallback) }],
+    profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback), font: { face: 'JetBrains Mono', size: 9 } }] },
+  }))
+  files.set(orcaIndex, JSON.stringify({ schemaVersion: 1, activeProfileId: 'local-default', profiles: [{ id: 'local-default' }] }))
+
+  let orcaRunning = false
+  let busyOnWriteRace = false
+  let revConflictOnWrite = false
+  let flipRunningOnCommit = false
+  let startAfterSqlCommit = false
+  let failRead = false
+  let badStatus: 'none' | 'exit1' | 'malformed' = 'none'
+  let orcaRev = 100
+  let orcaSettings: Record<string, unknown> = {
+    theme: 'dark',
+    terminalFontFamily: 'JetBrains Mono NL',
+    terminalFontSize: 14,
+    terminalFontWeight: 400,
+    terminalFontWeightBold: 900,
+    terminalLineHeight: 1,
+    terminalLigatures: 'auto',
+    terminalCursorStyle: 'block',
+  }
+  let orcaAppearance: string | undefined
+  const liveRpcCalls: string[] = []
+  const sqliteWrites: number[] = []
+
+  on('process.run', async (_$, event) => {
+    const argv = event.argv
+    if (argv[0] === 'node' && norm(argv[1]!).endsWith(norm('/.claude/themmey/sync-orca.mjs'))) {
+      if (argv.includes('--read')) {
+        if (failRead) {
+          return {
+            value: {
+              exitCode: 0,
+              stdout: JSON.stringify({ ok: false, reason: 'invalid-profile-index' }),
+              stderr: '',
+              isStdoutTruncated: false,
+              isStderrTruncated: false,
+            },
+          }
+        }
+        return {
+          value: {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              ok: true,
+              busy: orcaRunning,
+              profileId: 'local-default',
+              dbPath: orcaDbPath,
+              revision: orcaRev,
+              docRevision: orcaRev,
+              settingsJson: JSON.stringify(orcaSettings),
+              ...(orcaAppearance !== undefined ? { appearanceJson: orcaAppearance } : {}),
+            }),
+            stderr: '',
+            isStdoutTruncated: false,
+            isStderrTruncated: false,
+          },
+        }
+      }
+      if (argv.includes('--write')) {
+        const pfIdx = argv.indexOf('--payload-file')
+        const req = JSON.parse(files.get(argv[pfIdx + 1]!)!) as {
+          expectedRevision: number
+          settingsJson: string
+          appearanceJson?: string
+        }
+        if (orcaRunning || busyOnWriteRace || revConflictOnWrite || req.expectedRevision !== orcaRev) {
+          return {
+            value: {
+              exitCode: 0,
+              stdout: JSON.stringify({
+                ok: false,
+                reason: orcaRunning || busyOnWriteRace ? 'busy' : 'revision-conflict',
+              }),
+              stderr: '',
+              isStdoutTruncated: false,
+              isStderrTruncated: false,
+            },
+          }
+        }
+        orcaSettings = JSON.parse(req.settingsJson) as Record<string, unknown>
+        orcaAppearance = req.appearanceJson
+        orcaRev++
+        sqliteWrites.push(orcaRev)
+        if (flipRunningOnCommit) startAfterSqlCommit = true
+        return {
+          value: {
+            exitCode: 0,
+            stdout: JSON.stringify({ ok: true, revision: orcaRev }),
+            stderr: '',
+            isStdoutTruncated: false,
+            isStderrTruncated: false,
+          },
+        }
+      }
+    }
+    if (norm(argv[0]!) === norm(orcaCliExe) && argv[1] === 'status') {
+      if (badStatus === 'exit1') {
+        return { value: { exitCode: 1, stdout: '', stderr: 'status error', isStdoutTruncated: false, isStderrTruncated: false } }
+      }
+      if (badStatus === 'malformed') {
+        return { value: { exitCode: 0, stdout: '{}', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+      }
+      const runningNow = orcaRunning || startAfterSqlCommit
+      return {
+        value: {
+          exitCode: 0,
+          stdout: JSON.stringify({ id: 'local-status', ok: true, result: { app: { running: runningNow } } }),
+          stderr: '',
+          isStdoutTruncated: false,
+          isStderrTruncated: false,
+        },
+      }
+    }
+    if ((norm(argv[0]!) === norm(orcaCliExe) || norm(argv[0]!) === norm(fakeStandaloneShim)) && argv[1] === 'plugin') {
+      liveRpcCalls.push(JSON.parse(argv[7]!).name)
+      return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    return { value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+
+  await $.session.start(START)
+
+  // 1) Stopped Orca + QBasic --font: writes SQLite offline, creates Orca render.json, skips redundant live plugin dev request.
+  const out1 = await $.command.run({ ...RUN, args: 'qbasic --font' })
+  expect(out1.text).toContain('Orca terminal theme')
+  expect(sqliteWrites).toHaveLength(1)
+  expect(liveRpcCalls).toEqual([])
+  expect(orcaSettings).toMatchObject({
+    terminalFontFamily: 'BigBlueTermPlus Nerd Font Mono',
+    terminalFontSize: 12,
+    terminalFontWeight: 400,
+    terminalFontWeightBold: 400,
+    terminalLineHeight: 1,
+    terminalLigatures: 'off',
+    terminalCursorStyle: 'block',
+    codeFontSmoothing: 'native',
+  })
+  expect(JSON.parse(orcaAppearance!).dark).toBeDefined()
+  expect(JSON.parse(files.get(orcaRender)!)).toEqual({ antialiasingMode: 'aliased', font: 'BigBlueTermPlus Nerd Font Mono' })
+
+  // 2) Running Orca + Campbell --font: live RPC updates colors while SQLite and render.json stay in lockstep until Orca closes.
+  orcaRunning = true
+  const out2 = await $.command.run({ ...RUN, args: 'campbell --font' })
+  expect(out2.text).toContain('Orca font/spacing queued for when Orca is closed')
+  expect(sqliteWrites).toHaveLength(1)
+  expect(liveRpcCalls).toEqual(['Campbell'])
+  expect(orcaSettings.terminalFontFamily).toBe('BigBlueTermPlus Nerd Font Mono')
+  expect(JSON.parse(files.get(orcaRender)!)).toEqual({ antialiasingMode: 'aliased', font: 'BigBlueTermPlus Nerd Font Mono' })
+  const retroMid = JSON.parse(files.get(retroStateFile)!)
+  const midOrcaSlot = retroMid.orca[norm(orcaDbPath)] ?? retroMid.orca[orcaDbPath]
+  expect(midOrcaSlot.terminalFontFamily.original).toBe('JetBrains Mono NL')
+
+  // 3) Stopped Orca + non-Windows --no-font: restores Orca SQLite originals and resets render.json to cleartype.
+  orcaRunning = false
+  await $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
+  expect(sqliteWrites).toHaveLength(2)
+  expect(orcaSettings).toMatchObject({
+    terminalFontFamily: 'JetBrains Mono NL',
+    terminalFontSize: 14,
+    terminalFontWeightBold: 900,
+    terminalLineHeight: 1,
+    terminalLigatures: 'auto',
+    terminalCursorStyle: 'block',
+  })
+  expect(Object.hasOwn(orcaSettings, 'codeFontSmoothing')).toBe(false)
+  expect(JSON.parse(files.get(orcaRender)!)).toEqual({ antialiasingMode: 'cleartype' })
+  const retroEnd = JSON.parse(files.get(retroStateFile)!)
+  expect(retroEnd.orca).toBeUndefined()
+  expect(retroEnd.orcaRender).toBeUndefined()
+
+  // 4) Startup race: Orca starts between --read (busy:false) and --write (busy:true); render.json stays cleartype and live RPC runs.
+  busyOnWriteRace = true
+  const outRace = await $.command.run({ ...RUN, args: 'qbasic --font' })
+  busyOnWriteRace = false
+  expect(outRace.text).toContain('Orca font/spacing queued for when Orca is closed')
+  expect(liveRpcCalls).toEqual(['Campbell', 'QBasic'])
+  expect(JSON.parse(files.get(orcaRender)!)).toEqual({ antialiasingMode: 'cleartype' })
+  expect(JSON.parse(files.get(retroStateFile)!).orcaRender).toBeUndefined()
+
+  // 5) Revision-conflict on --write also blocks render.json so SQLite and DirectWrite never split.
+  revConflictOnWrite = true
+  const outConflict = await $.command.run({ ...RUN, args: 'qbasic --font' })
+  revConflictOnWrite = false
+  expect(outConflict.text).toContain('Orca skipped (revision-conflict)')
+  expect(JSON.parse(files.get(orcaRender)!)).toEqual({ antialiasingMode: 'cleartype' })
+  expect(JSON.parse(files.get(retroStateFile)!).orcaRender).toBeUndefined()
+
+  // 6) Post-commit startup race: SQLite commits cleanly, then Orca starts before render.json write; render.json aborts!
+  flipRunningOnCommit = true
+  startAfterSqlCommit = false
+  await $.command.run({ ...RUN, args: 'qbasic --font' })
+  flipRunningOnCommit = false
+  startAfterSqlCommit = false
+  expect(sqliteWrites).toHaveLength(3)
+  expect(JSON.parse(files.get(orcaRender)!)).toEqual({ antialiasingMode: 'cleartype' })
+  expect(JSON.parse(files.get(retroStateFile)!).orcaRender).toBeUndefined()
+
+  // 7) Failed offline --read blocks render.json even when status reports stopped.
+  failRead = true
+  await $.command.run({ ...RUN, args: 'qbasic --font' })
+  failRead = false
+  expect(sqliteWrites).toHaveLength(3)
+  expect(JSON.parse(files.get(orcaRender)!)).toEqual({ antialiasingMode: 'cleartype' })
+  expect(JSON.parse(files.get(retroStateFile)!).orcaRender).toBeUndefined()
+
+  // 8) Failing or malformed orca status --json blocks both offline SQLite and render.json writes.
+  for (const mode of ['exit1', 'malformed'] as const) {
+    badStatus = mode
+    const outUnknown = await $.command.run({ ...RUN, args: 'qbasic --font' })
+    badStatus = 'none'
+    expect(outUnknown.text).toContain('Orca skipped (status unavailable)')
+    expect(sqliteWrites).toHaveLength(3)
+    expect(JSON.parse(files.get(orcaRender)!)).toEqual({ antialiasingMode: 'cleartype' })
+    expect(JSON.parse(files.get(retroStateFile)!).orcaRender).toBeUndefined()
+  }
+})
+
+test('invalid ORCA_APP_DIR override without Orca resources is ignored and never writes render.json', async ($, on) => {
+  const notionDir = 'C:/Apps/Notion'
+  const installedFiles = new Set<string>([
+    norm('C:/local/Microsoft/Windows/Fonts/BigBlueTermPlusNerdFontMono-Regular.ttf'),
+    norm(`${notionDir}/Notion.exe`),
+    norm(`${notionDir}/resources/app.asar`),
+    norm('C:/fake-orca-shims/orca.exe'),
+  ])
+  const { files } = world(
+    on,
+    {
+      APPDATA: 'C:/roaming',
+      LOCALAPPDATA: 'C:/local',
+      ORCA_APP_DIR: notionDir,
+      PATH: 'C:/fake-orca-shims',
+    },
+    path => installedFiles.has(norm(path)),
+  )
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  await $.session.start(START)
+  await $.command.run({ ...RUN, args: 'qbasic --font' })
+  expect(files.has(`${notionDir}/render.json`)).toBe(false)
+})
+
+test('missing Orca profile DB leaves render.json untouched and ORCA_USER_DATA_PATH overrides APPDATA', async ($, on) => {
+  const orcaAppDir = 'E:/Portable/Orca'
+  const customData = 'D:/CustomOrcaData'
+  const installedFiles = new Set<string>([
+    norm('C:/local/Microsoft/Windows/Fonts/BigBlueTermPlusNerdFontMono-Regular.ttf'),
+    norm(`${orcaAppDir}/Orca.exe`),
+    norm(`${orcaAppDir}/resources/app.asar`),
+    norm(`${orcaAppDir}/resources/bin/orca.exe`),
+    norm(`${orcaAppDir}/dwrite.dll`),
+  ])
+  const bundledSync = (path: string) => norm(path).endsWith(norm('/orca-settings/sync-orca.mjs'))
+  const { files } = world(
+    on,
+    {
+      APPDATA: 'C:/roaming',
+      LOCALAPPDATA: 'C:/local',
+      ORCA_USER_DATA_PATH: customData,
+      PATH: `${orcaAppDir}/resources/bin`,
+    },
+    path => installedFiles.has(norm(path)) || (!norm(path).startsWith(norm(HOME)) && bundledSync(path)),
+    path => (!norm(path).startsWith(norm(HOME)) && bundledSync(path) ? '// bundled sync-orca\n' : undefined),
+  )
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  files.set(`${orcaAppDir}/render.json`, JSON.stringify({ antialiasingMode: 'cleartype' }))
+  const seenUserData: string[] = []
+  on('process.run', async (_$, event) => {
+    if (norm(event.argv[0]!) === norm(`${orcaAppDir}/resources/bin/orca.exe`) && event.argv[1] === 'status') {
+      return { value: { exitCode: 0, stdout: JSON.stringify({ id: 'local-status', ok: true, result: { app: { running: false } } }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    const idx = event.argv.indexOf('--user-data')
+    if (idx >= 0) seenUserData.push(event.argv[idx + 1]!)
+    return { value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  // Because no profile DB exists under customData, render.json must NOT be touched even when status reports stopped.
+  await $.session.start(START)
+  await $.command.run({ ...RUN, args: 'qbasic --font' })
+  expect(JSON.parse(files.get(`${orcaAppDir}/render.json`)!)).toEqual({ antialiasingMode: 'cleartype' })
+
+  // When a DB exists under ORCA_USER_DATA_PATH, sync-orca.mjs is invoked against customData rather than APPDATA/orca.
+  files.set(`${customData}/orca-profile-index.json`, JSON.stringify({ schemaVersion: 1, activeProfileId: 'local-default', profiles: [{ id: 'local-default' }] }))
+  await $.command.run({ ...RUN, args: 'qbasic --font' })
+  expect(seenUserData).toEqual([customData])
 })
