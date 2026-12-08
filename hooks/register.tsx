@@ -149,10 +149,10 @@ async function matches($: EngineInterface, section: Tab, text: string) {
 export const TRY_ON_MS = 150
 let tryOn = 0 // bumped by each highlight change; a waiting try-on runs only while it is still the latest
 let applying: Promise<unknown> = Promise.resolve() // applies run one at a time
-/** One opening of the picker: the slug and retro-font toggle it opened on, for Esc, and the backups made since: one per file, not one per try-on. */
-type Picking = { opened: string; openedFont: boolean; toggledFont: boolean; backups: Set<string> }
+/** One opening of the picker: the slugs and retro-font toggle it opened on, for Esc, and the backups made since: one per file, not one per try-on. */
+type Picking = { opened: string; openedOutside: string; openedFont: boolean; toggledFont: boolean; backups: Set<string> }
 let pick: Picking | undefined // the open picker
-let settling: { slug: string } | undefined // the theme a keep or an undo still writes: a picker that opens now opens on it
+let settling: { slug: string; outside?: string } | undefined // the theme a keep or an undo still writes: a picker that opens now opens on it
 
 /** Resolves when no apply runs or waits. */
 export const idle = async () => {
@@ -200,11 +200,11 @@ function scheduleTryOn($: EngineInterface, force = false) {
  * 50 ms budget. The place in the queue is taken at once, and `slug` is named as the theme on its way: a picker
  * opened before the writes end opens on it, and its Esc goes back to it.
  */
-async function settle($: EngineInterface, slug: string | undefined, work: (made: Set<string> | undefined) => Promise<void>) {
+async function settle($: EngineInterface, slug: string | undefined, work: (made: Set<string> | undefined) => Promise<void>, outsideSlug?: string) {
   tryOn++
   const mine = pick
   pick = undefined
-  const token = slug ? (settling = { slug }) : undefined
+  const token = slug ? (settling = { slug, outside: outsideSlug }) : undefined
   let release = () => {}
   const released = new Promise<void>(resolve => { release = resolve })
   void queue(async () => {
@@ -248,7 +248,7 @@ async function changeQuery($: EngineInterface, text: string, active = true) {
 async function keep($: EngineInterface, theme: Theme) {
   await settle($, theme.slug, async made => {
     try {
-      await apply($, theme, false, made)
+      await apply($, theme, false, made, false)
     } catch (error) {
       $.ui.toast(`Could not apply ${theme.name}: ${String(error)}`)
     }
@@ -259,22 +259,25 @@ async function keep($: EngineInterface, theme: Theme) {
 async function undo($: EngineInterface) {
   const mine = pick
   const back = findTheme(mine?.opened ?? '')
+  const backOutside = findTheme(mine?.openedOutside ?? '') ?? back
   const openedFont = mine?.openedFont
   const toggledFont = mine?.toggledFont === true
   await settle($, back?.slug, async made => {
     const storeFont = (await $.store.get('windowsFont')) === true
     if (toggledFont && openedFont !== undefined && storeFont !== openedFont) await setWindowsFont($, openedFont)
     const fontApplied = await read($, appliedFont)
-    const expectedFont = Boolean(back?.windows && (toggledFont ? openedFont : storeFont))
+    const expectedFont = Boolean((backOutside ?? back)?.windows && (toggledFont ? openedFont : storeFont))
     const fontDrifted = toggledFont && openedFont !== undefined && fontApplied !== expectedFont
-    if (!back || (!fontDrifted && back.slug === (await read($, current)))) return
+    const curOutside = await read($, outside)
+    const outsideDrifted = Boolean(backOutside && curOutside && backOutside.slug !== curOutside)
+    if (!back || (!fontDrifted && !outsideDrifted && back.slug === (await read($, current)))) return
     try {
-      await apply($, back, true, made)
+      await apply($, back, true, made, false, backOutside ?? back)
       $.ui.toast(`Theme: back to ${back.label}`)
     } catch (error) {
       $.ui.toast(`Could not apply ${back.name}: ${String(error)}`)
     }
-  })
+  }, backOutside?.slug)
 }
 
 async function navigate($: EngineInterface, key: MoveKey | 'random') {
@@ -427,13 +430,15 @@ async function observe($: EngineInterface): Promise<unknown> {
 
 /** Claude Code now draws the live file: the terminals take the theme that waited for it, however late the selection came. */
 async function flushPending($: EngineInterface): Promise<void> {
-  const slug = await read($, pending)
+  const raw = await read($, pending)
+  const askPendingFlip = !raw.endsWith(':no-ask')
+  const slug = raw.replace(/:no-ask$/, '')
   const theme = slug ? ordered().find(t => t.slug === slug) : undefined
   const root = await home($)
   if (!theme || !root) return
   await update($, pending, () => '')
   const winFontAtApply = (await $.store.get('windowsFont')) === true
-  const outsideRes = await applyOutsideAsked($, root, theme, false, undefined, winFontAtApply)
+  const outsideRes = await applyOutsideAsked($, root, theme, false, undefined, winFontAtApply, askPendingFlip)
   if (outsideRes.didRun) await update($, appliedFont, () => outsideRes.appliedFont)
 }
 
@@ -458,7 +463,7 @@ async function openThemeDialog($: EngineInterface): Promise<void> {
 
 /** Writes the theme everywhere it shows: Claude Code, Windows Terminal, the shared accent file. */
 /** quiet: a try-on from the picker, so no toast and no /theme dialog until the person keeps a theme. */
-async function apply($: EngineInterface, theme: Theme, quiet = false, made?: Set<string>): Promise<string[]> {
+async function apply($: EngineInterface, theme: Theme, quiet = false, made?: Set<string>, askFlip = !quiet, outsideTheme: Theme = theme): Promise<string[]> {
   const root = await home($)
   // With no home folder every path would start at the drive root: nothing is written there.
   if (!root) throw new Error(NO_HOME)
@@ -521,11 +526,11 @@ async function apply($: EngineInterface, theme: Theme, quiet = false, made?: Set
   const winFontAtApply = (await $.store.get('windowsFont')) === true
   let appliedFontResult: boolean | undefined
   if (select) {
-    if (!quiet) await update($, pending, () => theme.slug)
+    if (!quiet) await update($, pending, () => (askFlip ? theme.slug : `${theme.slug}:no-ask`))
     notes.push('terminals wait until Claude Code shows the theme')
   } else {
     await update($, pending, () => '')
-    const outsideRes = await applyOutsideAsked($, root, theme, quiet, made, winFontAtApply)
+    const outsideRes = await applyOutsideAsked($, root, outsideTheme, quiet, made, winFontAtApply, askFlip)
     notes.push(...outsideRes.notes)
     if (outsideRes.didRun) appliedFontResult = outsideRes.appliedFont
   }
@@ -1011,7 +1016,8 @@ async function withRetroState<T>(
 
 /**
  * The terminals are shared by every Claude Code window, and each window keeps its own theme until it restarts.
- * A pick that turns the terminals from dark to light (or back) asks first; a try-on never flips them.
+ * Live picker try-ons, picker keeps, and Esc undo switch terminals between dark and light directly;
+ * direct non-picker commands that flip brightness ask first.
  */
 async function applyOutsideAsked(
   $: EngineInterface,
@@ -1020,12 +1026,12 @@ async function applyOutsideAsked(
   quiet: boolean,
   made: Set<string> | undefined,
   winFontAtApply?: boolean,
+  askFlip = !quiet,
 ): Promise<{ notes: string[]; didRun: boolean; appliedFont: boolean }> {
   const shown = await read($, outside)
   const was = ordered().find(t => t.slug === shown)
   const flips = was ? was.dark !== theme.dark : !theme.dark
-  if (flips) {
-    if (quiet) return { notes: ['terminals keep their colors during a try-on'], didRun: false, appliedFont: false }
+  if (flips && askFlip) {
     let answer = ''
     try {
       answer = await $.ui.ask(FLIP_QUESTION, { header: 'Terminals', options: [FLIP_YES, FLIP_NO] })
@@ -1919,14 +1925,18 @@ async function follow($: EngineInterface, preference: unknown): Promise<string[]
 }
 
 export const openPicker = async ($: EngineInterface) => {
-  const shown = (await read($, current)) || (await currentSlug($))
+  const pendingSettle = settling
+  const shown = pendingSettle?.slug ?? ((await read($, current)) || (await currentSlug($)))
   await update($, current, was => was || shown)
   // A keep or an undo that still writes: its theme is the one this picker opens on.
-  const now = settling?.slug ?? shown
+  const now = pendingSettle?.slug ?? shown
   const start = findTheme(now) ?? DEFAULT_THEME
   tryOn++
-  const openedFont = (await $.store.get('windowsFont')) === true
-  pick = { opened: now, openedFont, toggledFont: false, backups: new Set() }
+  const [openedFont, openedOutside] = await Promise.all([
+    $.store.get('windowsFont').then(v => v === true),
+    pendingSettle ? Promise.resolve(pendingSettle.outside ?? pendingSettle.slug) : read($, outside),
+  ])
+  pick = { opened: now, openedOutside, openedFont, toggledFont: false, backups: new Set() }
   await Promise.all([
     $.state.set(HIGHLIGHT, start.slug), $.state.set(TAB, start.windows ? 'windows' : start.dark ? 'dark' : 'light'),
     $.state.set(QUERY, ''), $.state.set(SEARCHING, false),

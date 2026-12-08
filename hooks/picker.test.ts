@@ -138,7 +138,10 @@ const person = { kind: 'person' as const }
 const pane = { component: 'Pane' as const, requestId: PANE, plugin: PLUGIN }
 // The kit's key driver only drives Client elements. Exercise the registered pane
 // handler with fresh session atoms and a store that can be shared across worlds.
-function keyWorld(store = new Map<string, { value: unknown; version: number }>()) {
+function keyWorld(
+  store = new Map<string, { value: unknown; version: number }>(),
+  hooks?: { onStateGet?: (key: string) => Promise<void> },
+) {
   const state = new Map<string, unknown>([['highlight', fallback.slug], ['tab', 'dark']])
   const written = new Map<string, string>()
   const passed: string[] = []
@@ -148,7 +151,10 @@ function keyWorld(store = new Map<string, { value: unknown; version: number }>()
   const sealed = new Set<string>()
   const host = {
     state: {
-      get: async ({ key }: { key: string }) => ({ value: state.get(key), version: 0 }),
+      get: async ({ key }: { key: string }) => {
+        if (hooks?.onStateGet) await hooks.onStateGet(key)
+        return { value: state.get(key), version: 0 }
+      },
       set: async ({ key }: { key: string }, value: unknown) => { state.set(key, value); return { isSet: true } },
     },
     store: {
@@ -1262,9 +1268,125 @@ test('starting on a light theme updates themmey.json and agy-colors.json on ligh
   await clock.advance(1)
   expect(log.asked).toEqual([])
 
-  // Flipping from light to dark asks first.
+  // Flipping from light to dark via direct command asks first.
   await $.command.run({ ...RUN, args: pick.slug })
   expect(log.asked).toEqual([FLIP_QUESTION])
+  await ui.unmount()
+})
+
+test('previewing a light theme from a dark picker auto-switches live file and terminals, and Esc restores dark', async ($, on) => {
+  const { files, log } = world(on)
+  const clock = mock.clock(on)
+  const herdrSettings = `${HOME}/.config/herdr-app/settings.json`
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  files.set(herdrSettings, JSON.stringify({ font: 'JetBrains Mono', appearance: 'dark' }, null, 2))
+
+  await $.session.start(START)
+  await $.command.run({ ...RUN, args: '' })
+  const ui = await mount($)
+  await ui.press({ key: 'tab-light' })
+  await clock.advance(TRY_ON_MS)
+  await drained()
+
+  expect(log.asked).toEqual([])
+  expect(JSON.parse(files.get(LIVE_FILE)!).base).toBe('light-daltonized')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe(scheme(light))
+  expect(JSON.parse(files.get(herdrSettings)!).appearance).toBe('light')
+  await ui.unmount()
+
+  // Esc restores dark polarity cleanly without asking.
+  const keys = keyWorld()
+  keys.state.set('current', fallback.slug)
+  await keys.open()
+  keys.state.set('current', light.slug)
+  keys.written.set(`${HOME}/.config/herdr-app`, '')
+  keys.written.set(herdrSettings, files.get(herdrSettings)!)
+  keys.written.set(WT, files.get(WT)!)
+  await keys.key('escape')
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(JSON.parse(keys.written.get(LIVE_FILE)!).base).toBe('dark-daltonized')
+  expect(JSON.parse(keys.written.get(WT)!).profiles.list[0].colorScheme).toBe(scheme(fallback))
+  expect(JSON.parse(keys.written.get(herdrSettings)!).appearance).toBe('dark')
+})
+
+test('Esc restores the terminals opening theme when it differed from Claude Code', async () => {
+  const keys = keyWorld()
+  const herdrSettings = `${HOME}/.config/herdr-app/settings.json`
+  keys.state.set('current', light.slug)
+  keys.state.set('outside', fallback.slug)
+  await keys.open()
+  const otherLight = list.find(t => !t.dark && t.slug !== light.slug)!
+  keys.state.set('current', otherLight.slug)
+  keys.state.set('outside', otherLight.slug)
+  keys.written.set(`${HOME}/.config/herdr-app`, '')
+  keys.written.set(herdrSettings, JSON.stringify({ font: 'JetBrains Mono', appearance: 'light' }, null, 2))
+  keys.written.set(
+    WT,
+    JSON.stringify({
+      schemes: [{ name: scheme(otherLight) }],
+      profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(otherLight) }] },
+    }),
+  )
+  await keys.key('escape')
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(keys.state.get('current')).toBe(light.slug)
+  expect(keys.state.get('outside')).toBe(fallback.slug)
+  expect(JSON.parse(keys.written.get(LIVE_FILE)!).base).toBe('light-daltonized')
+  expect(JSON.parse(keys.written.get(WT)!).profiles.list[0].colorScheme).toBe(scheme(fallback))
+  expect(JSON.parse(keys.written.get(herdrSettings)!).appearance).toBe('dark')
+})
+
+test('Esc on a picker reopened before a pending undo finishes still restores the original terminal theme', async () => {
+  let holdNextCurrentRead: (() => Promise<void>) | undefined
+  const keys = keyWorld(undefined, {
+    onStateGet: async key => {
+      if (key === 'current' && holdNextCurrentRead) {
+        const run = holdNextCurrentRead
+        holdNextCurrentRead = undefined
+        await run()
+      }
+    },
+  })
+  keys.state.set('current', light.slug)
+  keys.state.set('outside', fallback.slug)
+  await keys.open()
+  const otherLight = list.find(t => !t.dark && t.slug !== light.slug)!
+  keys.state.set('current', otherLight.slug)
+  keys.state.set('outside', otherLight.slug)
+  await keys.key('escape')
+  // Simulate undo completing between openPicker's awaiting current-state read and pick setup.
+  holdNextCurrentRead = async () => {
+    await keys.timers[keys.timers.length - 1]!()
+    await idle()
+  }
+  await keys.open()
+  expect(keys.state.get('outside')).toBe(fallback.slug)
+  await keys.key('escape')
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(keys.state.get('current')).toBe(light.slug)
+  expect(keys.state.get('outside')).toBe(fallback.slug)
+})
+
+test('deferred picker keep of a light theme auto-switches terminals once /theme selects LIVE without prompting', async ($, on) => {
+  const { files, log, sealed } = world(on)
+  const clock = mock.clock(on)
+  on('command.run', { command: 'theme' }, async () => ({ text: '' }))
+  sealed.add(norm(SETTINGS))
+  await $.session.start(START)
+  await $.command.run({ ...RUN, args: '' })
+  const ui = await mount($)
+  await ui.press({ key: 'tab-light' })
+  await ui.press({ key: 'card-' + light.slug })
+  await clock.advance(1)
+  expect(log.asked).toEqual([])
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  await clock.advance(2000)
+  expect(log.asked).toEqual([])
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe(scheme(light))
   await ui.unmount()
 })
 

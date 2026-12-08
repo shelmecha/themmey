@@ -74,7 +74,7 @@ Type `/themmey` to open the picker.
 
 Type `/themmey <name>` to apply a theme directly (pass `--font` or `--no-font` to toggle optional era-matched console fonts and cell spacing on Windows themes: `Fixedsys Excelsior` (or `Courier New`) on Windows 3.1, `Lucida Console` on Command Prompt and Command Silver, `Consolas` on PowerShell, `Cascadia Mono` on Campbell, and installed IBM VGA or CRT pixel fonts or `Lucida Console` on MS-DOS, QBasic, and Phosphor Amber, with macOS and Linux counterparts, syncing line height, cell width, font size, and weights in Windows Terminal and Herdr; if you already had `--font` on, run `/themmey <name> --font` once to refresh).
 
-The terminals are shared by every Claude Code window, and each window keeps its colors until it restarts. So a pick that turns the terminals from dark to light (or back) asks first, and a try-on leaves them as they are.
+The terminals are shared by every Claude Code window, and each window keeps its colors until it restarts. Picker previews, keeps, and `Esc` undo auto-switch terminals between dark and light directly; direct `/themmey <name>` commands ask first before flipping brightness.
 
 On the first run, while Claude Code is still on one of its own themes, a highlight shows in the picker only. `Enter` applies the theme everywhere, and from then on each highlight is tried on live.
 
