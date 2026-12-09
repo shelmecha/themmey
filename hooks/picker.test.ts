@@ -48,6 +48,9 @@ class Files extends Map<string, string> {
   override has(path: string) {
     return super.has(this.normalize(path))
   }
+  override delete(path: string) {
+    return super.delete(this.normalize(path))
+  }
   override set(path: string, text: string) {
     return super.set(this.normalize(path), text)
   }
