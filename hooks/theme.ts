@@ -2980,7 +2980,30 @@ export function toAgyColors(theme: Theme): Record<string, string> {
  * Themmey's own status line command: the script in `.claude/themmey`. The same file name in another folder, or a
  * longer file name in that folder (`agy-statusline.mjs.backup`), is the person's.
  */
-const isThemmeyAgyCommand = (command: string): boolean => /[\\/]\.claude[\\/]themmey[\\/]agy-statusline\.mjs(?=["'\s]|$)/.test(command)
+const isThemmeyAgyCommand = (command: string): boolean => {
+  const trimmed = command.trim()
+  if (!trimmed || /[\r\n]/.test(trimmed)) return false
+  const match = /^("[^"]+"|'[^']+'|[^\s"']+)[ \t]+("[^"]+"|'[^']+'|[^\s"']+)(.*)$/.exec(trimmed)
+  if (!match) return false
+  const [rawExe, rawScript, tail] = [match[1]!, match[2]!, match[3] ?? '']
+  if (tail && !/^[ \t]/.test(tail)) return false
+  const hasShellMeta = (tok: string) =>
+    tok.startsWith('"')
+      ? /`|\$\(/.test(tok)
+      : tok.startsWith("'")
+        ? false
+        : /[&|;<>`]|\$\(/.test(tok)
+  if (hasShellMeta(rawExe) || hasShellMeta(rawScript)) return false
+  const tailOutside = tail.replace(/"[^"]*"|'[^']*'/g, m => (m.startsWith('"') && /`|\$\(/.test(m) ? ';' : ''))
+  if (/["'&|;<>`]|\$\(/.test(tailOutside)) return false
+  const unquote = (tok: string) =>
+    (tok.startsWith('"') && tok.endsWith('"')) || (tok.startsWith("'") && tok.endsWith("'")) ? tok.slice(1, -1) : tok
+  const exe = unquote(rawExe)
+  const script = unquote(rawScript)
+  if (exe.includes('=')) return false
+  if (!/^(?:.*[\\/])?node(?:\.exe)?$/i.test(exe)) return false
+  return /[\\/]\.claude[\\/]themmey[\\/]agy-statusline\.mjs$/.test(script)
+}
 
 /**
  * Points agy's settings.json at Themmey's status line. A statusLine that is not Themmey's is the person's own

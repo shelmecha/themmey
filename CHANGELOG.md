@@ -1,8 +1,14 @@
 # Changelog
 
+## 0.8.1
+
+- Antigravity CLI (`agy`) status line ownership (`hooks/theme.ts`): Themmey now treats an `agy` status line as its own only when the command runs `node` on `.claude/themmey/agy-statusline.mjs`, so a custom wrapper that merely names Themmey's script as an argument is never overwritten.
+- Linux and macOS test runs (`hooks/picker.test.ts`): the in-memory file map normalizes paths when deleting, so the font uninstall and `/themmey fonts` tests pass on Ubuntu CI as well as Windows.
+- Changelog correction: the 0.8.0 Orca entry now says Orca gets the same cursor shape (blink is not synced).
+
 ## 0.8.0
 
-- Orca terminal sync and Herdr DirectWrite proxy updates (`orca-settings/sync-orca.mjs`, `herdr-render/install.mjs`, `hooks/theme.ts`, `hooks/register.tsx`): Themmey now writes the OS theme palette, era-matched font, smoothing, and cursor shape (the same shape and blink as the other terminals) to Orca's own settings, with a non-clobbering rollback, and the Herdr DirectWrite installer can also detect and shim Orca.
+- Orca terminal sync and Herdr DirectWrite proxy updates (`orca-settings/sync-orca.mjs`, `herdr-render/install.mjs`, `hooks/theme.ts`, `hooks/register.tsx`): Themmey now writes the OS theme palette, era-matched font, smoothing, and cursor shape (the same shape as the other terminals) to Orca's own settings, with a non-clobbering rollback, and the Herdr DirectWrite installer can also detect and shim Orca.
 - Antigravity CLI (`agy`) status line ownership: only the script at `.claude/themmey/agy-statusline.mjs` is managed by Themmey (a same-named script in another folder, or a longer file name in that folder, is yours and is left alone), and a Themmey status line you turned off (`"enabled": false`) stays off.
 - `THIRD-PARTY-NOTICES.md` with the upstream copyright lines and license texts for the adapted palettes, linked from `CREDITS.md`, and clearer Orca setup and uninstall steps in `README.md`.
 

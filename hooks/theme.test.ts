@@ -988,6 +988,25 @@ test('agy status line: colors come from every theme, and only Themmey own status
   expect(updateAgySettings('{"statusLine":{"type":"command","command":"node \\"C:/u/.claude/themmey/agy-statusline.mjs.backup\\""}}', cmd)).toBeUndefined()
   expect(updateAgySettings('{"statusLine":{"type":"command","command":"node C:/u/.claude/themmey/agy-statusline.mjs-old --x"}}', cmd)).toBeUndefined()
   expect(moved({ command: 'node D:/old/.claude/themmey/agy-statusline.mjs --flag' })).toEqual({ type: 'command', command: cmd, enabled: true })
+  // A custom wrapper that only names Themmey's script as an argument is the person's, never Themmey's.
+  expect(updateAgySettings(JSON.stringify({ statusLine: { type: 'command', command: 'python wrapper.py "C:/u/.claude/themmey/agy-statusline.mjs"' } }), cmd)).toBeUndefined()
+  expect(updateAgySettings(JSON.stringify({ statusLine: { type: 'command', command: 'node "C:/u/wrapper.mjs" "C:/u/.claude/themmey/agy-statusline.mjs"' } }), cmd)).toBeUndefined()
+  expect(updateAgySettings(JSON.stringify({ statusLine: { type: 'command', command: `bash -c 'node "C:/u/.claude/themmey/agy-statusline.mjs"'` } }), cmd)).toBeUndefined()
+  // A different executable that only ends in "node", and a shell chain or pipe after the script, are the person's.
+  expect(updateAgySettings(JSON.stringify({ statusLine: { type: 'command', command: '"/usr/local/bin/notnode" "C:/u/.claude/themmey/agy-statusline.mjs"' } }), cmd)).toBeUndefined()
+  expect(updateAgySettings(JSON.stringify({ statusLine: { type: 'command', command: 'node "C:/u/.claude/themmey/agy-statusline.mjs" && printf custom' } }), cmd)).toBeUndefined()
+  expect(updateAgySettings(JSON.stringify({ statusLine: { type: 'command', command: 'node "C:/u/.claude/themmey/agy-statusline.mjs" | tee custom.log' } }), cmd)).toBeUndefined()
+  // A newline between tokens, an assignment prefix, and a semicolon inside either token are the person's.
+  expect(updateAgySettings(JSON.stringify({ statusLine: { type: 'command', command: 'node\n"C:/u/.claude/themmey/agy-statusline.mjs"' } }), cmd)).toBeUndefined()
+  expect(updateAgySettings(JSON.stringify({ statusLine: { type: 'command', command: 'FOO=/usr/bin/node "C:/u/.claude/themmey/agy-statusline.mjs"' } }), cmd)).toBeUndefined()
+  expect(updateAgySettings(JSON.stringify({ statusLine: { type: 'command', command: 'foo;/bin/node "C:/u/.claude/themmey/agy-statusline.mjs"' } }), cmd)).toBeUndefined()
+  expect(updateAgySettings(JSON.stringify({ statusLine: { type: 'command', command: 'node foo;C:/u/.claude/themmey/agy-statusline.mjs' } }), cmd)).toBeUndefined()
+  // A quoted node path is still Themmey's, and its old home folder is fixed.
+  expect(moved({ command: '"/usr/local/bin/node" "D:/old/.claude/themmey/agy-statusline.mjs"' })).toEqual({ type: 'command', command: cmd, enabled: true })
+  // A quoted path may hold shell characters (a home folder like "Art & Design"): still Themmey's, fixed, and off stays off.
+  expect(moved({ command: 'node "D:/Art & Design/.claude/themmey/agy-statusline.mjs"' })).toEqual({ type: 'command', command: cmd, enabled: true })
+  expect(moved({ command: 'node "D:/Art & Design/.claude/themmey/agy-statusline.mjs"', enabled: false })).toEqual({ type: 'command', command: cmd, enabled: false })
+  expect(moved({ command: 'node "D:/a;b/.claude/themmey/agy-statusline.mjs"' })).toEqual({ type: 'command', command: cmd, enabled: true })
   expect(updateAgySettings('not json', cmd)).toBeUndefined()
   expect(updateAgySettings('[]', cmd)).toBeUndefined()
 })
