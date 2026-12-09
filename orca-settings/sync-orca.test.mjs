@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import {
@@ -57,7 +57,7 @@ function createMockOrcaUserData(rootDir, { profileId = 'local-default', revision
 }
 
 test('resolveOrcaUserDataDir and resolveOrcaProfile handle platforms and fallback index', () => {
-  assert.equal(resolveOrcaUserDataDir(undefined, { APPDATA: 'C:/Users/s/AppData/Roaming' }, 'win32'), join('C:/Users/s/AppData/Roaming', 'orca'));
+  assert.equal(resolveOrcaUserDataDir(undefined, { APPDATA: 'C:/Users/s/AppData/Roaming' }, 'win32'), join(resolve('C:/Users/s/AppData/Roaming'), 'orca'));
   assert.equal(
     resolveOrcaUserDataDir(undefined, { APPDATA: 'C:/Default', ORCA_USER_DATA_PATH: 'C:/custom-orca-path' }, 'win32'),
     resolveOrcaUserDataDir('C:/custom-orca-path'),
@@ -167,6 +167,7 @@ test('writeOrcaProfileSettings refuses writes when a live participant PID holds 
   const dir = mkdtempSync(join(tmpdir(), 'sync-orca-lock-'));
   try {
     const { accessDir } = createMockOrcaUserData(dir, { revision: 10, docRevision: 10 });
+    const localPidNamespace = process.platform === 'linux' ? readlinkSync('/proc/self/ns/pid') : null;
     const partToken = '11111111-1111-4111-8111-111111111111';
     const participantDir = join(accessDir, 'participants', partToken);
     mkdirSync(participantDir, { recursive: true });
@@ -177,7 +178,7 @@ test('writeOrcaProfileSettings refuses writes when a live participant PID holds 
         pid: 424242,
         host: hostname(),
         platform: process.platform,
-        pidNamespace: null,
+        pidNamespace: localPidNamespace,
       }),
     );
 
@@ -202,7 +203,7 @@ test('writeOrcaProfileSettings refuses writes when a live participant PID holds 
         pid: 999998,
         host: hostname(),
         platform: process.platform,
-        pidNamespace: null,
+        pidNamespace: localPidNamespace,
       }),
     );
 
