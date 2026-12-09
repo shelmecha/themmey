@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0
+
+- Orca terminal sync and Herdr DirectWrite proxy updates (`orca-settings/sync-orca.mjs`, `herdr-render/install.mjs`, `hooks/theme.ts`, `hooks/register.tsx`): Themmey now writes the OS theme palette, era-matched font, smoothing, and cursor shape (the same shape and blink as the other terminals) to Orca's own settings, with a non-clobbering rollback, and the Herdr DirectWrite installer can also detect and shim Orca.
+- Antigravity CLI (`agy`) status line ownership: only the script at `.claude/themmey/agy-statusline.mjs` is managed by Themmey (a same-named script in another folder, or a longer file name in that folder, is yours and is left alone), and a Themmey status line you turned off (`"enabled": false`) stays off.
+- `THIRD-PARTY-NOTICES.md` with the upstream copyright lines and license texts for the adapted palettes, linked from `CREDITS.md`, and clearer Orca setup and uninstall steps in `README.md`.
+
 ## 0.7.0
 
 - 15 new vintage OS themes (`hooks/themes.ts`, 190 themes total): added 5 classic Windows eras (`Windows 95`, `Windows 98`, `Windows XP`, `Windows Vista`, `Windows 7` alongside the 8 existing Windows/DOS palettes for 13 Windows themes total), 5 vintage Mac themes (`Apple II`, `Classic Mac OS`, `System 7`, `Mac OS X Aqua`, `Mac OS X Pro`), and 5 vintage Linux themes (`Linux TTY`, `XTerm`, `CDE`, `Ubuntu Human`, `GNOME Tango`).
