@@ -1657,7 +1657,11 @@ export function retroMetricsOf(
   }
 }
 
-/** Syncs Herdr's optional retro terminal fonts and era-matched cell spacing (`font`, `font_ligatures`, `font_size`, weights, line/cell spacing) without overwriting `ui_font` (auto-restores any legacy `ui_font` snapshot). */
+/**
+ * Sets Herdr's retro font in `font` and `ui_font` so the terminal, Linear views, and Markdown prose share the same face.
+ * Also syncs terminal ligatures, sizing, weights, and cell spacing. Snapshots each setting's original value or absence,
+ * preserves manual edits as `userOwned`, and restores managed settings on non-OS themes or `--no-font`.
+ */
 export function updateHerdrFonts(
   text: string,
   want: string | RetroFontSpec | undefined,
@@ -1668,7 +1672,7 @@ export function updateHerdrFonts(
   const spec = typeof want === 'object' && want !== null ? want : undefined
   const wantFace = typeof want === 'string' ? want : spec?.face
   const fontSync = syncSlot(Object.hasOwn(settings, 'font'), settings.font, wantFace, state.font)
-  const uiSync = syncSlot(Object.hasOwn(settings, 'ui_font'), settings.ui_font, undefined, state.ui_font)
+  const uiSync = syncSlot(Object.hasOwn(settings, 'ui_font'), settings.ui_font, wantFace, state.ui_font)
   const ligSync = syncSlot(Object.hasOwn(settings, 'font_ligatures'), settings.font_ligatures, wantFace ? false : undefined, state.font_ligatures)
   const nextState: HerdrRetroState = {}
   if (fontSync.slot) nextState.font = fontSync.slot

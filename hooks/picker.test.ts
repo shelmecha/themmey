@@ -1701,7 +1701,7 @@ test('Windows themes apply era-specific fonts, detect installed retro TTFs, and 
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Consolas')
   expect(JSON.parse(files.get(WT)!).profiles.list[0].antialiasingMode).toBe('cleartype')
   expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBe('Consolas')
-  expect(JSON.parse(files.get(herdrSettings)!).font).toBe('Consolas')
+  expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({ font: 'Consolas', ui_font: 'Consolas' })
   expect(files.get(warpSettings)).toContain('font_name = "Consolas"')
 
   // Windows 3.1 -> Courier New + aliased
@@ -1709,7 +1709,7 @@ test('Windows themes apply era-specific fonts, detect installed retro TTFs, and 
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Courier New')
   expect(JSON.parse(files.get(WT)!).profiles.list[0].antialiasingMode).toBe('aliased')
   expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBe('Courier New')
-  expect(JSON.parse(files.get(herdrSettings)!).font).toBe('Courier New')
+  expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({ font: 'Courier New', ui_font: 'Courier New' })
   expect(files.get(warpSettings)).toContain('font_name = "Courier New"')
 
   // MS-DOS & QBasic -> installed BigBlueTermPlus Nerd Font Mono + aliased across WT, Herdr, Warp, and VS Code
@@ -1717,25 +1717,33 @@ test('Windows themes apply era-specific fonts, detect installed retro TTFs, and 
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('BigBlueTermPlus Nerd Font Mono')
   expect(JSON.parse(files.get(WT)!).profiles.list[0].antialiasingMode).toBe('aliased')
   expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBe('BigBlueTermPlus Nerd Font Mono')
-  expect(JSON.parse(files.get(herdrSettings)!).font).toBe('BigBlueTermPlus Nerd Font Mono')
+  expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({
+    font: 'BigBlueTermPlus Nerd Font Mono',
+    ui_font: 'BigBlueTermPlus Nerd Font Mono',
+  })
   expect(files.get(warpSettings)).toContain('font_name = "BigBlueTermPlus Nerd Font Mono"')
 
   await $.command.run({ ...RUN, args: 'qbasic --font' })
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('BigBlueTermPlus Nerd Font Mono')
   expect(JSON.parse(files.get(WT)!).profiles.list[0].antialiasingMode).toBe('aliased')
+  expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({
+    font: 'BigBlueTermPlus Nerd Font Mono',
+    ui_font: 'BigBlueTermPlus Nerd Font Mono',
+  })
 
   // Phosphor Amber -> installed 3270 Nerd Font Mono + grayscale
   await $.command.run({ ...RUN, args: 'phosphor-amber --font' })
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('3270 Nerd Font Mono')
   expect(JSON.parse(files.get(WT)!).profiles.list[0].antialiasingMode).toBe('grayscale')
   expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBe('3270 Nerd Font Mono')
+  expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({ font: '3270 Nerd Font Mono', ui_font: '3270 Nerd Font Mono' })
 
   // Win10 fallback (consola.ttf present without CascadiaMono.ttf) -> WT gets Cascadia Mono, non-WT apps get Consolas
   await $.command.run({ ...RUN, args: 'campbell --font' })
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Cascadia Mono')
   expect(JSON.parse(files.get(WT)!).profiles.list[0].antialiasingMode).toBe('cleartype')
   expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBe('Consolas')
-  expect(JSON.parse(files.get(herdrSettings)!).font).toBe('Consolas')
+  expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({ font: 'Consolas', ui_font: 'Consolas' })
   expect(files.get(warpSettings)).toContain('font_name = "Consolas"')
 
   // PL-only Win10 (CascadiaMonoPL.ttf present without CascadiaMono.ttf) -> WT gets Cascadia Mono, non-WT apps get Cascadia Mono PL
@@ -1743,7 +1751,7 @@ test('Windows themes apply era-specific fonts, detect installed retro TTFs, and 
   await $.command.run({ ...RUN, args: 'campbell --font' })
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Cascadia Mono')
   expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBe('Cascadia Mono PL')
-  expect(JSON.parse(files.get(herdrSettings)!).font).toBe('Cascadia Mono PL')
+  expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({ font: 'Cascadia Mono PL', ui_font: 'Cascadia Mono PL' })
   expect(files.get(warpSettings)).toContain('font_name = "Cascadia Mono PL"')
   installedFiles.delete(norm('C:/Windows/Fonts/CascadiaMonoPL.ttf'))
 
@@ -1758,7 +1766,11 @@ test('Windows themes apply era-specific fonts, detect installed retro TTFs, and 
   expect(wtAfterManual.profiles.list[0].font.face).toBe('Consolas')
   expect(wtAfterManual.profiles.list[0].antialiasingMode).toBeUndefined()
 
-  // Switching back to a non-Windows theme restores all original fonts and clears retro-state.json
+  // Disabling retro fonts on the active OS theme restores both Herdr font slots.
+  await $.command.run({ ...RUN, args: 'qbasic --no-font' })
+  expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({ font: 'Geist Mono', ui_font: 'Geist', font_ligatures: true })
+
+  // Switching to a non-OS theme clears the remaining retro state.
   await $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Consolas')
   expect(JSON.parse(files.get(WT)!).profiles.list[0].antialiasingMode).toBeUndefined()
@@ -1923,6 +1935,7 @@ test('Herdr dwrite.dll shim syncs render.json and crisp font metrics across Wind
   await $.command.run({ ...RUN, args: 'command-prompt --font' })
   expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({
     font: 'Lucida Console',
+    ui_font: 'Lucida Console',
     font_size: 13.3333,
     terminal_line_height: 1.05,
     terminal_cell_width: 1,
@@ -1939,6 +1952,7 @@ test('Herdr dwrite.dll shim syncs render.json and crisp font metrics across Wind
   expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'cleartype', font: 'Consolas' })
   expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({
     font: 'Consolas',
+    ui_font: 'Consolas',
     font_size: 13.3333,
     font_weight: 400,
     font_weight_bold: 400,
@@ -1956,6 +1970,7 @@ test('Herdr dwrite.dll shim syncs render.json and crisp font metrics across Wind
   await $.command.run({ ...RUN, args: 'campbell --font' })
   expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({
     font: 'Consolas',
+    ui_font: 'Consolas',
     font_size: 13.3333,
     font_weight: 400,
     font_weight_bold: 600,
@@ -1971,6 +1986,7 @@ test('Herdr dwrite.dll shim syncs render.json and crisp font metrics across Wind
   expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'grayscale', font: '3270 Nerd Font Mono' })
   expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({
     font: '3270 Nerd Font Mono',
+    ui_font: '3270 Nerd Font Mono',
     font_size: 16,
     font_weight: 400,
     font_weight_bold: 400,
@@ -2010,8 +2026,8 @@ test('Herdr dwrite.dll shim syncs render.json and crisp font metrics across Wind
   expect(JSON.parse(files.get(retroStateFile)!).herdr[herdrSettings].antialiasingMode.applied).toBe('aliased')
   sealed.delete(norm(herdrSettings))
 
-  // Non-Windows theme restores render.json to cleartype (without font) and restores all settings.json and WT slots
-  await $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
+  // Leaving OS themes restores render.json, settings.json, and WT slots.
+  await $.command.run({ ...RUN, args: fallback.slug })
   expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'cleartype' })
   expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({
     font: 'BitstromWera Nerd Font',
