@@ -6,7 +6,15 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { runThemmeyCli, withFileLock } from './themmey-cli.mjs';
+import {
+  enqueuePendingFontPrompt,
+  hasPendingFontPrompt,
+  parseCliArgs,
+  removePendingFontPrompt,
+  resolveThemeMatch,
+  runThemmeyCli,
+  withFileLock,
+} from './themmey-cli.mjs';
 
 const MAX_SESSIONS = 200;
 
@@ -186,43 +194,174 @@ function splitTokens(argStr) {
   return out;
 }
 
-function tryOpenHerdrPicker(env, home) {
-  const herdrHome = env.HERDR_APP_HOME || join(home, '.config', 'herdr-app');
-  if (!existsSync(join(herdrHome, 'mods', 'themmey', 'main.js'))) return false;
+function herdrAppExe(env) {
   const localApp = env.LOCALAPPDATA ? join(env.LOCALAPPDATA, 'Programs', 'herdr-app', 'herdr-app.exe') : '';
-  const exe = localApp && existsSync(localApp) ? localApp : 'herdr-app';
-  const res = spawnSync(exe, ['do', 'mod.open', '{"name":"themmey"}'], {
+  return localApp && existsSync(localApp) ? localApp : 'herdr-app';
+}
+
+function defaultHerdrExec(env, args, timeout = 2500) {
+  const exe = herdrAppExe(env);
+  const res = spawnSync(exe, args, {
     encoding: 'utf8',
     env,
     windowsHide: true,
-    timeout: 2500,
+    timeout,
   });
+  return {
+    status: typeof res.status === 'number' ? res.status : 1,
+    stdout: res.stdout || '',
+    stderr: res.stderr || '',
+  };
+}
+
+function parseJsonSafe(raw) {
+  try {
+    return JSON.parse(String(raw || ''));
+  } catch {
+    return null;
+  }
+}
+
+function hasThemmeyOverlay(statusJson) {
+  const overlays = statusJson?.overlays;
+  if (!Array.isArray(overlays)) return false;
+  return overlays.some((o) => o === 'themmey' || o?.name === 'themmey' || o?.id === 'themmey');
+}
+
+function tryOpenHerdrPicker(env, home) {
+  const herdrHome = env.HERDR_APP_HOME || join(home, '.config', 'herdr-app');
+  if (!existsSync(join(herdrHome, 'mods', 'themmey', 'main.js'))) return false;
+  const res = defaultHerdrExec(env, ['do', 'mod.open', '{"name":"themmey"}']);
   return res.status === 0;
+}
+
+export async function tryOpenHerdrFontPrompt(env, home, target, stateBeforeEnqueue, opts = {}) {
+  const herdrHome = env.HERDR_APP_HOME || join(home, '.config', 'herdr-app');
+  if (!existsSync(join(herdrHome, 'mods', 'themmey', 'main.js'))) return false;
+  const execHerdr = opts.herdrExec || ((args) => defaultHerdrExec(env, args));
+  const statusRes = execHerdr(['status']);
+  if (!statusRes || statusRes.status !== 0) return false;
+  const statusJson = parseJsonSafe(statusRes.stdout);
+  const wasOpen = hasThemmeyOverlay(statusJson);
+
+  const enq = enqueuePendingFontPrompt(home, {
+    slug: target.slug,
+    label: target.label,
+    targetFont: target.targetFont,
+    targetFontId: target.targetFontId,
+    fallbackFont: target.fallbackFont,
+  });
+  if (!enq.ok) return false;
+  const promptId = enq.id;
+  const delayMs = typeof opts.handoffDelayMs === 'number' ? opts.handoffDelayMs : 75;
+
+  if (!wasOpen) {
+    const openRes = execHerdr(['do', 'mod.open', '{"name":"themmey"}']);
+    if (!openRes || openRes.status !== 0) {
+      removePendingFontPrompt(home, promptId);
+      return false;
+    }
+    return true;
+  }
+
+  if (stateBeforeEnqueue?.pendingFontPrompt) {
+    if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+    const recheckState = await runThemmeyCli(['state', '--json'], { env, storePath: opts.storePath, root: opts.root }).catch(() => null);
+    const recheckStatus = execHerdr(['status']);
+    const recheckJson = recheckStatus?.status === 0 ? parseJsonSafe(recheckStatus.stdout) : null;
+    const stillQueued = hasPendingFontPrompt(home, promptId) || recheckState?.pendingFontPrompt?.id === promptId;
+    if (stillQueued && (!recheckStatus || recheckStatus.status !== 0 || !hasThemmeyOverlay(recheckJson))) {
+      const reopenRes = execHerdr(['do', 'mod.open', '{"name":"themmey"}']);
+      if (!reopenRes || reopenRes.status !== 0) {
+        removePendingFontPrompt(home, promptId);
+        return false;
+      }
+    }
+    return true;
+  }
+
+  const toggleRes = execHerdr(['do', 'mod.open', '{"name":"themmey"}']);
+  if (!toggleRes || toggleRes.status !== 0) {
+    removePendingFontPrompt(home, promptId);
+    return false;
+  }
+  if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+  const afterStatus = execHerdr(['status']);
+  const afterJson = afterStatus?.status === 0 ? parseJsonSafe(afterStatus.stdout) : null;
+  if (afterStatus?.status === 0 && !hasThemmeyOverlay(afterJson)) {
+    const reopenRes = execHerdr(['do', 'mod.open', '{"name":"themmey"}']);
+    if (!reopenRes || reopenRes.status !== 0) {
+      removePendingFontPrompt(home, promptId);
+      return false;
+    }
+  }
+  return true;
 }
 
 function formatStatusMarkdown(st) {
   const favs = st.favorites?.length ? st.favorites.map((s) => `\`${s}\``).join(', ') : '_none yet_';
-  const badge = [st.dark ? 'dark' : 'light', st.windows ? 'windows' : null, `font:${st.windowsFont ? 'on' : 'off'}`].filter(Boolean).join(' · ');
+  const osTag = st.os ?? (st.windows ? 'windows' : null);
+  const badge = [st.dark ? 'dark' : 'light', osTag, `font:${st.windowsFont ? 'on' : 'off'}`].filter(Boolean).join(' · ');
+  const counts = st.counts || {};
+  const osCount = counts.os ?? ((counts.windows || 0) + (counts.mac || 0) + (counts.linux || 0));
   return [
     `### Themmey — \`${st.label}\` (\`${st.current}\`, ${badge})`,
     '',
-    `- **Catalog:** ${st.counts.dark} dark · ${st.counts.light} light · ${st.counts.windows} classic Windows · Favorites: ${favs}`,
-    '- **Commands:** `/themmey <name> [--font|--no-font]` · `/themmey random [dark|light|windows|fav]` · `/themmey list [section|query]` · `/themmey fav [name]`',
+    `- **Catalog:** ${counts.dark} dark · ${counts.light} light · ${osCount} OS (${counts.windows} Windows / ${counts.mac} Mac / ${counts.linux} Linux) · Favorites: ${favs}`,
+    '- **Commands:** `/themmey <name> [--font|--no-font]` · `/themmey random [dark|light|os|windows|mac|linux|fav]` · `/themmey list [section|query]` · `/themmey fav [name]` · `/themmey fonts [status|install [slug|all]|uninstall|reset]`',
   ].join('\n');
 }
 
+function formatFontsMarkdown(res) {
+  if (!res.ok) {
+    return `**Themmey fonts:** ${res.error || res.message || 'Command failed.'}`;
+  }
+  if (res.subcommand === 'status') {
+    const lines = [
+      `### Themmey Retro Fonts (\`font:${res.windowsFont ? 'on' : 'off'}\` · \`dontAsk:${res.fontPromptDontAsk ? 'yes' : 'no'}\` · \`${res.platform}\` · managed: ${res.manifestCount})`,
+      '',
+    ];
+    for (const b of res.bundled || []) {
+      const faceNote = b.installedFace ? ` (\`${b.installedFace}\`)` : '';
+      const managedNote = b.themmeyManaged ? ' · managed' : '';
+      lines.push(`- **${b.displayName}** (\`${b.id}\`): \`${b.status}\`${faceNote}${managedNote} — ${b.themeSlugs.join(', ')}`);
+    }
+    lines.push('', '- **Commands:** `/themmey fonts install [slug|all]` · `/themmey fonts uninstall` · `/themmey fonts reset`');
+    return lines.join('\n');
+  }
+  const extra = Array.isArray(res.warnings) && res.warnings.length ? `\n\n_Warnings:_ ${res.warnings.join('; ')}` : '';
+  return `**${res.message}**${extra}`;
+}
+
 function formatListMarkdown(res) {
+  const favSet = new Set(res.favorites || []);
+  const title = res.section === 'all' && res.query ? `Matches for \`${res.query}\`` : `${res.section.toUpperCase()} themes`;
+  if (!res.themes.length) {
+    return `No themes match \`${res.query || res.section}\`. Try \`/themmey list dark\`, \`light\`, \`os\`, \`windows\`, \`mac\`, \`linux\`, or \`favorites\`.`;
+  }
+  const formatRow = (t) => {
+    const osTag = t.os ?? (t.windows ? 'windows' : null);
+    const osLabel = osTag === 'windows' ? 'win' : osTag;
+    const marks = [t.slug === res.current ? '**active**' : null, favSet.has(t.slug) ? '♥' : null, osLabel || (t.dark ? 'dark' : 'light')].filter(Boolean).join(' · ');
+    return `- \`/themmey ${t.slug}\` — ${t.label} (${marks})`;
+  };
+  if (res.section === 'os') {
+    const sections = [
+      { os: 'windows', title: 'Windows' },
+      { os: 'mac', title: 'Mac' },
+      { os: 'linux', title: 'Linux' },
+    ];
+    const lines = [`### ${title} (${res.themes.length})`];
+    for (const sec of sections) {
+      const items = res.themes.filter((t) => (t.os ?? (t.windows ? 'windows' : null)) === sec.os);
+      if (!items.length) continue;
+      lines.push('', `#### ${sec.title} (${items.length})`, '', ...items.map(formatRow));
+    }
+    return lines.join('\n');
+  }
   const maxShown = 24;
   const shown = res.themes.slice(0, maxShown);
-  const favSet = new Set(res.favorites || []);
-  const title = res.query ? `Matches for \`${res.query}\`` : `${res.section.toUpperCase()} themes`;
-  if (!shown.length) {
-    return `No themes match \`${res.query || res.section}\`. Try \`/themmey list dark\`, \`light\`, \`windows\`, or \`favorites\`.`;
-  }
-  const rows = shown.map((t) => {
-    const marks = [t.slug === res.current ? '**active**' : null, favSet.has(t.slug) ? '♥' : null, t.windows ? 'win' : t.dark ? 'dark' : 'light'].filter(Boolean).join(' · ');
-    return `- \`/themmey ${t.slug}\` — ${t.label} (${marks})`;
-  });
+  const rows = shown.map(formatRow);
   if (res.themes.length > maxShown) {
     rows.push(`- …and ${res.themes.length - maxShown} more (narrow with \`/themmey list <query>\`)`);
   }
@@ -256,11 +395,53 @@ export async function handlePreInvocation(data, opts = {}) {
   }
 
   if (!cleanTokens.length || first === 'status' || first === 'help' || first === '?') {
-    const st = await runThemmeyCli(['state'], { env, storePath: opts.storePath });
+    const st = await runThemmeyCli(['state'], { env, storePath: opts.storePath, root: opts.root });
     return terminateWithMarkdown(formatStatusMarkdown(st));
   }
 
-  const res = await runThemmeyCli(cleanTokens, { env, storePath: opts.storePath });
+  if (first === 'fonts') {
+    const res = await runThemmeyCli(cleanTokens, { env, storePath: opts.storePath, root: opts.root });
+    return terminateWithMarkdown(formatFontsMarkdown(res));
+  }
+
+  const parsed = parseCliArgs(cleanTokens);
+  const parsedFirst = (parsed.rest[0] || '').toLowerCase();
+  const isNonApplySub = ['open', 'picker', 'status', 'help', '?', 'list', 'fav', 'favorite', 'favorites', 'fonts', 'random', 'font'].includes(parsedFirst);
+  const themeQuery = !isNonApplySub
+    ? (parsedFirst === 'apply' ? parsed.rest.slice(1).join(' ').trim() : parsed.rest.join(' ').trim())
+    : '';
+
+  if (themeQuery) {
+    const target = await resolveThemeMatch(themeQuery, { env, root: opts.root });
+    if (target && target.os) {
+      const st = await runThemmeyCli(['state', '--json'], { env, storePath: opts.storePath, root: opts.root });
+      const effectiveFont = parsed.fontFlag ?? (st.windowsFont !== false);
+      const fontInfo = st.fontStatuses?.[target.slug];
+      if (effectiveFont && fontInfo?.status === 'missing' && !st.fontPromptDontAsk) {
+        const targetInfo = {
+          slug: target.slug,
+          label: target.label,
+          targetFont: fontInfo.targetFont,
+          targetFontId: fontInfo.targetFontId,
+          fallbackFont: fontInfo.fallbackFont,
+        };
+        if (!noOpen) {
+          const opened = await (opts.openHerdrFontPrompt ?? tryOpenHerdrFontPrompt)(env, home, targetInfo, st, opts);
+          if (opened) {
+            return { terminationBehavior: 'terminate' };
+          }
+        }
+        const res = await runThemmeyCli([...cleanTokens, '--skip-font-prompt'], { env, storePath: opts.storePath, root: opts.root });
+        if (!res.ok) {
+          return terminateWithMarkdown(`**Themmey:** ${res.error || res.message || 'Unknown theme or argument.'}`);
+        }
+        const hint = `Missing font: ${targetInfo.targetFont} (using fallback ${targetInfo.fallbackFont}). Run \`/themmey fonts install ${targetInfo.slug}\` (or \`/themmey fonts install all\`) to install.`;
+        return terminateWithMarkdown(`**${res.message}**\n\n${hint}`);
+      }
+    }
+  }
+
+  const res = await runThemmeyCli(cleanTokens, { env, storePath: opts.storePath, root: opts.root });
   if (!res.ok) {
     return terminateWithMarkdown(`**Themmey:** ${res.error || res.message || 'Unknown theme or argument.'}`);
   }

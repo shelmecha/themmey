@@ -44,12 +44,14 @@ impl Default for RenderConfig {
 
 fn bitmap_grid_base_px(family: &str) -> Option<f32> {
     let lower = family.trim().to_ascii_lowercase();
-    if lower.starts_with("bigblueterm") {
+    if lower.starts_with("bigblueterm") || lower.starts_with("profont") {
         Some(12.0)
-    } else if lower.contains("ibm mda") {
+    } else if lower.contains("ibm mda") || lower.starts_with("gohufont") {
         Some(14.0)
     } else if lower == "glass tty vt220" {
         Some(20.0)
+    } else if lower == "print char 21" {
+        Some(8.0)
     } else if lower.contains("ibm vga")
         || lower.contains("perfect dos vga")
         || lower.starts_with("fixedsys excelsior")
@@ -59,6 +61,18 @@ fn bitmap_grid_base_px(family: &str) -> Option<f32> {
     } else {
         None
     }
+}
+
+fn is_native_bitmap_size(family: &str, effective_px: f32) -> Option<bool> {
+    if !effective_px.is_finite() || effective_px <= 0.0 {
+        return None;
+    }
+    let lower = family.trim().to_ascii_lowercase();
+    if lower.starts_with("terminus") {
+        const STRIKES: [f32; 9] = [12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 28.0, 32.0];
+        return Some(STRIKES.iter().any(|&px| (effective_px - px).abs() <= 0.08));
+    }
+    bitmap_grid_base_px(family).map(|base| is_native_bitmap_multiple(effective_px, base))
 }
 
 fn is_native_bitmap_multiple(effective_px: f32, base_px: f32) -> bool {
@@ -793,7 +807,7 @@ mod win {
 
         let count = get_count(names);
         let mut matched = all_fonts;
-        let mut base_px: Option<f32> = None;
+        let mut bitmap_family: Option<String> = None;
         for idx in 0..count {
             let mut str_len: u32 = 0;
             if get_len(names, idx, &mut str_len) < 0 || str_len == 0 || str_len > 512 {
@@ -805,10 +819,12 @@ mod win {
                 if config.matches_family(&family) {
                     matched = true;
                 }
-                if base_px.is_none() {
-                    base_px = super::bitmap_grid_base_px(&family);
+                if bitmap_family.is_none()
+                    && super::is_native_bitmap_size(&family, 16.0).is_some()
+                {
+                    bitmap_family = Some(family);
                 }
-                if matched && base_px.is_some() {
+                if matched && bitmap_family.is_some() {
                     break;
                 }
             }
@@ -818,9 +834,9 @@ mod win {
             return None;
         }
         if config.mode == RenderMode::Aliased {
-            if let Some(base) = base_px {
+            if let Some(ref fam) = bitmap_family {
                 let eff_px = effective_glyph_run_px(glyph_run, pixels_per_dip, transform);
-                if eff_px > 0.0 && !super::is_native_bitmap_multiple(eff_px, base) {
+                if eff_px > 0.0 && super::is_native_bitmap_size(fam, eff_px) == Some(false) {
                     return Some(config.zoom_mode);
                 }
             }
@@ -1486,13 +1502,32 @@ mod tests {
     #[test]
     fn bitmap_grid_zoom_detection_and_json_override() {
         assert_eq!(bitmap_grid_base_px("BigBlueTermPlus Nerd Font Mono"), Some(12.0));
+        assert_eq!(bitmap_grid_base_px("ProFontWindows"), Some(12.0));
+        assert_eq!(bitmap_grid_base_px("ProFont IIx NF"), Some(12.0));
         assert_eq!(bitmap_grid_base_px("PxPlus IBM MDA"), Some(14.0));
+        assert_eq!(bitmap_grid_base_px("GohuFont"), Some(14.0));
+        assert_eq!(bitmap_grid_base_px("GohuFont 14 NF"), Some(14.0));
+        assert_eq!(bitmap_grid_base_px("Print Char 21"), Some(8.0));
         assert_eq!(bitmap_grid_base_px("PxPlus IBM VGA8"), Some(16.0));
         assert_eq!(bitmap_grid_base_px("Fixedsys Excelsior 3.01"), Some(16.0));
+        assert_eq!(bitmap_grid_base_px("Fixedsys Excelsior"), Some(16.0));
         assert_eq!(bitmap_grid_base_px("VT323"), Some(16.0));
         assert_eq!(bitmap_grid_base_px("Glass TTY VT220"), Some(20.0));
         assert_eq!(bitmap_grid_base_px("Lucida Console"), None);
         assert_eq!(bitmap_grid_base_px("Cascadia Mono"), None);
+
+        assert_eq!(is_native_bitmap_size("GohuFont", 14.0), Some(true));
+        assert_eq!(is_native_bitmap_size("GohuFont", 28.0), Some(true));
+        assert_eq!(is_native_bitmap_size("GohuFont", 16.0), Some(false));
+        assert_eq!(is_native_bitmap_size("Print Char 21", 8.0), Some(true));
+        assert_eq!(is_native_bitmap_size("Print Char 21", 16.0), Some(true));
+        assert_eq!(is_native_bitmap_size("Print Char 21", 13.3333), Some(false));
+        assert_eq!(is_native_bitmap_size("ProFontWindows", 12.0), Some(true));
+        assert_eq!(is_native_bitmap_size("ProFontWindows", 14.4), Some(false));
+        assert_eq!(is_native_bitmap_size("Terminus (TTF)", 16.0), Some(true));
+        assert_eq!(is_native_bitmap_size("Terminus (TTF)", 14.0), Some(true));
+        assert_eq!(is_native_bitmap_size("Terminus (TTF)", 13.3333), Some(false));
+        assert_eq!(is_native_bitmap_size("Lucida Console", 14.4), None);
 
         assert!(is_native_bitmap_multiple(12.0, 12.0));
         assert!(is_native_bitmap_multiple(24.0, 12.0));

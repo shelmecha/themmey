@@ -14,6 +14,7 @@ const HERDR_MOD_SRC = join(REPO_ROOT, 'herdr-mod');
 const RUNTIME_FILES = [
   'hooks/theme.ts',
   'hooks/themes.ts',
+  'hooks/fonts.ts',
   'hooks/gallery.ts',
   'hooks/labels.ts',
   'hooks/register.tsx',
@@ -21,6 +22,7 @@ const RUNTIME_FILES = [
   'agy-statusline/statusline.mjs',
   'orca-sync/orca-plugin.json',
   'orca-sync/src/worker.mjs',
+  'CREDITS.md',
 ];
 
 export function parseInstallArgs(argv) {
@@ -95,6 +97,7 @@ export function buildCatalogModule() {
     slug: t.slug,
     label: t.label,
     dark: Boolean(t.dark),
+    os: t.os ?? (t.windows ? 'windows' : undefined),
     windows: Boolean(t.windows),
     colors: {
       bg: t.colors.bg,
@@ -127,6 +130,14 @@ export function installAgyAndHerdr(opts = parseInstallArgs([])) {
     const dst = join(runtimeDir, rel);
     mkdirSync(dirname(dst), { recursive: true });
     cpSync(join(REPO_ROOT, rel), dst, { force: true });
+  }
+
+  const fontsSrc = join(REPO_ROOT, 'docs', 'fonts');
+  const fontsDst = join(runtimeDir, 'docs', 'fonts');
+  if (existsSync(fontsSrc)) {
+    rmSync(fontsDst, { recursive: true, force: true });
+    mkdirSync(fontsDst, { recursive: true });
+    cpSync(fontsSrc, fontsDst, { recursive: true, force: true });
   }
 
   commitConfig();

@@ -7,7 +7,20 @@ import { exec, theme, props, closeOverlay, checking, notify } from "herdr";
 import { CATALOG } from "./catalog.js";
 import { CLI_PATH } from "./cli-path.js";
 
-const TABS = ["dark", "light", "windows", "favorites"];
+const TABS = ["dark", "light", "os", "favorites"];
+const OS_SECTIONS = [
+  { os: "windows", title: "Windows" },
+  { os: "mac", title: "Mac" },
+  { os: "linux", title: "Linux" },
+];
+const OS_FILTERS = [
+  { key: "all", label: "All" },
+  { key: "windows", label: "Windows" },
+  { key: "mac", label: "Mac" },
+  { key: "linux", label: "Linux" },
+];
+const OS_ORDER = { windows: 0, mac: 1, linux: 2 };
+const HEADER_H = 24;
 const ROW_H = 32;
 const SHOWN = 9;
 const LIST_H = SHOWN * ROW_H;
@@ -15,19 +28,27 @@ const TRY_ON_DELAY_MS = 140;
 const CHIPS = ["accent", "red", "green", "yellow", "blue", "magenta"];
 const PREVIEW_CHIPS = ["bg", "fg", "accent", "red", "yellow", "green", "cyan", "magenta"];
 
+function itemOs(item) {
+  return item?.os || (item?.windows ? "windows" : undefined);
+}
+
 export default class ThemmeyPicker extends View {
   init(_props, cx) {
     this.section = "dark";
+    this.osFilter = "all";
     this.query = "";
     this.at = 0;
     this.scroll = 0;
     this.maxScroll = 0;
     this.favorites = [];
-    this.windowsFont = false;
+    this.windowsFont = true;
+    this.fontStatuses = {};
+    this.fontPromptDontAsk = false;
+    this.confirmPrompt = null;
     this.currentSlug = "sakura-fog";
     this.baselineLoaded = false;
     this.openedSlug = "sakura-fog";
-    this.openedFont = false;
+    this.openedFont = true;
     this.dirtyTryOn = false;
     this.sessionId = `herdr-${Date.now()}`;
     this.trySeq = 0;
@@ -38,21 +59,27 @@ export default class ThemmeyPicker extends View {
     this.finalCloseAfterDrain = false;
     this.statusNote = "";
     this.handle = cx.focus_handle();
-    this.input = InputState.new({ placeholder: "Search 175 themes by name or slug…" });
+    this.input = InputState.new({ placeholder: "Search 190 themes by name or slug…" });
 
     this.input.on("change", (_e, cx) => {
+      if (this.confirmPrompt || this.closingAction) return;
       this.query = this.input.value();
       this.at = 0;
       this.scroll = 0;
       this.scheduleTryOn(cx);
       cx.notify();
     });
-    this.input.on("submit", (_e, cx) => this.keepSelected(cx));
+    this.input.on("submit", (_e, cx) => {
+      if (this.confirmPrompt || this.closingAction) return;
+      this.keepSelected(cx);
+    });
 
     if (checking()) return;
 
     this.input.focus();
-    cx.timer.after(120, () => this.input.focus());
+    cx.timer.after(120, () => {
+      if (!this.confirmPrompt && !this.closingAction) this.input.focus();
+    });
 
     cx.spawn(async (cx) => {
       try {
@@ -61,17 +88,43 @@ export default class ThemmeyPicker extends View {
           const st = JSON.parse(res.stdout);
           this.currentSlug = st.current || "sakura-fog";
           this.openedSlug = typeof st.active === "string" ? st.active : (st.current || "");
-          this.windowsFont = Boolean(st.windowsFont);
+          this.windowsFont = st.windowsFont !== false;
           this.openedFont = this.windowsFont;
+          this.fontStatuses = st.fontStatuses && typeof st.fontStatuses === "object" ? st.fontStatuses : {};
+          this.fontPromptDontAsk = Boolean(st.fontPromptDontAsk);
           this.baselineLoaded = true;
           this.favorites = Array.isArray(st.favorites) ? st.favorites : [];
-          const cur = CATALOG.find((t) => t.slug === this.currentSlug);
-          if (cur) {
-            this.section = cur.windows ? "windows" : cur.dark ? "dark" : "light";
-            const items = this.filtered();
-            const idx = items.findIndex((t) => t.slug === cur.slug);
-            this.at = idx >= 0 ? idx : 0;
-            this.ensureSelectedVisible(items.length);
+          this.selectThemeBySlug(this.currentSlug);
+
+          if (st.pendingFontPrompt && typeof st.pendingFontPrompt.slug === "string") {
+            const p = st.pendingFontPrompt;
+            this.selectThemeBySlug(p.slug);
+            const pSt = this.fontStatuses[p.slug];
+            const eligible = !this.fontPromptDontAsk && (!pSt || pSt.status === "missing");
+            if (eligible) {
+              this.windowsFont = true;
+              const targetTheme = CATALOG.find((t) => t.slug === p.slug) || { slug: p.slug, label: p.label || p.slug, os: "windows", dark: true, colors: CATALOG[0].colors };
+              this.confirmPrompt = {
+                theme: targetTheme,
+                targetFont: pSt?.targetFont || p.targetFont || "",
+                targetFontId: pSt?.targetFontId || p.targetFontId || "",
+                fallbackFont: pSt?.fallbackFont || p.fallbackFont || "Consolas",
+                choice: 0,
+                busy: false,
+                promptId: p.id,
+              };
+              this.handle.focus();
+            } else {
+              this.closingAction = true;
+              this.finalCloseAfterDrain = true;
+              this.finalJob = {
+                run: async () => {
+                  await this.applyThemeAndNotify(p.slug, true, p.label || p.slug);
+                  await this.drainPendingPromptsAndFinish(p.id, cx);
+                },
+              };
+              this.runQueue(cx);
+            }
           }
           cx.notify();
         } else {
@@ -85,32 +138,86 @@ export default class ThemmeyPicker extends View {
     });
   }
 
-  tabItems(tab, query = "") {
+  selectThemeBySlug(slug) {
+    const cur = CATALOG.find((t) => t.slug === slug);
+    if (!cur) return;
+    this.section = itemOs(cur) ? "os" : cur.dark ? "dark" : "light";
+    if (this.section === "os") this.osFilter = "all";
+    this.query = "";
+    this.input.set_value("");
+    const items = this.filtered();
+    const idx = items.findIndex((t) => t.slug === cur.slug);
+    this.at = idx >= 0 ? idx : 0;
+    this.ensureSelectedVisible(this.buildDisplayRows(items));
+  }
+
+  tabItems(tab, query = "", osFilter = "all") {
     const favSet = new Set(this.favorites);
     const needle = query.trim().toLowerCase();
-    return CATALOG.filter((item) => {
+    const matched = CATALOG.filter((item) => {
+      const os = itemOs(item);
       const inTab =
         tab === "favorites"
           ? favSet.has(item.slug)
-          : tab === "windows"
-            ? Boolean(item.windows)
+          : tab === "os"
+            ? Boolean(os) && (osFilter === "all" || os === osFilter)
             : item.dark === (tab === "dark");
       if (!inTab) return false;
       if (!needle) return true;
       return item.label.toLowerCase().includes(needle) || item.slug.toLowerCase().includes(needle);
     });
+    if (tab !== "os") return matched;
+    return [...matched].sort(
+      (a, b) => (OS_ORDER[itemOs(a)] ?? 99) - (OS_ORDER[itemOs(b)] ?? 99) || a.label.localeCompare(b.label),
+    );
   }
 
   filtered() {
-    return this.tabItems(this.section, this.query);
+    return this.tabItems(this.section, this.query, this.section === "os" ? this.osFilter : "all");
   }
 
-  ensureSelectedVisible(len) {
-    const total = len * ROW_H;
+  buildDisplayRows(items = this.filtered()) {
+    const rows = [];
+    const itemLayouts = new Array(items.length);
+    let y = 0;
+
+    if (this.section === "os") {
+      for (const sec of OS_SECTIONS) {
+        const secItems = [];
+        for (let i = 0; i < items.length; i++) {
+          if (itemOs(items[i]) === sec.os) secItems.push({ item: items[i], index: i });
+        }
+        if (!secItems.length) continue;
+        rows.push({ kind: "header", os: sec.os, title: sec.title, count: secItems.length, y, height: HEADER_H });
+        y += HEADER_H;
+        for (const entry of secItems) {
+          rows.push({ kind: "theme", item: entry.item, index: entry.index, y, height: ROW_H });
+          itemLayouts[entry.index] = { y, height: ROW_H };
+          y += ROW_H;
+        }
+      }
+    } else {
+      for (let i = 0; i < items.length; i++) {
+        rows.push({ kind: "theme", item: items[i], index: i, y, height: ROW_H });
+        itemLayouts[i] = { y, height: ROW_H };
+        y += ROW_H;
+      }
+    }
+
+    return { rows, totalHeight: y, itemLayouts };
+  }
+
+  ensureSelectedVisible(layout = this.buildDisplayRows()) {
+    const resolved = layout && typeof layout === "object" ? layout : this.buildDisplayRows();
+    const total = resolved.totalHeight;
     this.maxScroll = Math.max(0, total - LIST_H);
-    const top = this.at * ROW_H;
-    if (top < this.scroll) this.scroll = top;
-    if (top + ROW_H > this.scroll + LIST_H) this.scroll = top + ROW_H - LIST_H;
+    const sel = resolved.itemLayouts[this.at];
+    if (sel) {
+      const top = sel.y;
+      const bottom = sel.y + sel.height;
+      if (top < this.scroll) this.scroll = this.at === 0 ? 0 : top;
+      if (bottom > this.scroll + LIST_H) this.scroll = bottom - LIST_H;
+    }
     this.scroll = Math.max(0, Math.min(this.scroll, this.maxScroll));
   }
 
@@ -188,31 +295,54 @@ export default class ThemmeyPicker extends View {
   }
 
   switchSection(nextTab, cx) {
+    if (this.confirmPrompt || this.closingAction) return;
     this.section = nextTab;
     this.at = 0;
     this.scroll = 0;
     const items = this.filtered();
+    const layout = this.buildDisplayRows(items);
     const activeIdx = items.findIndex((item) => item.slug === this.currentSlug);
     if (activeIdx >= 0) {
       this.at = activeIdx;
-      this.ensureSelectedVisible(items.length);
+      this.ensureSelectedVisible(layout);
     } else {
-      this.maxScroll = Math.max(0, items.length * ROW_H - LIST_H);
+      this.maxScroll = Math.max(0, layout.totalHeight - LIST_H);
+    }
+    this.scheduleTryOn(cx);
+    cx.notify();
+  }
+
+  setOsFilter(nextFilter, cx) {
+    if (this.confirmPrompt || this.closingAction) return;
+    if (this.osFilter === nextFilter) return;
+    this.osFilter = nextFilter;
+    this.at = 0;
+    this.scroll = 0;
+    const items = this.filtered();
+    const layout = this.buildDisplayRows(items);
+    const activeIdx = items.findIndex((item) => item.slug === this.currentSlug);
+    if (activeIdx >= 0) {
+      this.at = activeIdx;
+      this.ensureSelectedVisible(layout);
+    } else {
+      this.maxScroll = Math.max(0, layout.totalHeight - LIST_H);
     }
     this.scheduleTryOn(cx);
     cx.notify();
   }
 
   move(delta, cx) {
+    if (this.confirmPrompt || this.closingAction) return;
     const items = this.filtered();
     if (!items.length) return;
     this.at = Math.max(0, Math.min(items.length - 1, this.at + delta));
-    this.ensureSelectedVisible(items.length);
+    this.ensureSelectedVisible(this.buildDisplayRows(items));
     this.scheduleTryOn(cx);
     cx.notify();
   }
 
   pickRandom(cx) {
+    if (this.confirmPrompt || this.closingAction) return;
     const items = this.filtered();
     if (!items.length) return;
     const sel = items[this.at];
@@ -221,14 +351,14 @@ export default class ThemmeyPicker extends View {
     const nextIdx = items.findIndex((t) => t.slug === picked.slug);
     if (nextIdx >= 0) {
       this.at = nextIdx;
-      this.ensureSelectedVisible(items.length);
+      this.ensureSelectedVisible(this.buildDisplayRows(items));
       this.scheduleTryOn(cx);
       cx.notify();
     }
   }
 
   toggleFont(cx) {
-    if (this.closingAction || !this.baselineLoaded) return;
+    if (this.confirmPrompt || this.closingAction || !this.baselineLoaded) return;
     this.windowsFont = !this.windowsFont;
     this.dirtyTryOn = true;
     this.trySeq++;
@@ -243,7 +373,7 @@ export default class ThemmeyPicker extends View {
   }
 
   toggleFav(cx) {
-    if (this.closingAction) return;
+    if (this.confirmPrompt || this.closingAction) return;
     const items = this.filtered();
     const sel = items[this.at];
     if (!sel) return;
@@ -252,8 +382,9 @@ export default class ThemmeyPicker extends View {
       ? this.favorites.filter((s) => s !== sel.slug)
       : [...this.favorites, sel.slug];
     if (this.section === "favorites" && this.at >= this.filtered().length) {
-      this.at = Math.max(0, this.filtered().length - 1);
-      this.ensureSelectedVisible(this.filtered().length);
+      const items = this.filtered();
+      this.at = Math.max(0, items.length - 1);
+      this.ensureSelectedVisible(this.buildDisplayRows(items));
     }
     cx.spawn(async (cx) => {
       try {
@@ -268,49 +399,237 @@ export default class ThemmeyPicker extends View {
     cx.notify();
   }
 
+  async applyThemeAndNotify(slug, useFont, fallbackLabel) {
+    const sel = CATALOG.find((t) => t.slug === slug);
+    const label = sel?.label || fallbackLabel || slug;
+    const fontArg = useFont ? "--font" : "--no-font";
+    try {
+      const res = await exec(
+        "node",
+        [CLI_PATH, "apply", slug, fontArg, "--skip-font-prompt", "--picker-session", this.sessionId, "--json"],
+        { timeout: 10000 },
+      );
+      let out = null;
+      if (res.stdout) {
+        try { out = JSON.parse(res.stdout); } catch {}
+      }
+      if (res.code === 0 && (!out || out.ok !== false)) {
+        notify({
+          title: `Theme: ${label}`,
+          body: (sel ? itemOs(sel) : out?.os) && useFont
+            ? "Retro OS colors, era font & cell spacing active"
+            : sel?.dark
+              ? "Applied dark palette across apps"
+              : "Applied light palette across apps",
+          level: "success",
+        });
+      } else {
+        notify({
+          title: `Could not apply ${label}`,
+          body: out?.error || res.stderr || "See CLI logs",
+          level: "error",
+        });
+      }
+    } catch (err) {
+      notify({ title: `Could not apply ${label}`, body: String(err), level: "error" });
+    }
+  }
+
+  async drainPendingPromptsAndFinish(initialPromptId, _cx) {
+    let parsedAck = null;
+    if (initialPromptId) {
+      try {
+        const ackRes = await exec("node", [CLI_PATH, "fonts", "ack-prompt", initialPromptId, "--json"], { timeout: 5000 });
+        if (ackRes.stdout) {
+          try { parsedAck = JSON.parse(ackRes.stdout); } catch {}
+        }
+      } catch {}
+    }
+
+    for (let guard = 0; guard < 16; guard++) {
+      let st = null;
+      try {
+        const stRes = await exec("node", [CLI_PATH, "state", "--json"], { timeout: 5000 });
+        if (stRes.code === 0 && stRes.stdout) {
+          st = JSON.parse(stRes.stdout);
+          this.fontPromptDontAsk = Boolean(st.fontPromptDontAsk);
+          if (st.fontStatuses && typeof st.fontStatuses === "object") {
+            this.fontStatuses = st.fontStatuses;
+          }
+        }
+      } catch {}
+
+      const candidate = st?.pendingFontPrompt ?? parsedAck?.nextPrompt ?? null;
+      parsedAck = null;
+      if (!candidate) {
+        this.confirmPrompt = null;
+        this.closingAction = true;
+        this.finalCloseAfterDrain = true;
+        return;
+      }
+
+      const candSt = this.fontStatuses?.[candidate.slug];
+      const stillMissing = !this.fontPromptDontAsk && (!candSt || candSt.status === "missing");
+      if (!stillMissing) {
+        await this.applyThemeAndNotify(candidate.slug, this.windowsFont, candidate.label);
+        try {
+          const nextAckRes = await exec("node", [CLI_PATH, "fonts", "ack-prompt", candidate.id, "--json"], { timeout: 5000 });
+          if (nextAckRes.stdout) {
+            try { parsedAck = JSON.parse(nextAckRes.stdout); } catch {}
+          }
+        } catch {}
+        continue;
+      }
+
+      this.closingAction = false;
+      this.finalCloseAfterDrain = false;
+      this.windowsFont = true;
+      this.selectThemeBySlug(candidate.slug);
+      const targetTheme = CATALOG.find((t) => t.slug === candidate.slug) || {
+        slug: candidate.slug,
+        label: candidate.label || candidate.slug,
+        os: "windows",
+        dark: true,
+        colors: CATALOG[0].colors,
+      };
+      this.confirmPrompt = {
+        theme: targetTheme,
+        targetFont: candSt?.targetFont || candidate.targetFont || "",
+        targetFontId: candSt?.targetFontId || candidate.targetFontId || "",
+        fallbackFont: candSt?.fallbackFont || candidate.fallbackFont || "Consolas",
+        choice: 0,
+        busy: false,
+        promptId: candidate.id,
+      };
+      this.statusNote = "";
+      this.handle.focus();
+      return;
+    }
+
+    this.confirmPrompt = null;
+    this.closingAction = true;
+    this.finalCloseAfterDrain = true;
+  }
+
+  commitFontChoice(choiceIdx, cx) {
+    if (!this.confirmPrompt || this.confirmPrompt.busy || this.closingAction) return;
+    const cp = this.confirmPrompt;
+    cp.choice = choiceIdx;
+    cp.busy = true;
+    ++this.trySeq;
+    this.pendingTryOn = null;
+    this.statusNote = choiceIdx <= 1 ? "Installing fonts…" : "Applying theme…";
+    this.finalJob = {
+      run: async () => {
+        if (choiceIdx === 0) {
+          const targetArg = cp.targetFontId || cp.theme.slug;
+          const insRes = await exec("node", [CLI_PATH, "fonts", "install", targetArg, "--json"], { timeout: 30000 }).catch((err) => ({ code: 1, stderr: String(err), stdout: "" }));
+          if (insRes.code !== 0) {
+            let errOut = null;
+            if (insRes.stdout) { try { errOut = JSON.parse(insRes.stdout); } catch {} }
+            notify({
+              title: `Could not install ${cp.targetFont || targetArg}`,
+              body: errOut?.error || insRes.stderr || "Using fallback font",
+              level: "warning",
+            });
+          } else {
+            try {
+              const stRes = await exec("node", [CLI_PATH, "state", "--json"], { timeout: 5000 });
+              if (stRes.code === 0 && stRes.stdout) {
+                const st = JSON.parse(stRes.stdout);
+                if (st.fontStatuses) this.fontStatuses = st.fontStatuses;
+              }
+            } catch {}
+          }
+          await this.applyThemeAndNotify(cp.theme.slug, true, cp.theme.label);
+        } else if (choiceIdx === 1) {
+          const insRes = await exec("node", [CLI_PATH, "fonts", "install", "all", "--json"], { timeout: 60000 }).catch((err) => ({ code: 1, stderr: String(err), stdout: "" }));
+          if (insRes.code !== 0) {
+            let errOut = null;
+            if (insRes.stdout) { try { errOut = JSON.parse(insRes.stdout); } catch {} }
+            notify({
+              title: "Some fonts could not be installed",
+              body: errOut?.error || insRes.stderr || "Using fallback font",
+              level: "warning",
+            });
+          } else {
+            try {
+              const stRes = await exec("node", [CLI_PATH, "state", "--json"], { timeout: 5000 });
+              if (stRes.code === 0 && stRes.stdout) {
+                const st = JSON.parse(stRes.stdout);
+                if (st.fontStatuses) this.fontStatuses = st.fontStatuses;
+              }
+            } catch {}
+          }
+          await this.applyThemeAndNotify(cp.theme.slug, true, cp.theme.label);
+        } else if (choiceIdx === 2) {
+          await this.applyThemeAndNotify(cp.theme.slug, true, cp.theme.label);
+        } else if (choiceIdx === 3) {
+          await exec("node", [CLI_PATH, "fonts", "dont-ask", "--json"], { timeout: 5000 }).catch(() => {});
+          this.fontPromptDontAsk = true;
+          await this.applyThemeAndNotify(cp.theme.slug, true, cp.theme.label);
+        }
+        await this.drainPendingPromptsAndFinish(cp.promptId, cx);
+      },
+    };
+    this.runQueue(cx);
+    cx.notify();
+  }
+
+  cancelFontPrompt(cx) {
+    if (!this.confirmPrompt || this.confirmPrompt.busy) return;
+    if (this.confirmPrompt.promptId === null) {
+      this.confirmPrompt = null;
+      this.statusNote = "";
+      this.input.focus();
+      cx.notify();
+      return;
+    }
+    const promptId = this.confirmPrompt.promptId;
+    this.confirmPrompt.busy = true;
+    ++this.trySeq;
+    this.pendingTryOn = null;
+    this.statusNote = "Dismissing prompt…";
+    this.finalJob = {
+      run: async () => {
+        await this.drainPendingPromptsAndFinish(promptId, cx);
+      },
+    };
+    this.runQueue(cx);
+    cx.notify();
+  }
+
   keepSelected(cx) {
-    if (this.closingAction || !this.baselineLoaded) return;
+    if (this.closingAction || !this.baselineLoaded || this.confirmPrompt) return;
     const items = this.filtered();
     const sel = items[this.at];
     if (!sel) return;
+    const fontSt = this.fontStatuses[sel.slug];
+    if (itemOs(sel) && this.windowsFont && !this.fontPromptDontAsk && fontSt?.status === "missing") {
+      ++this.trySeq;
+      this.pendingTryOn = null;
+      this.confirmPrompt = {
+        theme: sel,
+        targetFont: fontSt.targetFont,
+        targetFontId: fontSt.targetFontId,
+        fallbackFont: fontSt.fallbackFont || "Consolas",
+        choice: 0,
+        busy: false,
+        promptId: null,
+      };
+      this.handle.focus();
+      cx.notify();
+      return;
+    }
     this.closingAction = true;
     this.trySeq++;
     this.pendingTryOn = null;
     this.finalCloseAfterDrain = true;
     this.statusNote = `Applying ${sel.label}…`;
-    const fontArg = this.windowsFont ? "--font" : "--no-font";
+    const useFont = this.windowsFont;
     this.finalJob = {
       run: async () => {
-        try {
-          const res = await exec(
-            "node",
-            [CLI_PATH, "apply", sel.slug, fontArg, "--picker-session", this.sessionId, "--json"],
-            { timeout: 10000 },
-          );
-          let out = null;
-          if (res.stdout) {
-            try { out = JSON.parse(res.stdout); } catch {}
-          }
-          if (res.code === 0 && (!out || out.ok !== false)) {
-            notify({
-              title: `Theme: ${sel.label}`,
-              body: sel.windows && this.windowsFont
-                ? "Classic Windows colors, era font & cell spacing active"
-                : sel.dark
-                  ? "Applied dark palette across apps"
-                  : "Applied light palette across apps",
-              level: "success",
-            });
-          } else {
-            notify({
-              title: `Could not apply ${sel.label}`,
-              body: out?.error || res.stderr || "See CLI logs",
-              level: "error",
-            });
-          }
-        } catch (err) {
-          notify({ title: `Could not apply ${sel.label}`, body: String(err), level: "error" });
-        }
+        await this.applyThemeAndNotify(sel.slug, useFont, sel.label);
       },
     };
     this.runQueue(cx);
@@ -318,6 +637,10 @@ export default class ThemmeyPicker extends View {
   }
 
   cancelOrUndo(cx) {
+    if (this.confirmPrompt) {
+      this.cancelFontPrompt(cx);
+      return;
+    }
     if (this.query) {
       this.query = "";
       this.input.set_value("");
@@ -356,8 +679,8 @@ export default class ThemmeyPicker extends View {
         if (!this.baselineLoaded || (!this.dirtyTryOn && !fontChanged)) return;
         if (!opened && !fontChanged) return;
         const restoreArgs = opened
-          ? [CLI_PATH, "apply", opened, fontArg, "--picker-session", this.sessionId, "--json"]
-          : [CLI_PATH, "apply", fontArg, "--picker-session", this.sessionId, "--json"];
+          ? [CLI_PATH, "apply", opened, fontArg, "--skip-font-prompt", "--picker-session", this.sessionId, "--json"]
+          : [CLI_PATH, "apply", fontArg, "--skip-font-prompt", "--picker-session", this.sessionId, "--json"];
         try {
           const res = await exec(
             "node",
@@ -392,31 +715,64 @@ export default class ThemmeyPicker extends View {
     const t = theme();
     const items = this.filtered();
     this.at = Math.min(this.at, Math.max(0, items.length - 1));
-    this.ensureSelectedVisible(items.length);
+    const layout = this.buildDisplayRows(items);
+    this.ensureSelectedVisible(layout);
     const sel = items[this.at] ?? CATALOG.find((c) => c.slug === this.currentSlug) ?? CATALOG[0];
     const c = sel.colors;
     const favSet = new Set(this.favorites);
-    const promptPrefix = sel.windows
+    const selOs = itemOs(sel);
+    const selFontStatus = selOs && this.windowsFont ? this.fontStatuses[sel.slug] : null;
+    const missingFont = selFontStatus && selFontStatus.status === "missing" ? selFontStatus : null;
+    const promptPrefix = selOs === "windows"
       ? (sel.slug === "powershell" ? "PS C:\\WINDOWS> " : "C:\\WINDOWS> ")
-      : "~/projects $ ";
+      : selOs === "mac"
+        ? "~ % "
+        : "~/projects $ ";
 
-    const startRow = Math.max(0, Math.floor(this.scroll / ROW_H));
-    const endRow = Math.min(items.length, Math.ceil((this.scroll + LIST_H) / ROW_H) + 1);
-    const fixed = items.length * ROW_H > LIST_H;
+    let startRow = layout.rows.findIndex((row) => row.y + row.height > this.scroll);
+    if (startRow < 0) startRow = 0;
+    let endRow = layout.rows.length;
+    for (let r = startRow; r < layout.rows.length; r++) {
+      if (layout.rows[r].y >= this.scroll + LIST_H) {
+        endRow = r;
+        break;
+      }
+    }
+    const fixed = layout.totalHeight > LIST_H;
 
     const renderedRows = [];
-    for (let i = startRow; i < endRow; i++) {
-      const item = items[i];
+    for (let r = startRow; r < endRow; r++) {
+      const row = layout.rows[r];
+      const top = row.y - this.scroll;
+      const bottom = LIST_H - (row.y + row.height - this.scroll);
+
+      if (row.kind === "header") {
+        renderedRows.push(
+          h_flex()
+            .id(`thm-os-hdr-${row.os}`)
+            .when(fixed, (el) => el.absolute().left(0).right(0).top(top).bottom(bottom))
+            .when(!fixed, (el) => el.flex_none().h(row.height))
+            .mx(2)
+            .px(10)
+            .items_center()
+            .text_size(11)
+            .font_semibold()
+            .text_color(t.dim)
+            .child(`── ${row.title} (${row.count})`),
+        );
+        continue;
+      }
+
+      const i = row.index;
+      const item = row.item;
       const selected = i === this.at;
       const isCurrent = item.slug === this.currentSlug;
       const isFav = favSet.has(item.slug);
-      const top = i * ROW_H - this.scroll;
-      const bottom = LIST_H - ((i + 1) * ROW_H - this.scroll);
 
       const baseRow = h_flex()
         .id(`thm-row-${item.slug}`)
         .when(fixed, (el) => el.absolute().left(0).right(0).top(top).bottom(bottom))
-        .when(!fixed, (el) => el.flex_none().h(ROW_H))
+        .when(!fixed, (el) => el.flex_none().h(row.height))
         .mx(2)
         .px(10)
         .gap(8)
@@ -470,7 +826,7 @@ export default class ThemmeyPicker extends View {
     const tabLabels = {
       dark: `DARK ${this.tabItems("dark").length}`,
       light: `LIGHT ${this.tabItems("light").length}`,
-      windows: `WIN ${this.tabItems("windows").length}`,
+      os: `OS ${this.tabItems("os").length}`,
       favorites: `♥ ${this.favorites.length}`,
     };
 
@@ -484,6 +840,33 @@ export default class ThemmeyPicker extends View {
       .bg(t.popover)
       .on_key_down((e, cx) => {
         const k = e.key;
+        if (this.confirmPrompt) {
+          if (this.confirmPrompt.busy) {
+            cx.stop_propagation();
+            return;
+          }
+          if (k === "up") this.confirmPrompt.choice = (this.confirmPrompt.choice + 3) % 4;
+          else if (k === "down") this.confirmPrompt.choice = (this.confirmPrompt.choice + 1) % 4;
+          else if (k === "1" || k === "2" || k === "3" || k === "4") {
+            this.commitFontChoice(Number(k) - 1, cx);
+            cx.stop_propagation();
+            return;
+          } else if (k === "enter" || k === "return") {
+            this.commitFontChoice(this.confirmPrompt.choice, cx);
+            cx.stop_propagation();
+            return;
+          } else if (k === "escape") {
+            this.cancelFontPrompt(cx);
+            cx.stop_propagation();
+            return;
+          } else {
+            cx.stop_propagation();
+            return;
+          }
+          cx.notify();
+          cx.stop_propagation();
+          return;
+        }
         if (k === "escape") return this.cancelOrUndo(cx);
         if (k === "down") this.move(1, cx);
         else if (k === "up") this.move(-1, cx);
@@ -586,7 +969,7 @@ export default class ThemmeyPicker extends View {
                   .font_semibold()
                   .text_color(c.accent)
                   .child(
-                    `${sel.label} · ${sel.windows ? "windows · " : ""}${sel.dark ? "dark" : "light"}${sel.slug === this.currentSlug ? " · current" : ""}`,
+                    `${sel.label} · ${selOs ? `${selOs} · ` : ""}${sel.dark ? "dark" : "light"}${sel.slug === this.currentSlug ? " · current" : ""}`,
                   ),
               )
               .child(
@@ -616,6 +999,15 @@ export default class ThemmeyPicker extends View {
                   .truncate()
                   .text_color(c.muted)
                   .child("* Syncs Herdr, Windows Terminal, Orca, IDEs, Claude Code & agy"),
+              )
+              .when(Boolean(missingFont), (el) =>
+                el.child(
+                  div()
+                    .truncate()
+                    .text_size(10.8)
+                    .text_color(c.yellow || t.accent)
+                    .child(`Missing font: ${missingFont.targetFont}`),
+                ),
               ),
           ),
       )
@@ -654,18 +1046,112 @@ export default class ThemmeyPicker extends View {
             ),
           ),
       )
+      .when(this.section === "os", (el) =>
+        el.child(
+          h_flex()
+            .id("thm-os-filters")
+            .gap(4)
+            .items_center()
+            .children(
+              OS_FILTERS.map((f) => {
+                const active = f.key === this.osFilter;
+                return div()
+                  .id(`thm-os-filter-${f.key}`)
+                  .px(7)
+                  .py(2)
+                  .rounded(5)
+                  .cursor_pointer()
+                  .text_size(11)
+                  .when(active, (b) => b.bg(t.selected).text_color(t.foreground).font_semibold())
+                  .when(!active, (b) => b.text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)))
+                  .on_click((_e, cx) => this.setOsFilter(f.key, cx))
+                  .child(f.label);
+              }),
+            ),
+        ),
+      )
       .child(
-        items.length
+        this.confirmPrompt
+          ? (() => {
+              const cp = this.confirmPrompt;
+              const options = [
+                `Install ${cp.targetFont} for ${cp.theme.label}`,
+                "Install all vintage OS fonts",
+                "Skip this time (use fallback)",
+                "Don't ask again",
+              ];
+              return v_flex()
+                .id("thm-font-confirm")
+                .h(LIST_H)
+                .p(12)
+                .gap(8)
+                .rounded(8)
+                .border_1()
+                .border_color(t.accent)
+                .bg(t.background)
+                .child(
+                  div()
+                    .text_size(13)
+                    .font_semibold()
+                    .text_color(t.foreground)
+                    .child(`Install retro font: ${cp.targetFont}?`),
+                )
+                .child(
+                  div()
+                    .text_size(11.2)
+                    .text_color(t.muted)
+                    .child(`Using fallback ${cp.fallbackFont} until installed (user-level, no UAC).`),
+                )
+                .child(
+                  v_flex()
+                    .gap(5)
+                    .children(
+                      options.map((optLabel, idx) => {
+                        const active = cp.choice === idx;
+                        return h_flex()
+                          .id(`thm-font-choice-${idx}`)
+                          .px(10)
+                          .py(7)
+                          .gap(8)
+                          .items_center()
+                          .rounded(6)
+                          .border_1()
+                          .border_color(active ? t.accent : t.border)
+                          .bg(active ? t.selected : t.raised)
+                          .cursor_pointer()
+                          .hover((s) => s.bg(t.hover))
+                          .on_click((_e, cx) => this.commitFontChoice(idx, cx))
+                          .child(
+                            div()
+                              .text_size(11)
+                              .font_semibold()
+                              .text_color(active ? t.accent : t.dim)
+                              .child(`${idx + 1}.`),
+                          )
+                          .child(
+                            div()
+                              .flex_1()
+                              .text_size(12.2)
+                              .text_color(active ? t.foreground : t.muted)
+                              .when(active, (el) => el.font_semibold())
+                              .child(optLabel),
+                          );
+                      }),
+                    ),
+                );
+            })()
+          : items.length
           ? div()
               .id("thm-list")
               .relative()
               .h(LIST_H)
               .overflow_hidden()
               .on_scroll_wheel((e, cx) => {
+                if (!layout.itemLayouts.length) return;
                 const prevAt = this.at;
                 this.scroll = Math.max(0, Math.min(this.scroll - e.delta.y, this.maxScroll));
-                while (this.at < items.length - 1 && this.at * ROW_H < this.scroll) this.at++;
-                while (this.at > 0 && (this.at + 1) * ROW_H > this.scroll + LIST_H) this.at--;
+                while (this.at < items.length - 1 && layout.itemLayouts[this.at].y < this.scroll) this.at++;
+                while (this.at > 0 && layout.itemLayouts[this.at].y + layout.itemLayouts[this.at].height > this.scroll + LIST_H) this.at--;
                 if (this.at !== prevAt) this.scheduleTryOn(cx);
                 cx.notify();
               })
@@ -688,8 +1174,8 @@ export default class ThemmeyPicker extends View {
           .justify_between()
           .text_size(10.8)
           .text_color(t.dim)
-          .child("↑↓ try on · Tab section · Enter keep · Esc undo")
-          .child(this.statusNote || "^R random · ^F fav · ^T font"),
+          .child(this.confirmPrompt ? "↑↓ choose · 1-4 or Enter confirm · Esc back" : "↑↓ try on · Tab section · Enter keep · Esc undo")
+          .child(this.statusNote || (this.confirmPrompt ? "User-level install" : "^R random · ^F fav · ^T font")),
       );
   }
 }

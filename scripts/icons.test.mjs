@@ -6,7 +6,7 @@ import { test } from 'node:test'
 // and macOS (Menlo / Meslo LG lineage). None of these require a Nerd Font download.
 const ICONS = new Set([...'·…←↑→↓◆◇●○♥♦▇█▏─│•»'])
 const WEB_ICONS = new Set([...ICONS, ...'□×—'])
-const DRAWN = ['hooks/register.tsx', 'hooks/gallery.ts', 'hooks/theme.ts', 'hooks/labels.ts']
+const DRAWN = ['hooks/register.tsx', 'hooks/gallery.ts', 'hooks/theme.ts', 'hooks/fonts.ts', 'hooks/labels.ts']
 const PUA_RE = /[\uE000-\uF8FF]|[\u{F0000}-\u{10FFFF}]|\\u(?:[eE][0-9a-fA-F]{3}|[fF][0-8][0-9a-fA-F]{2}|\{(?:[eE][0-9a-fA-F]{3}|[fF][0-8][0-9a-fA-F]{2}|[fF][0-9a-fA-F]{4}|10[0-9a-fA-F]{4})\})/gu
 
 test('the picker, statusline, and web gallery avoid Nerd Font PUA glyphs and unsupported icons', () => {

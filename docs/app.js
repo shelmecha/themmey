@@ -14,6 +14,35 @@
 
   const themeMap = new Map(DATA.themes.map((t) => [t.slug, t]));
 
+  function themeOs(theme) {
+    if (!theme) return null;
+    return theme.os || (theme.windows ? "windows" : null);
+  }
+
+  function osCursorSpec(theme) {
+    switch (theme.slug) {
+      case "ms-dos":
+      case "qbasic":
+      case "apple-ii":
+      case "classic-mac-os":
+      case "ubuntu-human":
+        return { shape: "block", blink: true };
+      case "phosphor-amber":
+      case "mac-os-x-pro":
+      case "xterm":
+        return { shape: "block", blink: false };
+      case "windows-vista":
+      case "windows-7":
+      case "system-7":
+      case "mac-os-x-aqua":
+      case "cde":
+      case "gnome-tango":
+        return { shape: "bar", blink: true };
+      default:
+        return { shape: "underline", blink: true };
+    }
+  }
+
   function resolveDefaultDark() {
     if (DATA.site && DATA.site.defaultDark && themeMap.has(DATA.site.defaultDark)) {
       return DATA.site.defaultDark;
@@ -363,6 +392,10 @@
   document.getElementById("author-name").textContent = `@${DATA.site.author}`;
   document.getElementById("author-link").href = DATA.site.repo;
   document.getElementById("footer-repo").href = DATA.site.repo;
+  const footerCredits = document.getElementById("footer-credits");
+  if (footerCredits && DATA.site.repo) {
+    footerCredits.href = `${DATA.site.repo.replace(/\/+$/, "")}/blob/main/CREDITS.md`;
+  }
 
   // Install commands
   const installList = document.getElementById("install-list");
@@ -398,14 +431,21 @@
   // Tab counts
   const darkCount = DATA.themes.filter((t) => t.dark).length;
   const lightCount = DATA.themes.length - darkCount;
-  const windowsCount = DATA.themes.filter((t) => t.windows).length;
+  const osWindowsCount = DATA.themes.filter((t) => themeOs(t) === "windows").length;
+  const osMacCount = DATA.themes.filter((t) => themeOs(t) === "mac").length;
+  const osLinuxCount = DATA.themes.filter((t) => themeOs(t) === "linux").length;
+  const osCount = osWindowsCount + osMacCount + osLinuxCount;
   document.getElementById("count-tab-themes").textContent = String(DATA.themes.length);
   document.getElementById("count-tab-fonts").textContent = String(FONTS.length);
   document.getElementById("count-tab-chrome").textContent = String(CHROME.length);
   document.getElementById("count-all").textContent = String(DATA.themes.length);
   document.getElementById("count-dark").textContent = String(darkCount);
   document.getElementById("count-light").textContent = String(lightCount);
-  document.getElementById("count-windows").textContent = String(windowsCount);
+  document.getElementById("count-os").textContent = String(osCount);
+  document.getElementById("count-os-all").textContent = String(osCount);
+  document.getElementById("count-os-windows").textContent = String(osWindowsCount);
+  document.getElementById("count-os-mac").textContent = String(osMacCount);
+  document.getElementById("count-os-linux").textContent = String(osLinuxCount);
 
   // ---------------- Theme Application State ----------------
 
@@ -453,10 +493,13 @@
     s.setProperty("--swatch-3", tokens.swatch3);
     s.setProperty("--specular", tokens.specular);
 
+    const os = themeOs(theme);
     root.style.colorScheme = tokens.isDark ? "dark" : "light";
     root.dataset.mode = tokens.isDark ? "dark" : "light";
     root.dataset.windows = theme.windows ? "true" : "false";
     root.dataset.winSlug = theme.windows ? theme.slug : "";
+    root.dataset.os = os || "false";
+    root.dataset.osSlug = os ? theme.slug : "";
     if (metaThemeColor) metaThemeColor.setAttribute("content", tokens.bg);
     if (modeToggleBtn) {
       const nextAction = tokens.isDark ? "Switch to light mode" : "Switch to dark mode";
@@ -518,6 +561,24 @@
   // ---------------- SHELF 1: Themes ----------------
 
   const themesGrid = document.getElementById("themes-grid");
+  const osSubfilters = document.getElementById("os-subfilters");
+  const osSubfilterBtns = Array.from(document.querySelectorAll(".os-sub-pill"));
+  const osSectionsWrap = document.getElementById("os-sections");
+  const osSectionEls = {
+    windows: document.getElementById("os-section-windows"),
+    mac: document.getElementById("os-section-mac"),
+    linux: document.getElementById("os-section-linux"),
+  };
+  const osSectionGrids = {
+    windows: document.getElementById("themes-grid-windows"),
+    mac: document.getElementById("themes-grid-mac"),
+    linux: document.getElementById("themes-grid-linux"),
+  };
+  const osHeadingCounts = {
+    windows: document.getElementById("os-heading-count-windows"),
+    mac: document.getElementById("os-heading-count-mac"),
+    linux: document.getElementById("os-heading-count-linux"),
+  };
   const themesEmpty = document.getElementById("themes-empty");
   const emptyDesc = document.getElementById("empty-desc");
   const themesStatus = document.getElementById("themes-status");
@@ -528,17 +589,44 @@
   const winFontStateEl = document.getElementById("win-font-state");
 
   let activeFilter = "all";
+  let activeOsFilter = "all";
   let searchQuery = "";
-  let winFontEnabled = false;
+  let winFontEnabled = true;
+  let inOsLayout = false;
   const themeEntries = [];
 
-  function windowsChromeColors(theme) {
+  function osChromeColors(theme, os) {
+    if (os === "windows") {
+      switch (theme.slug) {
+        case "campbell": return { bar: "#1f1f1f", fg: "#f2f2f2" };
+        case "ms-dos": return { bar: "#000000", fg: "#aaaaaa" };
+        case "phosphor-amber": return { bar: "#000000", fg: "#ffb000" };
+        case "qbasic": return { bar: "#aaaaaa", fg: "#000000" };
+        case "windows-95": return { bar: "#000080", fg: "#ffffff" };
+        case "windows-98": return { bar: "#0a246a", fg: "#ffffff" };
+        case "windows-xp": return { bar: "#0054e3", fg: "#ffffff" };
+        case "windows-vista": return { bar: "#102436", fg: "#e6f2fa" };
+        case "windows-7": return { bar: "#b9d1ea", fg: "#14202e" };
+        default: return { bar: "#000080", fg: "#ffffff" };
+      }
+    }
+    if (os === "mac") {
+      switch (theme.slug) {
+        case "apple-ii": return { bar: "#0a1f0f", fg: "#38ff6e" };
+        case "classic-mac-os": return { bar: "#ffffff", fg: "#000000" };
+        case "system-7": return { bar: "#dcdcdc", fg: "#111111" };
+        case "mac-os-x-aqua": return { bar: "#e6edf6", fg: "#161b24" };
+        case "mac-os-x-pro": return { bar: "#1c2027", fg: "#f2f4f8" };
+        default: return { bar: "#dcdcdc", fg: "#111111" };
+      }
+    }
     switch (theme.slug) {
-      case "campbell": return { bar: "#1f1f1f", fg: "#f2f2f2" };
-      case "ms-dos": return { bar: "#000000", fg: "#aaaaaa" };
-      case "phosphor-amber": return { bar: "#000000", fg: "#ffb000" };
-      case "qbasic": return { bar: "#aaaaaa", fg: "#000000" };
-      default: return { bar: "#000080", fg: "#ffffff" };
+      case "linux-tty": return { bar: "#121212", fg: "#b8b8b8" };
+      case "xterm": return { bar: "#ededed", fg: "#000000" };
+      case "cde": return { bar: "#2e4e73", fg: "#ffffff" };
+      case "ubuntu-human": return { bar: "#24071b", fg: "#f5efea" };
+      case "gnome-tango": return { bar: "#24292b", fg: "#eeeeec" };
+      default: return { bar: "#24292b", fg: "#eeeeec" };
     }
   }
 
@@ -560,7 +648,7 @@
   if (winFontToggle) {
     winFontToggle.addEventListener("click", () => {
       applyWinFontState(!winFontEnabled, true);
-      announce(winFontEnabled ? "Windows retro console font enabled" : "Windows retro console font disabled");
+      announce(winFontEnabled ? "OS retro console fonts enabled" : "OS retro console fonts disabled");
     });
   }
 
@@ -569,19 +657,25 @@
 
     for (const theme of DATA.themes) {
       const c = theme.colors;
+      const os = themeOs(theme);
       const isDark = relativeLuminance(c.bg) < 0.24;
       const frameCol = c.frame || c.widget || mixHex(c.bg, isDark ? "#ffffff" : "#000000", 0.06);
       const borderCol = c.border || mixHex(c.bg, c.fg, 0.16);
       const safePreviewMuted = ensureContrast(c.muted || c.fg, [c.bg, frameCol], 3.1, c.fg);
 
       const card = document.createElement("article");
-      card.className = theme.windows ? "theme-card is-windows" : "theme-card";
+      card.className = os ? `theme-card is-os is-${os}` : "theme-card";
       card.dataset.slug = theme.slug;
-      if (theme.windows) {
-        card.dataset.winSlug = theme.slug;
-        const winBar = windowsChromeColors(theme);
-        card.style.setProperty("--t-win-bar", winBar.bar);
-        card.style.setProperty("--t-win-fg", winBar.fg);
+      if (os) {
+        card.dataset.os = os;
+        card.dataset.osSlug = theme.slug;
+        if (theme.windows) card.dataset.winSlug = theme.slug;
+        const chromeCol = osChromeColors(theme, os);
+        card.style.setProperty("--t-win-bar", chromeCol.bar);
+        card.style.setProperty("--t-win-fg", chromeCol.fg);
+        const cursorSpec = osCursorSpec(theme);
+        card.dataset.cursorShape = cursorSpec.shape;
+        card.dataset.cursorBlink = cursorSpec.blink ? "true" : "false";
       }
       card.style.setProperty("--t-bg", c.bg);
       card.style.setProperty("--t-fg", c.fg);
@@ -614,12 +708,22 @@
 
       const chrome = document.createElement("div");
       chrome.className = "term-chrome";
-      if (theme.windows) {
+      if (os === "windows") {
         const badge = theme.slug === "powershell" ? "PS" : "C:\\";
         chrome.innerHTML =
           `<span class="term-win-left"><span class="term-win-badge">${badge}</span>` +
           `<span class="term-title">windows · ${theme.dark ? "dark" : "light"}</span></span>` +
           '<span class="term-win-btns"><span class="term-win-btn">_</span><span class="term-win-btn">□</span><span class="term-win-btn">×</span></span>';
+      } else if (os === "mac") {
+        chrome.innerHTML =
+          '<span class="term-mac-left"><span class="term-mac-controls"><span class="term-mac-btn term-mac-btn-1"></span><span class="term-mac-btn term-mac-btn-2"></span><span class="term-mac-btn term-mac-btn-3"></span></span>' +
+          `<span class="term-title">mac · ${theme.dark ? "dark" : "light"}</span></span>` +
+          '<span class="term-mac-tag">tty</span>';
+      } else if (os === "linux") {
+        chrome.innerHTML =
+          `<span class="term-linux-left"><span class="term-linux-badge">$</span>` +
+          `<span class="term-title">linux · ${theme.dark ? "dark" : "light"}</span></span>` +
+          '<span class="term-linux-btns"><span class="term-linux-btn">_</span><span class="term-linux-btn">□</span><span class="term-linux-btn">×</span></span>';
       } else {
         chrome.innerHTML =
           '<span class="term-dots"><span class="term-dot term-dot-1"></span><span class="term-dot term-dot-2"></span><span class="term-dot term-dot-3"></span></span>' +
@@ -631,7 +735,14 @@
 
       const l1 = document.createElement("div");
       l1.className = "term-line";
-      const promptText = theme.windows ? (theme.slug === "powershell" ? "PS C:\\>" : "C:\\>") : "~";
+      const promptText =
+        os === "windows"
+          ? theme.slug === "powershell" ? "PS C:\\>" : "C:\\>"
+          : os === "mac"
+            ? "~ %"
+            : os === "linux"
+              ? "~/projects $"
+              : "~";
       l1.innerHTML = `<span class="t-prompt"></span> <span class="t-cmd">/themmey</span> <span class="t-arg"></span>`;
       l1.querySelector(".t-prompt").textContent = promptText;
       l1.querySelector(".t-arg").textContent = theme.slug;
@@ -700,6 +811,7 @@
 
       const entry = {
         theme,
+        os,
         card,
         trigger,
         haystack: `${theme.label} ${theme.name} ${theme.slug}`.toLowerCase(),
@@ -713,23 +825,74 @@
 
   function applyThemeFilters() {
     const q = searchQuery.trim().toLowerCase();
-    let visible = 0;
+    const isOsView = activeFilter === "os";
+    osSubfilters.hidden = !isOsView;
 
-    for (const entry of themeEntries) {
-      const modeOk =
-        activeFilter === "all" ||
-        (activeFilter === "dark" && entry.theme.dark) ||
-        (activeFilter === "light" && !entry.theme.dark) ||
-        (activeFilter === "windows" && Boolean(entry.theme.windows));
-      const searchOk = !q || entry.haystack.includes(q);
-      const show = modeOk && searchOk;
-      entry.card.classList.toggle("is-hidden", !show);
-      if (show) visible++;
+    let visible = 0;
+    const osCounts = { windows: 0, mac: 0, linux: 0 };
+
+    if (isOsView) {
+      if (!inOsLayout) {
+        const grouped = { windows: [], mac: [], linux: [] };
+        for (const entry of themeEntries) {
+          if (entry.os && grouped[entry.os]) grouped[entry.os].push(entry);
+        }
+        for (const platform of ["windows", "mac", "linux"]) {
+          grouped[platform].sort((a, b) => a.theme.name.localeCompare(b.theme.name));
+          const grid = osSectionGrids[platform];
+          for (const entry of grouped[platform]) {
+            grid.appendChild(entry.card);
+          }
+        }
+        inOsLayout = true;
+      }
+
+      for (const entry of themeEntries) {
+        if (!entry.os) {
+          entry.card.classList.add("is-hidden");
+          continue;
+        }
+        const platformOk = activeOsFilter === "all" || entry.os === activeOsFilter;
+        const searchOk = !q || entry.haystack.includes(q);
+        const show = platformOk && searchOk;
+        entry.card.classList.toggle("is-hidden", !show);
+        if (show) {
+          visible++;
+          osCounts[entry.os]++;
+        }
+      }
+
+      for (const platform of ["windows", "mac", "linux"]) {
+        osSectionEls[platform].hidden = osCounts[platform] === 0;
+        osHeadingCounts[platform].textContent = String(osCounts[platform]);
+      }
+      themesGrid.hidden = true;
+      osSectionsWrap.hidden = visible === 0;
+    } else {
+      if (inOsLayout) {
+        for (const entry of themeEntries) {
+          themesGrid.appendChild(entry.card);
+        }
+        inOsLayout = false;
+      }
+
+      for (const entry of themeEntries) {
+        const modeOk =
+          activeFilter === "all" ||
+          (activeFilter === "dark" && entry.theme.dark) ||
+          (activeFilter === "light" && !entry.theme.dark);
+        const searchOk = !q || entry.haystack.includes(q);
+        const show = modeOk && searchOk;
+        entry.card.classList.toggle("is-hidden", !show);
+        if (show) visible++;
+      }
+
+      osSectionsWrap.hidden = true;
+      themesGrid.hidden = visible === 0;
     }
 
     searchClear.hidden = searchQuery.length === 0;
     themesEmpty.hidden = visible > 0;
-    themesGrid.hidden = visible === 0;
 
     if (visible === 0) {
       const scope =
@@ -737,8 +900,10 @@
           ? "dark themes"
           : activeFilter === "light"
             ? "light themes"
-            : activeFilter === "windows"
-              ? "windows themes"
+            : activeFilter === "os"
+              ? activeOsFilter === "all"
+                ? "OS themes"
+                : `${activeOsFilter} themes`
               : "all themes";
       emptyDesc.textContent = q
         ? `Nothing matched "${searchQuery.trim()}" in ${scope}.`
@@ -755,6 +920,18 @@
     btn.addEventListener("click", () => {
       activeFilter = btn.dataset.filter;
       filterBtns.forEach((b) => {
+        const isAct = b === btn;
+        b.classList.toggle("is-active", isAct);
+        b.setAttribute("aria-pressed", String(isAct));
+      });
+      applyThemeFilters();
+    });
+  });
+
+  osSubfilterBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeOsFilter = btn.dataset.osFilter;
+      osSubfilterBtns.forEach((b) => {
         const isAct = b === btn;
         b.classList.toggle("is-active", isAct);
         b.setAttribute("aria-pressed", String(isAct));
@@ -785,8 +962,14 @@
     searchQuery = "";
     searchInput.value = "";
     activeFilter = "all";
+    activeOsFilter = "all";
     filterBtns.forEach((b) => {
       const isAct = b.dataset.filter === "all";
+      b.classList.toggle("is-active", isAct);
+      b.setAttribute("aria-pressed", String(isAct));
+    });
+    osSubfilterBtns.forEach((b) => {
+      const isAct = b.dataset.osFilter === "all";
       b.classList.toggle("is-active", isAct);
       b.setAttribute("aria-pressed", String(isAct));
     });
@@ -794,13 +977,17 @@
     searchInput.focus();
   });
 
-  // Random theme button (respects current Dark/Light/Windows filter)
+  // Random theme button (respects current Dark/Light/OS filter)
   document.getElementById("random-theme-btn").addEventListener("click", () => {
     const pool = DATA.themes.filter((t) => {
       if (t.slug === activeSlug) return false;
       if (activeFilter === "dark") return t.dark;
       if (activeFilter === "light") return !t.dark;
-      if (activeFilter === "windows") return Boolean(t.windows);
+      if (activeFilter === "os") {
+        const os = themeOs(t);
+        if (!os) return false;
+        return activeOsFilter === "all" || os === activeOsFilter;
+      }
       return true;
     });
     if (!pool.length) return;
@@ -1206,9 +1393,9 @@
   if (CHROME.length) buildChromeGrid();
 
   try {
-    applyWinFontState(localStorage.getItem(WIN_FONT_STORAGE_KEY) === "1", false);
+    applyWinFontState(localStorage.getItem(WIN_FONT_STORAGE_KEY) !== "0", false);
   } catch (_) {
-    applyWinFontState(false, false);
+    applyWinFontState(true, false);
   }
   applyTheme(resolveInitialTheme(), { persist: false, updateUrl: false });
 
