@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { installShim, parseArgs, resolveHerdrDir, statusShim, uninstallShim } from './install.mjs';
+import { installShim, parseArgs, parseOrcaRunningStatus, resolveHerdrDir, resolveOrcaDir, statusShim, uninstallShim } from './install.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -285,8 +285,14 @@ test('parseArgs validates flags and rejects unknown arguments', () => {
     action: 'uninstall',
     noRestart: true,
     herdrDir: undefined,
+    orcaDir: undefined,
     dll: undefined,
+    target: 'herdr',
   });
+  assert.equal(parseArgs(['--target=all']).target, 'all');
+  assert.equal(parseArgs(['--orca']).target, 'orca');
+  assert.equal(parseArgs(['--all']).target, 'all');
+  assert.throws(() => parseArgs(['--target', 'vscode']), /--target must be/);
   assert.throws(() => parseArgs(['--bogus']), /Unknown option/);
 });
 
@@ -304,4 +310,99 @@ test('resolveHerdrDir requires herdr-app.exe for auto-discovered locations', () 
     standardDir,
   );
   assert.equal(resolveHerdrDir('C:/custom/herdr-dir', {}, () => false), resolve('C:/custom/herdr-dir'));
+});
+
+test('resolveOrcaDir resolves resources/bin CLI PATH entry to Orca app root and installs without restarting Orca', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'herdr-render-orca-'));
+  try {
+    const orcaDir = join(dir, 'Apps', 'Orca');
+    const cliBinDir = join(orcaDir, 'resources', 'bin');
+    const herdrDir = join(dir, 'herdr-app');
+    const dll = join(dir, 'dwrite.dll');
+    writeFileSync(dll, 'ORCA-DLL');
+
+    const notionDir = join(dir, 'Apps', 'Notion');
+    const standaloneShimDir = join(dir, 'shims');
+    const resolvedFromPath = resolveOrcaDir(
+      undefined,
+      { PATH: `${notionDir};${standaloneShimDir};${cliBinDir};C:/Windows/System32`, LOCALAPPDATA: join(dir, 'local') },
+      (p) =>
+        p === join(notionDir, 'resources', 'app.asar') ||
+        p === join(notionDir, 'Notion.exe') ||
+        p === join(standaloneShimDir, 'orca.exe') ||
+        p === join(orcaDir, 'Orca.exe') ||
+        p === join(cliBinDir, 'orca.exe') ||
+        p === join(orcaDir, 'resources', 'app.asar'),
+    );
+    assert.equal(resolvedFromPath, orcaDir);
+    const fakeProbe = (p) =>
+      p === join(notionDir, 'resources', 'app.asar') ||
+      p === join(notionDir, 'Notion.exe') ||
+      p === join(standaloneShimDir, 'orca.exe');
+    assert.throws(() => resolveOrcaDir(notionDir, {}, fakeProbe), /Invalid Orca directory/);
+    assert.throws(() => resolveOrcaDir(undefined, { ORCA_APP_DIR: notionDir }, fakeProbe), /Invalid ORCA_APP_DIR/);
+
+    // Orca install must NEVER attempt restart even when checkRunning returns true and noRestart is false.
+    let restartCalled = 0;
+    const orcaInstall = installShim({
+      target: 'orca',
+      targetDir: orcaDir,
+      dll,
+      noRestart: false,
+      checkRunning: () => true,
+      doRestart: () => {
+        restartCalled++;
+        return true;
+      },
+    });
+    assert.equal(restartCalled, 0);
+    assert.equal(orcaInstall.restarted, false);
+    assert.equal(orcaInstall.restartRequired, true);
+    assert.equal(readFileSync(join(orcaDir, 'dwrite.dll'), 'utf8'), 'ORCA-DLL');
+
+    // CLI --target all validates real Orca root structure and installs both Herdr and Orca in one invocation.
+    mkdirSync(join(orcaDir, 'resources', 'bin'), { recursive: true });
+    writeFileSync(join(orcaDir, 'resources', 'app.asar'), '');
+    writeFileSync(join(orcaDir, 'resources', 'bin', 'orca.exe'), '');
+    execFileSync(
+      process.execPath,
+      [
+        join(HERE, 'install.mjs'),
+        '--target',
+        'all',
+        '--herdr-dir',
+        herdrDir,
+        '--orca-dir',
+        orcaDir,
+        '--dll',
+        dll,
+        '--no-restart',
+      ],
+      { stdio: 'pipe' },
+    );
+    assert.equal(readFileSync(join(herdrDir, 'dwrite.dll'), 'utf8'), 'ORCA-DLL');
+    assert.equal(readFileSync(join(orcaDir, 'dwrite.dll'), 'utf8'), 'ORCA-DLL');
+
+    const statusAll = JSON.parse(
+      execFileSync(
+        process.execPath,
+        [join(HERE, 'install.mjs'), '--status', '--all', '--herdr-dir', herdrDir, '--orca-dir', orcaDir],
+        { encoding: 'utf8' },
+      ),
+    );
+    assert.equal(Array.isArray(statusAll), true);
+    assert.deepEqual(
+      statusAll.map((s) => [s.target, s.installed]),
+      [
+        ['herdr', true],
+        ['orca', true],
+      ],
+    );
+
+    assert.equal(parseOrcaRunningStatus('{"id":"local-status","ok":true,"result":{"app":{"running":true,"pid":123}}}'), true);
+    assert.equal(parseOrcaRunningStatus('{"id":"local-status","ok":true,"result":{"app":{"running":false,"pid":null}}}'), false);
+    assert.equal(parseOrcaRunningStatus('{"app":{"running":true}}'), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
 });

@@ -57,6 +57,8 @@ In Claude Code, run these commands and restart Claude Code.
 /plugin install themmey@themmey
 ```
 
+Themmey needs a Claude Code version that supports plugin modules ("mods"). If `/themmey` is not there after the restart, update Claude Code.
+
 ## Use
 
 Type `/themmey` to open the picker.
@@ -95,7 +97,7 @@ A pick updates the configured apps on your machine.
 |---|---|
 | **Claude Code** | On your first pick, select **Themmey &lt;theme&gt; (picker)** in `/theme` once. If Themmey asks for a restart, restart Claude Code once. |
 | **IDEs** | VS Code, VS Code Insiders, VSCodium, Cursor, Windsurf, Antigravity IDE, and Antigravity. Colors apply to **Default Dark Modern / Dark Modern** or **Default Light Modern / Light Modern**. Switch to a different IDE theme to use that theme's own colors. Themmey preserves `//` comments in `settings.json` outside its three managed values. |
-| **Antigravity CLI (agy)** | If agy is installed, Themmey adds a status line (mode, model, context, and the `/rename` title in your theme's accent) and recolors it on every pick. A status line you configured yourself is never replaced. It needs Node on your `PATH`. |
+| **Antigravity CLI (agy)** | If agy is installed, Themmey adds a status line (mode, model, context, and the `/rename` title in your theme's accent) and recolors it on every pick. A status line you configured yourself is never replaced, and a Themmey status line that you turned off (`"enabled": false`) stays off. It needs Node on your `PATH`. |
 | **Terminals** | Windows Terminal (the active profile or the default profile), Ghostty, Kitty, Alacritty, iTerm2, Warp, Herdr, and Orca. Windows Terminal settings containing `//` comments are skipped. |
 
 Themmey also styles short reply labels and headings such as `FYI:` and `Done`.
@@ -118,34 +120,35 @@ Pick a theme once, then select **Themmey** in **Settings → Profiles → Other 
 
 Use Orca 1.4.251 or later.
 
-1. Pick a theme one time with `/themmey`. This copies a small Orca worker to `.claude/themmey/orca-sync` in your user folder.
-2. In Orca, open **Settings → Plugins** and click **Turn on plugins**.
-3. Click **Development folders…** and add `%USERPROFILE%\.claude\themmey\orca-sync` on Windows or `~/.claude/themmey/orca-sync` on macOS and Linux.
-4. Review the worker (it asks only to change the appearance) and enable it.
+1. Make sure that Themmey can find the Orca CLI. Put `orca` (`orca.exe` on Windows) on your `PATH`, or set `ORCA_CLI` to the executable. On macOS, Themmey also checks the standard app bundle.
+2. Pick a theme with `/themmey`. On your first pick, also select **Themmey &lt;theme&gt; (picker)** in `/theme` when Themmey asks for it. If Themmey asks whether to change the terminals too, choose **Change the terminals**. Then Themmey copies a small Orca worker to `.claude/themmey/orca-sync` in your user folder.
+3. In Orca, open **Settings → Plugins** and click **Turn on plugins**.
+4. Click **Development folders…** and add `%USERPROFILE%\.claude\themmey\orca-sync` on Windows or `~/.claude/themmey/orca-sync` on macOS and Linux.
+5. Review the worker (it asks only to change the appearance) and enable it.
 
 Each pick after that also changes Orca. Themmey keeps the worker in that folder up to date.
 
 To load from a shell, run `orca plugin dev load "$env:USERPROFILE/.claude/themmey/orca-sync"` in PowerShell or `orca plugin dev load "$HOME/.claude/themmey/orca-sync"` on macOS and Linux. Orca shows the requested permissions and the approval command.
 
-Themmey finds `orca.exe` or `orca` on your `PATH` and also checks the standard macOS app bundle. Set `ORCA_CLI` to specify the executable and `THEMMEY_ORCA_SYNC_DIR` to use your own copy of the worker.
+Set `THEMMEY_ORCA_SYNC_DIR` to use your own copy of the worker. While Orca is open, the worker updates its colors live. Close Orca and apply the theme again to sync its palette, cursor, and retro font settings to the active profile. Offline sync uses Node with `node:sqlite` support and tracks the previous typography in `retro-state.json`.
 
 </details>
 
 <details>
-<summary><b>Herdr DirectWrite proxy (Windows)</b></summary>
+<summary><b>Herdr &amp; Orca DirectWrite proxy (Windows)</b></summary>
 
 <br>
 
-Herdr draws its terminal via DirectWrite on Windows. To match Windows Terminal's crisp `aliased` / `grayscale` rendering for classic Windows themes (`--font`), install the optional app-local DirectWrite proxy (`dwrite.dll`, requires Rust/Cargo):
+Herdr and Orca both draw terminals via DirectWrite on Windows. To match Windows Terminal's crisp `aliased` / `grayscale` rendering for OS themes with retro fonts enabled, install the optional app-local DirectWrite proxy (`dwrite.dll`, requires Rust/Cargo):
 
 ```powershell
-node herdr-render/install.mjs
+node herdr-render/install.mjs --target all
 ```
 
-Once installed, `/themmey <theme> --font` syncs `~/.config/herdr-app/render.json` alongside sizing, weights, and cell spacing (restoring your originals when switching back). Fixed-grid bitmap fonts keep 1-bit `aliased` strokes at exact native integer multiples (`1x`, `2x`, ...) and automatically smooth with `ClearType` on fractional `Ctrl++`/`Ctrl+-` zoom (overrideable via `"zoomAntialiasingMode"` in `render.json`). To remove the proxy and revert to stock ClearType:
+Pass `--target herdr` or `--target orca` to manage a single app (`--orca-dir <path>` overrides auto-detection). Once installed, `/themmey <theme> --font` syncs `~/.config/herdr-app/render.json` and Orca's `<appDir>/render.json` alongside sizing, weights, and cell spacing (restoring your originals when switching back). Fixed-grid bitmap fonts keep 1-bit `aliased` strokes at exact native integer multiples (`1x`, `2x`, ...) and automatically smooth with `ClearType` on fractional `Ctrl++`/`Ctrl+-` zoom (overrideable via `"zoomAntialiasingMode"` in `render.json`). To remove the proxy and revert to stock ClearType:
 
 ```powershell
-node herdr-render/install.mjs --uninstall
+node herdr-render/install.mjs --uninstall --target all
 ```
 
 </details>
@@ -155,11 +158,15 @@ node herdr-render/install.mjs --uninstall
 
 <br>
 
-First run `/themmey fonts uninstall` (if you installed any bundled retro fonts) and switch to a non-OS theme (accepting any prompt to update the terminals) so retro window chrome, cursors, and fonts are restored cleanly from `retro-state.json` before deleting plugin files. Then choose your preferred theme in each app and run `/plugin uninstall themmey@themmey` in Claude Code. If you loaded the Orca worker, remove it from **Settings → Plugins → Development folders** and finally delete `~/.claude/themmey`.
+First run `/themmey fonts uninstall` (if you installed any bundled retro fonts) and close Orca before switching to a non-OS theme (accepting any prompt to update the terminals) so retro window chrome, cursors, and fonts are restored cleanly from `retro-state.json` before deleting plugin files. Then choose your preferred theme in each app and run `/plugin uninstall themmey@themmey` in Claude Code.
+
+- If you loaded the Orca worker, remove it from **Settings → Plugins → Development folders** in Orca.
+- If you use the Antigravity CLI, remove the `statusLine` entry in `~/.gemini/antigravity-cli/settings.json` only if its command runs `~/.claude/themmey/agy-statusline.mjs`.
+- Delete `~/.claude/themmey` after these steps.
 
 - In IDE settings, remove the Themmey-managed Modern theme scopes from `workbench.colorCustomizations` and `editor.tokenColorCustomizations`.
 - Remove the Ghostty theme directive, Kitty include, and Alacritty import for Themmey before deleting the corresponding theme files. Remove `DynamicProfiles/themmey.json` from iTerm2 after choosing a new default profile.
-- Remove `themmey*.json` from `~/.claude/themes`, the **Themmey** schemes from Windows Terminal, the two Themmey YAML files from Warp, and `themmey.json` from the Herdr app's `themes` folder. If you installed the Windows DirectWrite proxy, run `node herdr-render/install.mjs --uninstall` (or delete `dwrite.dll` beside `herdr-app.exe`). Use the Herdr settings backups to restore earlier color overrides and terminal theme tables.
+- Remove `themmey*.json` from `~/.claude/themes`, the **Themmey** schemes from Windows Terminal (first choose a different scheme for each profile using one), the two Themmey YAML files from Warp, and `themmey.json` from the Herdr app's `themes` folder. If you installed the Windows DirectWrite proxy, run `node herdr-render/install.mjs --uninstall --target <herdr|orca|all>` for the apps you selected. Use the Herdr settings backups to restore earlier color overrides and terminal theme tables.
 
 Backups of settings changed by the picker are under `~/.claude/backups`.
 
@@ -183,6 +190,6 @@ node scripts/build-site-data.mjs
 
 ## Credits
 
-Palette credits: [CREDITS.md](CREDITS.md)
+Palette credits: [CREDITS.md](CREDITS.md). Upstream copyright lines and license texts: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 MIT license. See [LICENSE](LICENSE).

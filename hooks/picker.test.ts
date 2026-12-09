@@ -4927,3 +4927,333 @@ test('cold scan completing mid-lookup during quiet try-on uses resolved font wit
   expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBe('PxPlus IBM MDA')
   await ui.unmount()
 })
+
+test('Orca offline SQLite sync, running deferral, DirectWrite render.json, and non-clobbering rollback', async ($, on) => {
+  const orcaAppDir = 'E:/Portable/Orca'
+  const orcaCliExe = `${orcaAppDir}/resources/bin/orca.exe`
+  const fakeStandaloneShim = 'C:/fake-orca-shims/orca.exe'
+  const notionDir = 'C:/Apps/Notion'
+  const orcaRender = `${orcaAppDir}/render.json`
+  const orcaData = 'C:/roaming/orca'
+  const orcaIndex = `${orcaData}/orca-profile-index.json`
+  const orcaDbPath = `${orcaData}/profiles/local-default/profile-state.db`
+  const retroStateFile = `${HOME}/.claude/themmey/retro-state.json`
+  const installedFiles = new Set<string>([
+    norm('C:/local/Microsoft/Windows/Fonts/BigBlueTermPlusNerdFontMono-Regular.ttf'),
+    norm('C:/Windows/Fonts/CascadiaMono.ttf'),
+    norm(`${notionDir}/Notion.exe`),
+    norm(`${notionDir}/resources/app.asar`),
+    norm(fakeStandaloneShim),
+    norm(`${orcaAppDir}/Orca.exe`),
+    norm(`${orcaAppDir}/resources/app.asar`),
+    norm(`${orcaAppDir}/dwrite.dll`),
+    norm(orcaCliExe),
+  ])
+  const bundledSync = (path: string) =>
+    norm(path).endsWith(norm('/orca-settings/sync-orca.mjs')) ||
+    norm(path).endsWith(norm('/orca-sync/orca-plugin.json')) ||
+    norm(path).endsWith(norm('/orca-sync/src/worker.mjs'))
+  const { files } = world(
+    on,
+    {
+      APPDATA: 'C:/roaming',
+      LOCALAPPDATA: 'C:/local',
+      PATH: `${notionDir};C:/fake-orca-shims;${orcaAppDir}/resources/bin`,
+      ORCA_USER_DATA: orcaData,
+    },
+    path => installedFiles.has(norm(path)) || (!norm(path).startsWith(norm(HOME)) && bundledSync(path)),
+    path => (!norm(path).startsWith(norm(HOME)) && bundledSync(path) ? `// bundled ${path}` : undefined),
+  )
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  files.set(WT, JSON.stringify({
+    theme: 'dark',
+    schemes: [{ name: scheme(fallback) }],
+    profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback), font: { face: 'JetBrains Mono', size: 9 } }] },
+  }))
+  files.set(orcaIndex, JSON.stringify({ schemaVersion: 1, activeProfileId: 'local-default', profiles: [{ id: 'local-default' }] }))
+
+  let orcaRunning = false
+  let busyOnWriteRace = false
+  let revConflictOnWrite = false
+  let flipRunningOnCommit = false
+  let startAfterSqlCommit = false
+  let failRead = false
+  let badStatus: 'none' | 'exit1' | 'malformed' = 'none'
+  let orcaRev = 100
+  let orcaSettings: Record<string, unknown> = {
+    theme: 'dark',
+    terminalFontFamily: 'JetBrains Mono NL',
+    terminalFontSize: 14,
+    terminalFontWeight: 400,
+    terminalFontWeightBold: 900,
+    terminalLineHeight: 1,
+    terminalLigatures: 'auto',
+    terminalCursorStyle: 'block',
+  }
+  let orcaAppearance: string | undefined
+  const liveRpcCalls: string[] = []
+  const sqliteWrites: number[] = []
+
+  on('process.run', async (_$, event) => {
+    const argv = event.argv
+    if (argv[0] === 'node' && norm(argv[1]!).endsWith(norm('/.claude/themmey/sync-orca.mjs'))) {
+      if (argv.includes('--read')) {
+        if (failRead) {
+          return {
+            value: {
+              exitCode: 0,
+              stdout: JSON.stringify({ ok: false, reason: 'invalid-profile-index' }),
+              stderr: '',
+              isStdoutTruncated: false,
+              isStderrTruncated: false,
+            },
+          }
+        }
+        return {
+          value: {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              ok: true,
+              busy: orcaRunning,
+              profileId: 'local-default',
+              dbPath: orcaDbPath,
+              revision: orcaRev,
+              docRevision: orcaRev,
+              settingsJson: JSON.stringify(orcaSettings),
+              ...(orcaAppearance !== undefined ? { appearanceJson: orcaAppearance } : {}),
+            }),
+            stderr: '',
+            isStdoutTruncated: false,
+            isStderrTruncated: false,
+          },
+        }
+      }
+      if (argv.includes('--write')) {
+        const pfIdx = argv.indexOf('--payload-file')
+        const req = JSON.parse(files.get(argv[pfIdx + 1]!)!) as {
+          expectedRevision: number
+          settingsJson: string
+          appearanceJson?: string
+        }
+        if (orcaRunning || busyOnWriteRace || revConflictOnWrite || req.expectedRevision !== orcaRev) {
+          return {
+            value: {
+              exitCode: 0,
+              stdout: JSON.stringify({
+                ok: false,
+                reason: orcaRunning || busyOnWriteRace ? 'busy' : 'revision-conflict',
+              }),
+              stderr: '',
+              isStdoutTruncated: false,
+              isStderrTruncated: false,
+            },
+          }
+        }
+        orcaSettings = JSON.parse(req.settingsJson) as Record<string, unknown>
+        orcaAppearance = req.appearanceJson
+        orcaRev++
+        sqliteWrites.push(orcaRev)
+        if (flipRunningOnCommit) startAfterSqlCommit = true
+        return {
+          value: {
+            exitCode: 0,
+            stdout: JSON.stringify({ ok: true, revision: orcaRev }),
+            stderr: '',
+            isStdoutTruncated: false,
+            isStderrTruncated: false,
+          },
+        }
+      }
+    }
+    if (norm(argv[0]!) === norm(orcaCliExe) && argv[1] === 'status') {
+      if (badStatus === 'exit1') {
+        return { value: { exitCode: 1, stdout: '', stderr: 'status error', isStdoutTruncated: false, isStderrTruncated: false } }
+      }
+      if (badStatus === 'malformed') {
+        return { value: { exitCode: 0, stdout: '{}', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+      }
+      const runningNow = orcaRunning || startAfterSqlCommit
+      return {
+        value: {
+          exitCode: 0,
+          stdout: JSON.stringify({ id: 'local-status', ok: true, result: { app: { running: runningNow } } }),
+          stderr: '',
+          isStdoutTruncated: false,
+          isStderrTruncated: false,
+        },
+      }
+    }
+    if ((norm(argv[0]!) === norm(orcaCliExe) || norm(argv[0]!) === norm(fakeStandaloneShim)) && argv[1] === 'plugin') {
+      liveRpcCalls.push(JSON.parse(argv[7]!).name)
+      return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    return { value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+
+  await $.session.start(START)
+
+  // 1) Stopped Orca + QBasic with v0.7.0's default retro fonts: writes SQLite offline, creates Orca render.json, skips redundant live plugin dev request.
+  const out1 = await $.command.run({ ...RUN, args: 'qbasic' })
+  expect(out1.text).toContain('Orca terminal theme')
+  expect(sqliteWrites).toHaveLength(1)
+  expect(liveRpcCalls).toEqual([])
+  expect(orcaSettings).toMatchObject({
+    terminalFontFamily: 'BigBlueTermPlus Nerd Font Mono',
+    terminalFontSize: 12,
+    terminalFontWeight: 400,
+    terminalFontWeightBold: 400,
+    terminalLineHeight: 1,
+    terminalLigatures: 'off',
+    terminalCursorStyle: 'block',
+    codeFontSmoothing: 'native',
+  })
+  expect(JSON.parse(orcaAppearance!).dark).toBeDefined()
+  expect(JSON.parse(files.get(orcaRender)!)).toEqual({ antialiasingMode: 'aliased', font: 'BigBlueTermPlus Nerd Font Mono' })
+
+  // 2) Running Orca + Campbell --font: live RPC updates colors while SQLite and render.json stay in lockstep until Orca closes.
+  orcaRunning = true
+  const out2 = await $.command.run({ ...RUN, args: 'campbell --font' })
+  expect(out2.text).toContain('Orca font/spacing queued for when Orca is closed')
+  expect(sqliteWrites).toHaveLength(1)
+  expect(liveRpcCalls).toEqual(['Campbell'])
+  expect(orcaSettings.terminalFontFamily).toBe('BigBlueTermPlus Nerd Font Mono')
+  expect(JSON.parse(files.get(orcaRender)!)).toEqual({ antialiasingMode: 'aliased', font: 'BigBlueTermPlus Nerd Font Mono' })
+  const retroMid = JSON.parse(files.get(retroStateFile)!)
+  const midOrcaSlot = retroMid.orca[norm(orcaDbPath)] ?? retroMid.orca[orcaDbPath]
+  expect(midOrcaSlot.terminalFontFamily.original).toBe('JetBrains Mono NL')
+
+  // 3) Stopped Orca + non-OS --no-font: restores Orca SQLite originals and resets render.json to cleartype.
+  orcaRunning = false
+  await $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
+  expect(sqliteWrites).toHaveLength(2)
+  expect(orcaSettings).toMatchObject({
+    terminalFontFamily: 'JetBrains Mono NL',
+    terminalFontSize: 14,
+    terminalFontWeightBold: 900,
+    terminalLineHeight: 1,
+    terminalLigatures: 'auto',
+    terminalCursorStyle: 'block',
+  })
+  expect(Object.hasOwn(orcaSettings, 'codeFontSmoothing')).toBe(false)
+  expect(JSON.parse(files.get(orcaRender)!)).toEqual({ antialiasingMode: 'cleartype' })
+  const retroEnd = JSON.parse(files.get(retroStateFile)!)
+  expect(retroEnd.orca).toBeUndefined()
+  expect(retroEnd.orcaRender).toBeUndefined()
+
+  // 4) Startup race: Orca starts between --read (busy:false) and --write (busy:true); render.json stays cleartype and live RPC runs.
+  busyOnWriteRace = true
+  const outRace = await $.command.run({ ...RUN, args: 'qbasic --font' })
+  busyOnWriteRace = false
+  expect(outRace.text).toContain('Orca font/spacing queued for when Orca is closed')
+  expect(liveRpcCalls).toEqual(['Campbell', 'QBasic'])
+  expect(JSON.parse(files.get(orcaRender)!)).toEqual({ antialiasingMode: 'cleartype' })
+  expect(JSON.parse(files.get(retroStateFile)!).orcaRender).toBeUndefined()
+
+  // 5) Revision-conflict on --write also blocks render.json so SQLite and DirectWrite never split.
+  revConflictOnWrite = true
+  const outConflict = await $.command.run({ ...RUN, args: 'qbasic --font' })
+  revConflictOnWrite = false
+  expect(outConflict.text).toContain('Orca skipped (revision-conflict)')
+  expect(JSON.parse(files.get(orcaRender)!)).toEqual({ antialiasingMode: 'cleartype' })
+  expect(JSON.parse(files.get(retroStateFile)!).orcaRender).toBeUndefined()
+
+  // 6) Post-commit startup race: SQLite commits cleanly, then Orca starts before render.json write; render.json aborts!
+  flipRunningOnCommit = true
+  startAfterSqlCommit = false
+  await $.command.run({ ...RUN, args: 'qbasic --font' })
+  flipRunningOnCommit = false
+  startAfterSqlCommit = false
+  expect(sqliteWrites).toHaveLength(3)
+  expect(JSON.parse(files.get(orcaRender)!)).toEqual({ antialiasingMode: 'cleartype' })
+  expect(JSON.parse(files.get(retroStateFile)!).orcaRender).toBeUndefined()
+
+  // 7) Failed offline --read blocks render.json even when status reports stopped.
+  failRead = true
+  await $.command.run({ ...RUN, args: 'qbasic --font' })
+  failRead = false
+  expect(sqliteWrites).toHaveLength(3)
+  expect(JSON.parse(files.get(orcaRender)!)).toEqual({ antialiasingMode: 'cleartype' })
+  expect(JSON.parse(files.get(retroStateFile)!).orcaRender).toBeUndefined()
+
+  // 8) Failing or malformed orca status --json blocks both offline SQLite and render.json writes.
+  for (const mode of ['exit1', 'malformed'] as const) {
+    badStatus = mode
+    const outUnknown = await $.command.run({ ...RUN, args: 'qbasic --font' })
+    badStatus = 'none'
+    expect(outUnknown.text).toContain('Orca skipped (status unavailable)')
+    expect(sqliteWrites).toHaveLength(3)
+    expect(JSON.parse(files.get(orcaRender)!)).toEqual({ antialiasingMode: 'cleartype' })
+    expect(JSON.parse(files.get(retroStateFile)!).orcaRender).toBeUndefined()
+  }
+})
+
+test('invalid ORCA_APP_DIR override without Orca resources is ignored and never writes render.json', async ($, on) => {
+  const notionDir = 'C:/Apps/Notion'
+  const installedFiles = new Set<string>([
+    norm('C:/local/Microsoft/Windows/Fonts/BigBlueTermPlusNerdFontMono-Regular.ttf'),
+    norm(`${notionDir}/Notion.exe`),
+    norm(`${notionDir}/resources/app.asar`),
+    norm('C:/fake-orca-shims/orca.exe'),
+  ])
+  const { files } = world(
+    on,
+    {
+      APPDATA: 'C:/roaming',
+      LOCALAPPDATA: 'C:/local',
+      ORCA_APP_DIR: notionDir,
+      PATH: 'C:/fake-orca-shims',
+    },
+    path => installedFiles.has(norm(path)),
+  )
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  await $.session.start(START)
+  await $.command.run({ ...RUN, args: 'qbasic --font' })
+  expect(files.has(`${notionDir}/render.json`)).toBe(false)
+})
+
+test('missing Orca profile DB leaves render.json untouched and ORCA_USER_DATA_PATH overrides APPDATA', async ($, on) => {
+  const orcaAppDir = 'E:/Portable/Orca'
+  const customData = 'D:/CustomOrcaData'
+  const installedFiles = new Set<string>([
+    norm('C:/local/Microsoft/Windows/Fonts/BigBlueTermPlusNerdFontMono-Regular.ttf'),
+    norm(`${orcaAppDir}/Orca.exe`),
+    norm(`${orcaAppDir}/resources/app.asar`),
+    norm(`${orcaAppDir}/resources/bin/orca.exe`),
+    norm(`${orcaAppDir}/dwrite.dll`),
+  ])
+  const bundledSync = (path: string) => norm(path).endsWith(norm('/orca-settings/sync-orca.mjs'))
+  const { files } = world(
+    on,
+    {
+      APPDATA: 'C:/roaming',
+      LOCALAPPDATA: 'C:/local',
+      ORCA_USER_DATA_PATH: customData,
+      PATH: `${orcaAppDir}/resources/bin`,
+    },
+    path => installedFiles.has(norm(path)) || (!norm(path).startsWith(norm(HOME)) && bundledSync(path)),
+    path => (!norm(path).startsWith(norm(HOME)) && bundledSync(path) ? '// bundled sync-orca\n' : undefined),
+  )
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  files.set(`${orcaAppDir}/render.json`, JSON.stringify({ antialiasingMode: 'cleartype' }))
+  const seenUserData: string[] = []
+  on('process.run', async (_$, event) => {
+    if (norm(event.argv[0]!) === norm(`${orcaAppDir}/resources/bin/orca.exe`) && event.argv[1] === 'status') {
+      return { value: { exitCode: 0, stdout: JSON.stringify({ id: 'local-status', ok: true, result: { app: { running: false } } }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    const idx = event.argv.indexOf('--user-data')
+    if (idx >= 0) seenUserData.push(event.argv[idx + 1]!)
+    return { value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  // Because no profile DB exists under customData, render.json must NOT be touched even when status reports stopped.
+  await $.session.start(START)
+  await $.command.run({ ...RUN, args: 'qbasic --font' })
+  expect(JSON.parse(files.get(`${orcaAppDir}/render.json`)!)).toEqual({ antialiasingMode: 'cleartype' })
+
+  // When a DB exists under ORCA_USER_DATA_PATH, sync-orca.mjs is invoked against customData rather than APPDATA/orca.
+  files.set(`${customData}/orca-profile-index.json`, JSON.stringify({ schemaVersion: 1, activeProfileId: 'local-default', profiles: [{ id: 'local-default' }] }))
+  await $.command.run({ ...RUN, args: 'qbasic --font' })
+  expect(seenUserData).toEqual([customData])
+})

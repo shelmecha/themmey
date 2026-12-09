@@ -338,6 +338,20 @@ export type HerdrRetroState = {
   antialiasingMode?: RetroSlot<string>
   renderFont?: RetroSlot<string>
 }
+export type OrcaRenderRetroState = {
+  antialiasingMode?: RetroSlot<string>
+  renderFont?: RetroSlot<string>
+}
+export type OrcaRetroState = {
+  terminalCursorStyle?: RetroSlot<unknown>
+  terminalFontFamily?: RetroSlot<unknown>
+  terminalFontSize?: RetroSlot<unknown>
+  terminalFontWeight?: RetroSlot<unknown>
+  terminalFontWeightBold?: RetroSlot<unknown>
+  terminalLineHeight?: RetroSlot<unknown>
+  terminalLigatures?: RetroSlot<unknown>
+  codeFontSmoothing?: RetroSlot<unknown>
+}
 export type WarpRetroState = {
   font_name?: RetroSlot<string>
   ligature_rendering_enabled?: RetroSlot<boolean>
@@ -369,6 +383,8 @@ export type GhosttyRetroState = {
 export type RetroState = {
   wt?: Record<string, WtRetroState>
   herdr?: Record<string, HerdrRetroState>
+  orca?: Record<string, OrcaRetroState>
+  orcaRender?: Record<string, OrcaRenderRetroState>
   warp?: Record<string, WarpRetroState>
   vscode?: Record<string, VscodeRetroState>
   ghostty?: Record<string, GhosttyRetroState>
@@ -937,6 +953,197 @@ export function toOrcaRequest(theme: Theme) {
     '--accent-foreground': contrast(accentBg, '#000000') >= contrast(accentBg, '#ffffff') ? '#000000' : '#ffffff',
   }
   return { name: theme.label, mode: theme.dark ? 'dark' : 'light', terminal, tokens } as const
+}
+
+export const ORCA_SYNC_PLUGIN_KEY = 'local.themmey-orca-sync'
+
+const ORCA_RUNTIME_THEME_IDS = {
+  dark: `plugin:${ORCA_SYNC_PLUGIN_KEY}/runtime-dark`,
+  light: `plugin:${ORCA_SYNC_PLUGIN_KEY}/runtime-light`,
+} as const
+
+export function orcaCursorOf(theme: Theme): RetroCursorShape {
+  return retroCursorSpecOf(theme).shape
+}
+
+/** Builds the `plugins-data/local.themmey-orca-sync/appearance.json` payload matching `worker.mjs`. */
+export function toOrcaAppearanceSnapshot(theme: Theme, existingText?: string): string {
+  const req = toOrcaRequest(theme)
+  let base: Record<string, unknown> = { schemaVersion: 1 }
+  if (existingText?.trim()) {
+    try {
+      const parsed = JSON.parse(existingText) as unknown
+      if (isObject(parsed)) base = { ...parsed, schemaVersion: 1 }
+    } catch {
+      base = { schemaVersion: 1 }
+    }
+  }
+  const app = JSON.stringify({
+    schemaVersion: 1,
+    base: req.mode,
+    tokens: {
+      '--background': req.terminal.background,
+      '--foreground': req.terminal.foreground,
+      ...('tokens' in req && req.tokens ? req.tokens : {}),
+    },
+  })
+  const terminal = JSON.stringify({
+    schemaVersion: 1,
+    mode: req.mode,
+    terminal: req.terminal,
+  })
+  return JSON.stringify({ ...base, schemaVersion: 1, [req.mode]: { app, terminal } })
+}
+
+export type OrcaSettingsOptions = {
+  theme?: Theme
+  applyRetro?: boolean
+  windowsFont?: boolean
+  fontUserOwned?: boolean
+  state?: OrcaRetroState
+  font?: RetroFontSpec
+  fontOptions?: RetroFontOptions
+  wtPointSize?: number
+  shimInstalled?: boolean
+  applyPalette?: boolean
+  metrics?: RetroFontMetrics
+}
+
+export type OrcaSettingsPatch = {
+  text: string
+  settings: Record<string, unknown>
+  changed: boolean
+  state: OrcaRetroState
+}
+
+/**
+ * Syncs Orca's `settings` document with era typography/cursor/smoothing slots (non-clobbering rollback in
+ * `OrcaRetroState`) and offline plugin palette slots when `applyPalette !== false`.
+ */
+export function updateOrcaSettings(
+  input: string | Record<string, unknown> | undefined,
+  options: OrcaSettingsOptions = {},
+): OrcaSettingsPatch {
+  let settings: Record<string, unknown> = {}
+  if (typeof input === 'string') {
+    if (input.trim()) {
+      try {
+        const parsed = JSON.parse(input) as unknown
+        if (isObject(parsed)) settings = { ...parsed }
+      } catch {
+        return { text: input, settings: {}, changed: false, state: options.state ?? {} }
+      }
+    }
+  } else if (isObject(input)) {
+    settings = { ...input }
+  }
+
+  const next: Record<string, unknown> = { ...settings }
+  let paletteChanged = false
+
+  if (options.theme && options.applyPalette !== false) {
+    const req = toOrcaRequest(options.theme)
+    const mode = req.mode
+    const runtimeId = ORCA_RUNTIME_THEME_IDS[mode]
+    const setField = (key: string, value: unknown) => {
+      if (!sameSlotValue(next[key], value)) {
+        next[key] = value
+        paletteChanged = true
+      }
+    }
+    setField('theme', mode)
+    setField('pluginAppTheme', null)
+    if (mode === 'dark') {
+      setField('pluginAppThemeDark', runtimeId)
+      setField('editorThemeDark', runtimeId)
+      setField('terminalThemeDark', runtimeId)
+      if (Object.hasOwn(next, 'terminalColorOverrides') && next.terminalColorOverrides !== undefined) {
+        delete next.terminalColorOverrides
+        paletteChanged = true
+      }
+    } else {
+      setField('pluginAppThemeLight', runtimeId)
+      setField('editorThemeLight', runtimeId)
+      setField('terminalThemeLight', runtimeId)
+      if (Object.hasOwn(next, 'terminalColorOverridesLight') && next.terminalColorOverridesLight !== undefined) {
+        delete next.terminalColorOverridesLight
+        paletteChanged = true
+      }
+    }
+    setField('terminalUseSeparateLightTheme', true)
+
+    const prevPalettes = Array.isArray(next.terminalPluginPalettes) ? next.terminalPluginPalettes : []
+    const entry = { id: runtimeId, colors: req.terminal }
+    const existingIdx = prevPalettes.findIndex(item => isObject(item) && item.id === runtimeId)
+    const updatedPalettes =
+      existingIdx >= 0
+        ? prevPalettes.map((item, idx) => (idx === existingIdx ? entry : item))
+        : [...prevPalettes, entry]
+    if (!sameSlotValue(next.terminalPluginPalettes, updatedPalettes)) {
+      next.terminalPluginPalettes = updatedPalettes
+      paletteChanged = true
+    }
+  }
+
+  const state = options.state ?? {}
+  const nextState: OrcaRetroState = {}
+  const theme = options.theme
+  const osActive = options.applyRetro !== false && theme && isOsTheme(theme)
+  const applyTypography = osActive && options.windowsFont !== false && !options.fontUserOwned
+  const keepOwnership = Boolean(options.fontUserOwned)
+
+  const font = applyTypography ? (options.font ?? retroFontOf(theme!, options.fontOptions)) : undefined
+  const metrics =
+    applyTypography && font
+      ? (options.metrics ??
+        retroMetricsOf(font, {
+          themeSlug: theme!.slug,
+          wtPointSize: options.wtPointSize,
+        }))
+      : undefined
+  const wantCursor = osActive ? orcaCursorOf(theme!) : undefined
+  const wantFamily = applyTypography && font ? font.face : undefined
+  const wantSize = applyTypography && metrics ? metrics.herdrFontSize : undefined
+  const wantWeight = applyTypography && metrics ? metrics.fontWeight : undefined
+  const wantBold = applyTypography && metrics ? metrics.herdrBoldWeight : undefined
+  const wantLineHeight = applyTypography && metrics ? metrics.herdrLineHeight : undefined
+  const wantLigatures = applyTypography ? 'off' : undefined
+  const wantSmoothing =
+    applyTypography && font
+      ? options.shimInstalled || font.antialiasingMode === 'cleartype'
+        ? 'native'
+        : 'grayscale'
+      : undefined
+
+  const slotPairs: [keyof OrcaRetroState, unknown, boolean][] = [
+    ['terminalCursorStyle', wantCursor, false],
+    ['terminalFontFamily', wantFamily, keepOwnership],
+    ['terminalFontSize', wantSize, keepOwnership],
+    ['terminalFontWeight', wantWeight, keepOwnership],
+    ['terminalFontWeightBold', wantBold, keepOwnership],
+    ['terminalLineHeight', wantLineHeight, keepOwnership],
+    ['terminalLigatures', wantLigatures, keepOwnership],
+    ['codeFontSmoothing', wantSmoothing, keepOwnership],
+  ]
+
+  let slotChanged = false
+  for (const [key, want, keep] of slotPairs) {
+    const res = syncSlot(Object.hasOwn(next, key), next[key], want, state[key], keep)
+    if (res.slot) nextState[key] = res.slot
+    if (!res.write) continue
+    slotChanged = true
+    if (res.remove) delete next[key]
+    else next[key] = res.value
+  }
+
+  const changed = paletteChanged || slotChanged
+  const formatted = JSON.stringify(next)
+  const text = changed
+    ? formatted
+    : typeof input === 'string' && input.trim()
+      ? input
+      : formatted
+  return { text, settings: next, changed, state: nextState }
 }
 
 /** Orca executable candidates in PATH order. */
@@ -2770,8 +2977,15 @@ export function toAgyColors(theme: Theme): Record<string, string> {
 }
 
 /**
+ * Themmey's own status line command: the script in `.claude/themmey`. The same file name in another folder, or a
+ * longer file name in that folder (`agy-statusline.mjs.backup`), is the person's.
+ */
+const isThemmeyAgyCommand = (command: string): boolean => /[\\/]\.claude[\\/]themmey[\\/]agy-statusline\.mjs(?=["'\s]|$)/.test(command)
+
+/**
  * Points agy's settings.json at Themmey's status line. A statusLine that is not Themmey's is the person's own
- * and stays. Returns undefined when nothing changes, the text is not JSON, or the file is not an object.
+ * and stays, and one the person turned off stays off. Returns undefined when nothing changes, the text is not
+ * JSON, or the file is not an object.
  */
 export function updateAgySettings(text: string, command: string): string | undefined {
   let settings: Record<string, unknown>
@@ -2784,10 +2998,10 @@ export function updateAgySettings(text: string, command: string): string | undef
   }
   const line = settings.statusLine as { command?: unknown; enabled?: unknown } | undefined
   if (line !== undefined) {
-    if (typeof line !== 'object' || line === null || typeof line.command !== 'string' || !line.command.includes('agy-statusline.mjs')) return undefined
-    if (line.command === command && line.enabled !== false) return undefined
+    if (typeof line !== 'object' || line === null || typeof line.command !== 'string' || !isThemmeyAgyCommand(line.command)) return undefined
+    if (line.command === command) return undefined
   }
-  settings.statusLine = { type: 'command', command, enabled: true }
+  settings.statusLine = { type: 'command', command, enabled: line?.enabled !== false }
   return matchStyle(text, JSON.stringify(settings, null, 2))
 }
 
