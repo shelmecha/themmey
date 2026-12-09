@@ -38,6 +38,10 @@ import {
   TERMINAL_CONTRAST,
   THEMES,
   DEFAULT_THEME,
+  ORCA_SYNC_PLUGIN_KEY,
+  orcaCursorOf,
+  toOrcaAppearanceSnapshot,
+  updateOrcaSettings,
   orcaCandidates,
   toOrcaRequest,
   contrast,
@@ -970,12 +974,20 @@ test('agy status line: colors come from every theme, and only Themmey own status
   // No statusLine yet: added, other keys kept.
   const added = JSON.parse(updateAgySettings('{"model":"m"}', cmd)!)
   expect(added).toEqual({ model: 'm', statusLine: { type: 'command', command: cmd, enabled: true } })
-  // Already ours: no write. Ours but off or with an old path: fixed.
+  // Already ours: no write. Ours but turned off: it stays off, no write.
   expect(updateAgySettings(JSON.stringify(added), cmd)).toBeUndefined()
-  expect(JSON.parse(updateAgySettings(JSON.stringify({ statusLine: { type: 'command', command: cmd, enabled: false } }), cmd)!).statusLine.enabled).toBe(true)
-  expect(JSON.parse(updateAgySettings(JSON.stringify({ statusLine: { command: 'node D:/old/agy-statusline.mjs' } }), cmd)!).statusLine.command).toBe(cmd)
-  // The person's own status line, bad JSON, a non-object: untouched.
+  expect(updateAgySettings(JSON.stringify({ statusLine: { type: 'command', command: cmd, enabled: false } }), cmd)).toBeUndefined()
+  // Ours with an old home folder: the path is fixed, and off stays off.
+  const moved = (line: object) => JSON.parse(updateAgySettings(JSON.stringify({ statusLine: line }), cmd)!).statusLine
+  expect(moved({ command: 'node "D:/old/.claude/themmey/agy-statusline.mjs"' })).toEqual({ type: 'command', command: cmd, enabled: true })
+  expect(moved({ command: 'node "D:\\old\\.claude\\themmey\\agy-statusline.mjs"', enabled: false })).toEqual({ type: 'command', command: cmd, enabled: false })
+  // The person's own status line (also one with the same file name in another folder), bad JSON, a non-object: untouched.
   expect(updateAgySettings('{"statusLine":{"type":"command","command":"mine.exe"}}', cmd)).toBeUndefined()
+  expect(updateAgySettings('{"statusLine":{"type":"command","command":"node D:/mine/agy-statusline.mjs","enabled":false}}', cmd)).toBeUndefined()
+  // A longer file name in Themmey's folder is the person's too; Themmey's script with an argument after it is still Themmey's.
+  expect(updateAgySettings('{"statusLine":{"type":"command","command":"node \\"C:/u/.claude/themmey/agy-statusline.mjs.backup\\""}}', cmd)).toBeUndefined()
+  expect(updateAgySettings('{"statusLine":{"type":"command","command":"node C:/u/.claude/themmey/agy-statusline.mjs-old --x"}}', cmd)).toBeUndefined()
+  expect(moved({ command: 'node D:/old/.claude/themmey/agy-statusline.mjs --flag' })).toEqual({ type: 'command', command: cmd, enabled: true })
   expect(updateAgySettings('not json', cmd)).toBeUndefined()
   expect(updateAgySettings('[]', cmd)).toBeUndefined()
 })
@@ -2902,4 +2914,148 @@ test('hooks/fonts macOS, Linux fc-cache, getFontStatusSummary, and stale-lock PI
   const fallbackRes = await installFonts(noProcHost.$, '/home/u', ['gohufont-14'], { platform: 'linux' })
   expect(fallbackRes.ok).toBe(true)
   expect(fallbackRes.installed).toEqual(['gohufont-14'])
+})
+
+test('updateOrcaSettings syncs palette, typography, smoothing, and cursor with non-clobbering rollback', () => {
+  const qbasic = findTheme('qbasic')!
+  const win11 = findTheme('campbell')!
+  const cmdSilver = findTheme('command-silver')!
+  const fallback = findTheme('rose-pine') ?? DEFAULT_THEME
+  const installed = new Set([
+    'BigBlueTermPlus Nerd Font Mono',
+    '3270 Nerd Font Mono',
+    'Lucida Console',
+    'Cascadia Mono',
+    'Fixedsys Excelsior',
+    'WebPlus IBM VGA 8x16',
+  ])
+
+  const initial = JSON.stringify({
+    theme: 'dark',
+    terminalFontFamily: 'JetBrains Mono NL',
+    terminalFontSize: 14,
+    terminalFontWeight: 400,
+    terminalFontWeightBold: 900,
+    terminalLineHeight: 1,
+    terminalLigatures: 'auto',
+    terminalCursorStyle: 'block',
+    terminalPluginPalettes: [{ id: 'other.plugin/dark', colors: { background: '#111111' } }],
+  })
+
+  // 1) QBasic with dwrite shim installed: BigBlueTermPlus Nerd Font Mono 12px, block cursor, native smoothing.
+  const qb = updateOrcaSettings(initial, {
+    theme: qbasic,
+    fontOptions: { platform: 'windows', installed },
+    wtPointSize: 9,
+    shimInstalled: true,
+  })
+  expect(qb.changed).toBe(true)
+  expect(qb.settings.theme).toBe('dark')
+  expect(qb.settings.pluginAppThemeDark).toBe(`plugin:${ORCA_SYNC_PLUGIN_KEY}/runtime-dark`)
+  expect(qb.settings.terminalFontFamily).toBe('BigBlueTermPlus Nerd Font Mono')
+  expect(qb.settings.terminalFontSize).toBe(12)
+  expect(qb.settings.terminalFontWeight).toBe(400)
+  expect(qb.settings.terminalFontWeightBold).toBe(400)
+  expect(qb.settings.terminalLineHeight).toBe(1)
+  expect(qb.settings.terminalLigatures).toBe('off')
+  expect(qb.settings.terminalCursorStyle).toBe('block')
+  expect(qb.settings.codeFontSmoothing).toBe('native')
+  expect(Array.isArray(qb.settings.terminalPluginPalettes)).toBe(true)
+  expect((qb.settings.terminalPluginPalettes as { id: string }[]).map(p => p.id)).toEqual([
+    'other.plugin/dark',
+    `plugin:${ORCA_SYNC_PLUGIN_KEY}/runtime-dark`,
+  ])
+
+  // 2) Without dwrite shim, aliased theme drops codeFontSmoothing to grayscale while ClearType Windows 11 keeps native.
+  const qbNoShim = updateOrcaSettings(qb.text, {
+    theme: qbasic,
+    fontOptions: { platform: 'windows', installed },
+    wtPointSize: 9,
+    shimInstalled: false,
+    state: qb.state,
+  })
+  expect(qbNoShim.settings.codeFontSmoothing).toBe('grayscale')
+
+  const w11NoShim = updateOrcaSettings(qbNoShim.text, {
+    theme: win11,
+    fontOptions: { platform: 'windows', installed },
+    wtPointSize: 10,
+    shimInstalled: false,
+    state: qbNoShim.state,
+  })
+  expect(w11NoShim.settings.terminalCursorStyle).toBe('underline')
+  expect(w11NoShim.settings.terminalFontFamily).toBe('Cascadia Mono')
+  expect(w11NoShim.settings.terminalFontWeightBold).toBe(600)
+  expect(w11NoShim.settings.terminalLineHeight).toBe(1.03)
+  expect(w11NoShim.settings.codeFontSmoothing).toBe('native')
+
+  // 3) Command Silver uses 1.05 lineHeight and light runtime id + orcaCursorOf === 'underline'.
+  expect(orcaCursorOf(cmdSilver)).toBe('underline')
+  const w95 = updateOrcaSettings(w11NoShim.text, {
+    theme: cmdSilver,
+    fontOptions: { platform: 'windows', installed },
+    shimInstalled: true,
+    state: w11NoShim.state,
+  })
+  expect(w95.settings.theme).toBe('light')
+  expect(w95.settings.pluginAppThemeLight).toBe(`plugin:${ORCA_SYNC_PLUGIN_KEY}/runtime-light`)
+  expect(w95.settings.terminalLineHeight).toBe(1.05)
+
+  // 4) Returning to a non-OS theme restores pre-Themmey typography and deletes codeFontSmoothing.
+  const back = updateOrcaSettings(w95.text, {
+    theme: fallback,
+    state: w95.state,
+  })
+  expect(back.settings.terminalFontFamily).toBe('JetBrains Mono NL')
+  expect(back.settings.terminalFontSize).toBe(14)
+  expect(back.settings.terminalFontWeightBold).toBe(900)
+  expect(back.settings.terminalLigatures).toBe('auto')
+  expect(back.settings.terminalCursorStyle).toBe('block')
+  expect(Object.hasOwn(back.settings, 'codeFontSmoothing')).toBe(false)
+  expect(back.state).toEqual({})
+
+  // 5) Manual user edit to terminalFontSize marks slot userOwned and is never overwritten on reapply or restore.
+  const qb2 = updateOrcaSettings(initial, {
+    theme: qbasic,
+    fontOptions: { platform: 'windows', installed },
+    shimInstalled: true,
+  })
+  const edited = JSON.stringify({ ...qb2.settings, terminalFontSize: 16 })
+  const reapplied = updateOrcaSettings(edited, {
+    theme: win11,
+    fontOptions: { platform: 'windows', installed },
+    shimInstalled: true,
+    state: qb2.state,
+  })
+  expect(reapplied.state.terminalFontSize?.userOwned).toBe(true)
+  expect(reapplied.settings.terminalFontSize).toBe(16)
+  expect(reapplied.settings.terminalFontFamily).toBe('Cascadia Mono')
+
+  const noFont = updateOrcaSettings(reapplied.text, {
+    theme: win11,
+    windowsFont: false,
+    fontOptions: { platform: 'windows', installed },
+    shimInstalled: true,
+    state: reapplied.state,
+  })
+  expect(noFont.settings.terminalCursorStyle).toBe('underline')
+  expect(noFont.settings.terminalFontFamily).toBe('JetBrains Mono NL')
+  expect(noFont.settings.terminalFontSize).toBe(16)
+
+  // 6) Appearance snapshot merges dark & light modes matching worker.mjs format.
+  const snap1 = toOrcaAppearanceSnapshot(qbasic)
+  const snap2 = toOrcaAppearanceSnapshot(cmdSilver, snap1)
+  const parsedSnap = JSON.parse(snap2)
+  expect(parsedSnap.schemaVersion).toBe(1)
+  expect(JSON.parse(parsedSnap.dark.terminal).mode).toBe('dark')
+  expect(JSON.parse(parsedSnap.light.app).base).toBe('light')
+})
+
+test('Orca uses the shared cursor shape for every OS theme, including with fonts off', () => {
+  for (const theme of THEMES.filter(isOsTheme)) {
+    const patch = updateOrcaSettings({}, { theme, windowsFont: false })
+    expect(patch.settings.terminalCursorStyle).toBe(retroCursorSpecOf(theme).shape)
+    expect(patch.settings.terminalFontFamily).toBeUndefined()
+    expect(updateOrcaSettings({}, { theme }).settings.terminalFontFamily).toBe(retroFontOf(theme).face)
+  }
 })

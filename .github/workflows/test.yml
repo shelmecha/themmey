@@ -28,6 +28,8 @@ jobs:
         run: claude plugin test .
       - name: Test the Orca worker
         run: node --test orca-sync/src/worker.test.mjs
+      - name: Test Orca offline settings sync
+        run: node --test orca-settings/sync-orca.test.mjs
       - name: Test the site data
         run: node --test scripts/build-site-data.test.mjs
       - name: Check Windows, Linux, and macOS terminal glyphs

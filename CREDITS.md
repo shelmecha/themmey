@@ -1,6 +1,6 @@
 # Credits
 
-Some palettes in `hooks/themes.ts` are adapted from these projects; themmey gives them its own names.
+Some palettes in `hooks/themes.ts` are adapted from these projects; themmey gives them its own names. The upstream copyright lines and license texts are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 - **Doki Theme** by Unthrottled: https://github.com/doki-theme/doki-theme-vscode (MIT)
 - **termcn** by shadcn-labs: https://github.com/shadcn-labs/termcn
@@ -10,7 +10,7 @@ Some palettes in `hooks/themes.ts` are adapted from these projects; themmey give
 - **Catppuccin Latte** by Catppuccin: https://github.com/catppuccin/palette (MIT)
 - **GitHub Light** by GitHub (Primer): https://github.com/primer/primitives (MIT)
 - **Solarized Light** by Ethan Schoonover: https://github.com/altercation/solarized (MIT)
-- **Rosé Pine Dawn** by Rosé Pine: https://github.com/rose-pine/palette (MIT per its package.json; the repo has no LICENSE file)
+- **Rosé Pine Dawn** by Rosé Pine: https://github.com/rose-pine/palette (MIT)
 - **Flexoki Light** by Steph Ango: https://github.com/kepano/flexoki (MIT)
 - **Ayu Light** by Konstantin Pschera: https://github.com/ayu-theme/ayu-colors (MIT)
 - **Everforest Light** by sainnhe: https://github.com/sainnhe/everforest (MIT)

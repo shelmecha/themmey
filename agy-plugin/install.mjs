@@ -22,6 +22,8 @@ const RUNTIME_FILES = [
   'agy-statusline/statusline.mjs',
   'orca-sync/orca-plugin.json',
   'orca-sync/src/worker.mjs',
+  'orca-settings/sync-orca.mjs',
+  'THIRD-PARTY-NOTICES.md',
   'CREDITS.md',
 ];
 
