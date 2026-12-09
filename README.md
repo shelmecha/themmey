@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="Themmey: 175 cute palettes for Claude Code" width="100%">
+  <img src="assets/banner.svg" alt="Themmey: 190 cute palettes for Claude Code" width="100%">
 </p>
 
 <p align="center">
@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-e594bf?style=for-the-badge&labelColor=2b252b"></a>
-  <a href="https://shelmecha.github.io/themmey/"><img alt="175 themes" src="https://img.shields.io/badge/themes-175-9b6bdf?style=for-the-badge&labelColor=2b252b"></a>
+  <a href="https://shelmecha.github.io/themmey/"><img alt="190 themes" src="https://img.shields.io/badge/themes-190-9b6bdf?style=for-the-badge&labelColor=2b252b"></a>
   <a href="#install"><img alt="Claude Code plugin" src="https://img.shields.io/badge/Claude%20Code-plugin-efa554?style=for-the-badge&labelColor=2b252b"></a>
   <img alt="Windows · macOS · Linux" src="https://img.shields.io/badge/platform-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-cbb1c5?style=for-the-badge&labelColor=2b252b">
 </p>
@@ -40,7 +40,7 @@
   <a href="https://shelmecha.github.io/themmey/">Browse the themes ♥</a>
 </p>
 
-Themmey is a theme picker for Claude Code on Windows, macOS, and Linux. Browse 175 palettes as color cards in four tabs, **DARK**, **LIGHT**, **WINDOWS**, and **♥ favorites**, and preview each one before applying it. One pick can recolor Claude Code, your IDE, and your terminal together.
+Themmey is a theme picker for Claude Code on Windows, macOS, and Linux. Browse 190 palettes as color cards in four tabs, **DARK**, **LIGHT**, **OS** (with **Windows**, **Mac**, and **Linux** sections), and **♥ favorites**, and preview each one before applying it. One pick can recolor Claude Code, your IDE, and your terminal together.
 
 <p align="center">
   <a href="https://shelmecha.github.io/themmey/">
@@ -63,16 +63,23 @@ Type `/themmey` to open the picker.
 
 | Key | What it does |
 |---|---|
-| `Tab` / `Shift+Tab` | Switch between DARK, LIGHT, WINDOWS and ♥ favorites |
+| `Tab` / `Shift+Tab` | Switch between DARK, LIGHT, OS, and ♥ favorites |
 | `↑` / `↓` | Choose a theme. Every app tries it on as you go |
 | `Enter` or a mouse click | Keep the theme |
 | `Esc` | Put back the theme you had |
 | `r` | Pick a random theme |
 | `f` | Add or remove a favorite |
-| `t` | Toggle optional classic console fonts in WINDOWS (default off) |
+| `t` | Toggle era-matched retro console fonts in OS (default on) |
 | `/` | Search by name (`Esc` clears the search) |
 
-Type `/themmey <name>` to apply a theme directly (pass `--font` or `--no-font` to toggle optional era-matched console fonts and cell spacing on Windows themes: `Fixedsys Excelsior` (or `Courier New`) on Windows 3.1, `Lucida Console` on Command Prompt and Command Silver, `Consolas` on PowerShell, `Cascadia Mono` on Campbell, and installed IBM VGA or CRT pixel fonts or `Lucida Console` on MS-DOS, QBasic, and Phosphor Amber, with macOS and Linux counterparts, syncing line height, cell width, font size, and weights in Windows Terminal and Herdr; if you already had `--font` on, run `/themmey <name> --font` once to refresh).
+Type `/themmey <name>` to apply a theme directly (era-matched retro console fonts and cell spacing default to **on** for OS themes; pass `--no-font` to disable them or `--font` to re-enable/refresh them across Windows (`Windows 3.1`/`95`/`98`/`XP`/`Vista`/`7`, `Command Prompt`, `Command Silver`, `PowerShell`, `Campbell`, `MS-DOS`, `QBasic`, `Phosphor Amber`), Mac (`Apple II`, `Classic Mac OS`, `System 7`, `Mac OS X Aqua`, `Mac OS X Pro`), and Linux (`Linux TTY`, `XTerm`, `CDE`, `Ubuntu Human`, `GNOME Tango`), syncing font family, weights, line height, cell width, antialiasing, and cursor shape/blinking across supported terminals and VS Code-family IDEs). While browsing with `↑` / `↓`, previews stay instant using the best installed fallback alongside a `Missing font: <Name>` badge; when the target font is not yet installed, committing (`Enter`, click, or `/themmey <name>`) offers a 4-choice user-level font install prompt (no admin/UAC required). In the standalone CLI or Antigravity extension, you can also run `list [os|windows|mac|linux|dark|light|fav]` or `random [os|windows|mac|linux|dark|light|fav]` to filter by section.
+
+Manage the bundled offline retro font pack at the user level (tracked in `~/.claude/themmey/font-manifest.json` so pre-existing user fonts are never touched) with `/themmey fonts`:
+
+- `/themmey fonts` or `/themmey fonts status` — show native, bundled, Nerd Font twin, or missing status across the 23 OS themes and 12 bundled fonts
+- `/themmey fonts install [slug|all]` — install a single OS theme's font (by theme slug or font id) or `all` 12 bundled fonts to your user fonts folder
+- `/themmey fonts uninstall` — remove only Themmey-installed font files and user registry entries, restoring fallback fonts on the active OS theme
+- `/themmey fonts reset` — reset `"Don't ask again"` and restore retro fonts to default **on**
 
 The terminals are shared by every Claude Code window, and each window keeps its colors until it restarts. Picker previews, keeps, and `Esc` undo auto-switch terminals between dark and light directly; direct `/themmey <name>` commands ask first before flipping brightness.
 
@@ -148,7 +155,7 @@ node herdr-render/install.mjs --uninstall
 
 <br>
 
-First switch to a non-Windows theme (accepting any prompt to update the terminals) so retro window chrome, cursors, and fonts are restored cleanly from `retro-state.json` before deleting plugin files. Then choose your preferred theme in each app and run `/plugin uninstall themmey@themmey` in Claude Code. If you loaded the Orca worker, remove it from **Settings → Plugins → Development folders** and finally delete `~/.claude/themmey`.
+First run `/themmey fonts uninstall` (if you installed any bundled retro fonts) and switch to a non-OS theme (accepting any prompt to update the terminals) so retro window chrome, cursors, and fonts are restored cleanly from `retro-state.json` before deleting plugin files. Then choose your preferred theme in each app and run `/plugin uninstall themmey@themmey` in Claude Code. If you loaded the Orca worker, remove it from **Settings → Plugins → Development folders** and finally delete `~/.claude/themmey`.
 
 - In IDE settings, remove the Themmey-managed Modern theme scopes from `workbench.colorCustomizations` and `editor.tokenColorCustomizations`.
 - Remove the Ghostty theme directive, Kitty include, and Alacritty import for Themmey before deleting the corresponding theme files. Remove `DynamicProfiles/themmey.json` from iTerm2 after choosing a new default profile.

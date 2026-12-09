@@ -28,7 +28,7 @@ export function buildSiteData() {
   const data = {
     site: {
       title: plugin.name,
-      tagline: `${themes.length} color themes, dark and light, for Claude Code, VS Code-family IDEs, and terminals on Windows, Mac and Linux.`,
+      tagline: `${themes.length} color themes (dark, light, and vintage OS) for Claude Code, VS Code-family IDEs, and terminals on Windows, Mac and Linux.`,
       author: plugin.author.name,
       repo: plugin.repository,
       install: [`/plugin marketplace add ${plugin.author.name}/${plugin.name}`, `/plugin install ${plugin.name}@${plugin.name}`],

@@ -2,13 +2,14 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { EngineInterface, On, UiKeyInput } from 'claude-code'
 import { FLIP_NO, FLIP_QUESTION, FLIP_YES, idle, NO_HOME, openPicker, pickerKey, TRY_ON_MS } from './register'
-import { DEFAULT_THEME, ordered, parseJsonc, preferenceOf, toAgyColors, toLiveTheme, toOrcaRequest, VSCODE_DARK_SCOPE } from './theme'
+import { BUNDLED_FONTS, FONT_PROMPT_OPTIONS, fontManifestPath, invalidateFontInventoryCache } from './fonts'
+import { DEFAULT_THEME, isOsTheme, ordered, parseJsonc, preferenceOf, slugOfLiveTheme, toAgyColors, toLiveTheme, toOrcaRequest, VSCODE_DARK_SCOPE } from './theme'
 
 const list = ordered()
 const fallback = DEFAULT_THEME
 const nearby = list[list.indexOf(fallback) + 1]!
 const pick = list[list.indexOf(fallback) + 3]!
-const ansi = list.find(t => t.dark && t.ansi)!
+const ansi = list.find(t => t.dark && t.ansi && !isOsTheme(t))!
 const light = list.find(t => !t.dark)!
 const scheme = (t: typeof fallback) => `Themmey ${t.label}`
 const liveName = (t: typeof fallback) => `${scheme(t)} (picker)`
@@ -70,34 +71,49 @@ function world(on: On, env: Record<string, string> = {}, extraExists?: (path: st
     ],
   ] as const) files.set(path, text)
   const log = {
-    toasts: [] as string[], config: [] as unknown[], opened: [] as unknown[], closed: [] as string[], asked: [] as string[], answer: FLIP_YES,
+    toasts: [] as string[], config: [] as unknown[], opened: [] as unknown[], closed: [] as string[], asked: [] as string[], answer: FLIP_YES, fontAnswer: 'Skip this time (use fallback)',
+    onAsk: undefined as ((header: string) => void) | undefined,
+    onExists: undefined as ((path: string) => Promise<void> | void) | undefined,
     // A slow disk: a write to this path ends only when the test lets it.
     slow: undefined as { path: string; done: Promise<void> } | undefined,
     writeFail: undefined as ((path: string, text: string) => void) | undefined,
+    removeFail: undefined as ((path: string) => void) | undefined,
   }
   // Paths the engine keeps closed to a plugin's write.
   const sealed = new Set<string>()
   if (!customStore) mock.store(on)
   mock.env(on, windows ? { USERPROFILE: HOME, LOCALAPPDATA: 'C:/local', ...env } : env)
   // A path exists when it is a file, or a folder that holds one.
-  on('fs.exists', async (_$, e) => ({
-    value: files.has(e.path) || [...files.keys()].some(k => k.startsWith(`${normalize(e.path)}\\`)) || extraExists?.(e.path) === true,
-  }))
+  on('fs.exists', async (_$, e) => {
+    await log.onExists?.(e.path)
+    return {
+      value: files.has(e.path) || [...files.keys()].some(k => k.startsWith(`${normalize(e.path)}\\`)) || extraExists?.(e.path) === true,
+    }
+  })
   on('fs.read', async (_$, e) => {
     const text = files.get(e.path) ?? extraRead?.(e.path)
     if (text === undefined) throw new Error(`ENOENT ${e.path}`)
     return { value: text }
   })
   on('fs.write', async (_$, e) => {
-    if (sealed.has(norm(e.path))) throw new Error('a Claude Code settings file is not for plugins')
-    log.writeFail?.(e.path, e.text)
+    if (sealed.has(norm(e.path)) || sealed.has(normalize(e.path))) throw new Error('a Claude Code settings file is not for plugins')
+    const raw = e as { text?: string; base64?: string; ifVersion?: number }
+    const content = typeof raw.text === 'string' ? raw.text : raw.base64 !== undefined ? atob(raw.base64) : ''
+    log.writeFail?.(e.path, content)
     if (log.slow && norm(log.slow.path) === norm(e.path)) await log.slow.done
-    if ((e as { ifVersion?: number }).ifVersion === 0) {
+    if (raw.ifVersion === 0) {
       if (files.has(e.path)) return { value: { isSet: false, version: 0 } }
-      files.set(e.path, e.text)
+      files.set(e.path, content)
       return { value: { isSet: true, version: 1 } }
     }
-    files.set(e.path, e.text)
+    files.set(e.path, content)
+    return { value: undefined }
+  })
+  on('fs.remove', async (_$, e) => {
+    log.removeFail?.(e.path)
+    if (log.slow && norm(log.slow.path) === norm(e.path)) await log.slow.done
+    if (!files.has(e.path)) throw new Error(`ENOENT ${e.path}`)
+    files.delete(e.path)
     return { value: undefined }
   })
   // The engine refuses a plugin's theme change: the row changes only through its /theme dialog (seen live 2026-10-05).
@@ -109,12 +125,15 @@ function world(on: On, env: Record<string, string> = {}, extraExists?: (path: st
     log.toasts.push(e.text)
     return { value: undefined }
   })
-  // The person's answer when a pick would turn the terminals between dark and light.
+  // The person's answer when a pick would turn the terminals between dark and light, or prompt for a missing retro font.
   on('tool.call', async (_$, e, next) => {
     if (e.tool !== 'AskUserQuestion') return next(e)
-    const question = e.questions[0]!.question
+    const q = e.questions[0]!
+    const question = q.question
     log.asked.push(question)
-    return { result: { questions: e.questions, answers: { [question]: log.answer } } } as never
+    log.onAsk?.(q.header ?? '')
+    const answer = q.header === 'Retro Font' ? log.fontAnswer : log.answer
+    return { result: { questions: e.questions, answers: { [question]: answer } } } as never
   })
   on('ui.open', async (_$, e) => {
     log.opened.push(e)
@@ -140,15 +159,27 @@ const pane = { component: 'Pane' as const, requestId: PANE, plugin: PLUGIN }
 // handler with fresh session atoms and a store that can be shared across worlds.
 function keyWorld(
   store = new Map<string, { value: unknown; version: number }>(),
-  hooks?: { onStateGet?: (key: string) => Promise<void> },
+  hooks?: {
+    onStateGet?: (key: string) => Promise<void>
+    onStoreGet?: (key: string) => Promise<void>
+    onRead?: (path: string) => void
+    onStat?: (path: string) => void
+    onWrite?: (path: string) => void
+    onRetroRelease?: () => void
+    onList?: (path: string) => Promise<Array<{ name: string; kind: 'file' }>>
+  },
+  env: Record<string, string | undefined> = { USERPROFILE: HOME, LOCALAPPDATA: 'C:/local' },
 ) {
   const state = new Map<string, unknown>([['highlight', fallback.slug], ['tab', 'dark']])
   const written = new Map<string, string>()
+  const fileVersions = new Map<string, number>()
   const passed: string[] = []
   const closed: string[] = []
   const timers: (() => Promise<void>)[] = []
   let pause: { path: string; done: Promise<void> } | undefined
   const sealed = new Set<string>()
+  const readSealed = new Set<string>()
+  const storeFail = { retroLockGet: false }
   const host = {
     state: {
       get: async ({ key }: { key: string }) => {
@@ -158,30 +189,56 @@ function keyWorld(
       set: async ({ key }: { key: string }, value: unknown) => { state.set(key, value); return { isSet: true } },
     },
     store: {
-      get: async (key: string, options?: unknown) =>
-        options ? store.get(key) ?? { version: 0 } : store.get(key)?.value,
+      get: async (key: string, options?: unknown) => {
+        if (hooks?.onStoreGet) await hooks.onStoreGet(key)
+        if (key === 'retroLock' && storeFail.retroLockGet) throw new Error('retroLock store unavailable')
+        return options ? store.get(key) ?? { version: 0 } : store.get(key)?.value
+      },
       set: async (key: string, value: unknown, { ifVersion }: { ifVersion: number }) => {
         if ((store.get(key)?.version ?? 0) !== ifVersion) return { isSet: false }
         store.set(key, { value, version: ifVersion + 1 })
+        if (key === 'retroLock' && value === null) hooks?.onRetroRelease?.()
         return { isSet: true }
       },
     },
-    env: { get: async (key: string) => key === 'USERPROFILE' ? HOME : key === 'LOCALAPPDATA' ? 'C:/local' : undefined },
-    fs: { exists: async (path: string) => written.has(path), read: async (path: string) => written.get(path),
-      write: async (path: string, text: string) => {
+    env: { get: async (key: string) => env[key] },
+    fs: {
+      list: async (path: string) => (hooks?.onList ? hooks.onList(path) : []),
+      exists: async (path: string) => written.has(path),
+      read: async (path: string) => {
+      hooks?.onRead?.(path)
+      if (readSealed.has(norm(path))) throw new Error(`unreadable: ${path}`)
+      return written.get(path)
+    },
+      stat: async (path: string) => {
+        if (!written.has(path)) throw new Error(`ENOENT: ${path}`)
+        const ver = fileVersions.get(path) ?? 1
+        fileVersions.set(path, ver)
+        hooks?.onStat?.(path)
+        return { version: ver }
+      },
+      write: async (path: string, text: string, opts?: { ifVersion?: number }) => {
         if (sealed.has(norm(path))) throw new Error(`sealed: ${path}`)
         if (pause && norm(pause.path) === norm(path)) await pause.done
+        hooks?.onWrite?.(path)
+        if (opts?.ifVersion !== undefined) {
+          const curVer = written.has(path) ? (fileVersions.get(path) ?? 1) : 0
+          if (curVer !== opts.ifVersion) return { isSet: false, version: curVer }
+        }
+        const nextVer = (written.has(path) ? (fileVersions.get(path) ?? 1) : 0) + 1
+        fileVersions.set(path, nextVer)
         written.set(path, text)
+        return { isSet: true, version: nextVer }
       } },
     config: { set: async () => ({}) },
     ui: { invalidate: async () => {}, toast: () => {}, open: async () => ({ isPlaced: true }),
       close: async ({ id }: { id: string }) => { closed.push(id) } },
-    clock: { after: (_ms: number, fn: () => Promise<void>) => { timers.push(fn) } },
+    clock: { after: (_ms: number, fn: () => Promise<void>) => { timers.push(fn) }, sleep: async () => {} },
   }
   const open = () => openPicker(host as unknown as EngineInterface)
   const key = (key: string, modifiers: Pick<UiKeyInput, 'shift' | 'ctrl' | 'meta'> = {}) =>
     pickerKey(host as unknown as EngineInterface, { ...pane, key, ...modifiers }, async e => { passed.push(e.key); return {} })
-  return { key, open, state, store, passed, closed, written, timers, sealed, setPause: (path?: string, done?: Promise<void>) => { pause = path && done ? { path, done } : undefined } }
+  return { key, open, state, store, passed, closed, written, fileVersions, timers, sealed, readSealed, storeFail, setPause: (path?: string, done?: Promise<void>) => { pause = path && done ? { path, done } : undefined } }
 }
 const mount = ($: Engine, bodyRows = 30) =>
   $.ui.mount({ ...pane, surface: 'terminal', props: paneProps(bodyRows) })
@@ -710,11 +767,11 @@ test('Tab cycles in both directions and random stays within its tab', async () =
     expect(list.find(t => t.slug === state.get('highlight'))?.dark).toBe(false)
   }
   await key('tab')
-  expect(state.get('tab')).toBe('windows')
-  expect(list.find(t => t.slug === state.get('highlight'))?.windows).toBe(true)
+  expect(state.get('tab')).toBe('os')
+  expect(isOsTheme(list.find(t => t.slug === state.get('highlight'))!)).toBe(true)
   for (let i = 0; i < 4; i++) {
     await key('r')
-    expect(list.find(t => t.slug === state.get('highlight'))?.windows).toBe(true)
+    expect(isOsTheme(list.find(t => t.slug === state.get('highlight'))!)).toBe(true)
   }
   await key('tab')
   expect(state.get('tab')).toBe('favorites')
@@ -725,7 +782,7 @@ test('Tab cycles in both directions and random stays within its tab', async () =
   await key('tab', { shift: true })
   expect(state.get('tab')).toBe('favorites')
   await key('tab', { shift: true })
-  expect(state.get('tab')).toBe('windows')
+  expect(state.get('tab')).toBe('os')
 })
 
 test('f saves favorites across worlds and removes the final favorite', async () => {
@@ -1390,7 +1447,7 @@ test('deferred picker keep of a light theme auto-switches terminals once /theme 
   await ui.unmount()
 })
 
-test('Windows section opens on WINDOWS, uses retro prompt/chrome, and keeps fonts off until toggled via t or --font', async ($, on) => {
+test('Windows section opens on WINDOWS, defaults retro fonts ON, and toggles cleanly via t or --no-font', async ($, on) => {
   const { files, sealed } = world(on)
   const clock = mock.clock(on)
   files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
@@ -1402,21 +1459,29 @@ test('Windows section opens on WINDOWS, uses retro prompt/chrome, and keeps font
   }))
   await $.session.start(START)
 
-  // Apply Command Prompt without --font: WT gets vintage window chrome + cursor, user's font stays untouched.
+  // Apply Command Prompt with default-ON retro fonts: WT gets vintage window chrome, cursor, and Lucida Console.
   const winRun = await $.command.run({ ...RUN, args: 'command-prompt' })
   expect(winRun.text).toContain('Theme: Command Prompt')
   let wt = JSON.parse(files.get(WT)!)
   expect(wt.theme).toBe('Themmey Command Prompt')
   expect(wt.profiles.list[0].cursorShape).toBe('vintage')
-  expect(wt.profiles.list[0].font.face).toBe('JetBrains Mono')
+  expect(wt.profiles.list[0].font.face).toBe('Lucida Console')
+  expect(wt.profiles.list[0].antialiasingMode).toBe('aliased')
 
-  // Opening picker while on Command Prompt opens directly on WINDOWS tab with C:\WINDOWS> prompt and font:off.
+  // Opening picker while on Command Prompt opens directly on OS tab with C:\WINDOWS> prompt and font:on.
   await $.command.run({ ...RUN, args: '' })
   const ui = await mount($)
-  expect(await ui.find({ type: 'Button', key: 'tab-windows' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'tab-os' })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: 'C:\\WINDOWS> claude' })).toBeDefined()
+  expect((await ui.find({ type: 'Button', key: 'font' }))?.props.label).toBe('t font:on')
+  // Clicking the footer font toggle disables retro font and restores JetBrains Mono; clicking again re-enables it.
+  await ui.press({ key: 'font' })
   expect((await ui.find({ type: 'Button', key: 'font' }))?.props.label).toBe('t font:off')
-  // Clicking the footer font toggle enables optional retro font and schedules live try-on on Windows themes.
+  await clock.advance(500)
+  await drained()
+  wt = JSON.parse(files.get(WT)!)
+  expect(wt.profiles.list[0].font.face).toBe('JetBrains Mono')
+  expect(wt.profiles.list[0].antialiasingMode).toBeUndefined()
   await ui.press({ key: 'font' })
   expect((await ui.find({ type: 'Button', key: 'font' }))?.props.label).toBe('t font:on')
   await clock.advance(500)
@@ -1491,6 +1556,7 @@ test('Windows section opens on WINDOWS, uses retro prompt/chrome, and keeps font
 
   // Toggling t (apply), then t + Esc WHILE the WT write is still in flight, still restores the original WT font.
   const keys = keyWorld()
+  keys.store.set('windowsFont', { value: false, version: 1 })
   keys.state.set('current', 'command-prompt')
   keys.state.set('appliedFont', false)
   keys.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
@@ -1501,7 +1567,7 @@ test('Windows section opens on WINDOWS, uses retro prompt/chrome, and keeps font
     profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback), cursorShape: 'bar', font: { face: 'JetBrains Mono', size: 9 } }] },
   }))
   await keys.open()
-  expect(keys.state.get('tab')).toBe('windows')
+  expect(keys.state.get('tab')).toBe('os')
   let finishSlow = () => {}
   keys.setPause(WT, new Promise<void>(resolve => { finishSlow = resolve }))
   await keys.key('t')
@@ -1519,7 +1585,7 @@ test('Windows section opens on WINDOWS, uses retro prompt/chrome, and keeps font
   expect(keys.store.get('windowsFont')?.value).toBe(false)
   expect(JSON.parse(keys.written.get(WT)!).profiles.list[0].font.face).toBe('JetBrains Mono')
 
-  // t is ignored outside WINDOWS tab, and Esc never reverts another session's windowsFont if t wasn't pressed.
+  // t is ignored outside OS tab, and Esc never reverts another session's windowsFont if t wasn't pressed.
   await keys.open()
   await keys.key('tab')
   expect(keys.state.get('tab')).toBe('favorites')
@@ -1573,7 +1639,7 @@ test('Windows section opens on WINDOWS, uses retro prompt/chrome, and keeps font
   await $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('JetBrains Mono')
   expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBe('Lucida Console')
-  expect(JSON.parse(files.get(retroStateFile)!).vscode[vsSettings].applied).toBe('Lucida Console')
+  expect(JSON.parse(files.get(retroStateFile)!).vscode[vsSettings].fontFamily.applied).toBe('Lucida Console')
   sealed.delete(norm(vsSettings))
   await $.command.run({ ...RUN, args: fallback.slug })
   expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBeUndefined()
@@ -2501,4 +2567,2363 @@ test('retroLock heals a late stale retro-state.json write after lease expiry', a
   await secondStaleRun
   expect(files.get(retroStateFile)).toBe(committedPreState)
   expect(storeMap.get('retroLock')?.value).toBeNull()
+})
+
+test('OS tab renders Windows, Mac, and Linux sections, platform prompts, and guards tight terminals', async ($, on) => {
+  const { files } = world(on)
+  const clock = mock.clock(on)
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  await $.session.start(START)
+  await $.command.run({ ...RUN, args: '' })
+  const ui = await mount($, 40)
+
+  // Switch to OS tab and verify Windows, Mac, and Linux section headers are drawn.
+  await ui.press({ key: 'tab-os' })
+  await clock.advance(TRY_ON_MS)
+  await drained()
+  expect(await ui.find({ type: 'Button', key: 'tab-os' })).toMatchObject({ props: { label: 'OS 23' } })
+  expect(await ui.find({ type: 'Text', text: '── Windows (13)' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '── Mac (5)' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '── Linux (5)' })).toBeDefined()
+
+  // Tight terminal (visibleRows === 1 -> bodyRows 5 with searching=false & preview=false): keeps highlighted card without headers.
+  await ui.redraw(paneProps(5))
+  expect(await ui.find({ type: 'Button', key: 'card-campbell' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '── Windows (13)' })).toBeUndefined()
+  await ui.unmount()
+
+  // Search within OS tab on desktop surface filters sections cleanly, and previews Mac & Linux prompts/badges.
+  const desktop = await $.ui.mount({ ...pane, component: 'Pane', surface: 'desktop', props: paneProps(40) })
+  await desktop.press({ key: 'search' })
+  await desktop.input({ key: 'query', text: 'aqua', kind: 'change' })
+  await clock.advance(TRY_ON_MS)
+  await drained()
+  expect(await desktop.find({ type: 'Text', text: '── Mac (1)' })).toBeDefined()
+  expect(await desktop.find({ type: 'Text', text: '── Windows (13)' })).toBeUndefined()
+  expect(await desktop.find({ type: 'Text', text: 'Mac OS X Aqua · mac · light' })).toBeDefined()
+  expect(await desktop.find({ type: 'Text', text: '~ % claude' })).toBeDefined()
+
+  await desktop.input({ key: 'query', text: 'ubuntu', kind: 'change' })
+  await clock.advance(TRY_ON_MS)
+  await drained()
+  expect(await desktop.find({ type: 'Text', text: '── Linux (1)' })).toBeDefined()
+  expect(await desktop.find({ type: 'Text', text: 'Ubuntu Human · linux · dark' })).toBeDefined()
+  expect(await desktop.find({ type: 'Text', text: '~/projects $ claude' })).toBeDefined()
+
+  await desktop.unmount()
+})
+
+test('Mac & Linux OS themes sync cursor/font/metrics across Ghostty, Kitty, Alacritty, iTerm2, VS Code, Herdr, and Warp, and restore cleanly', async ($, on) => {
+  const home = '/Users/retro'
+  const support = `${home}/Library/Application Support`
+  const xdgConfig = `${home}/.config`
+  const ghosttyXdg = `${xdgConfig}/ghostty`
+  const ghosttyApp = `${support}/com.mitchellh.ghostty`
+  const kittyDir = `${xdgConfig}/kitty`
+  const alacrittyDir = `${xdgConfig}/alacritty`
+  const itermProfile = `${support}/iTerm2/DynamicProfiles/themmey.json`
+  const vsSettings = `${support}/Code/User/settings.json`
+  const herdrSettings = `${xdgConfig}/herdr-app/settings.json`
+  const warpSettings = `${home}/.warp/settings.toml`
+  const retroStateFile = `${home}/.claude/themmey/retro-state.json`
+  const installedFonts = new Set([
+    '/System/Library/Fonts/Menlo.ttc',
+    '/System/Library/Fonts/Monaco.ttf',
+  ])
+  const { files, sealed } = world(
+    on,
+    { HOME: home, XDG_CONFIG_HOME: xdgConfig },
+    p => installedFonts.has(p.replace(/\\/g, '/')),
+    undefined,
+    false,
+  )
+  const ran = recordProcesses(on)
+  files.set(`${home}/.claude/settings.json`, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  files.set(`${ghosttyXdg}/config`, '# user ghostty\nfont-family = "JetBrains Mono"\n')
+  files.set(`${ghosttyApp}/config`, 'theme = old\n')
+  files.set(`${kittyDir}/kitty.conf`, 'font_family JetBrains Mono\ncursor_shape beam\n')
+  files.set(`${alacrittyDir}/alacritty.toml`, 'live_config_reload = true\n')
+  files.set(`${support}/iTerm2/other`, '')
+  files.set(vsSettings, '{\n  "editor.fontSize": 14\n}\n')
+  files.set(herdrSettings, JSON.stringify({ font: 'Geist Mono', font_weight: 300, font_weight_bold: 700, terminal_line_height: 1.3 }, null, 2))
+  files.set(warpSettings, '[appearance.text]\nfont_name = "Fira Code"\n')
+
+  await $.session.start(posixStart(home))
+
+  // 1) Apply Mac OS X Pro without --font: cursor-only on VS Code & Ghostty, Kitty/Alacritty/iTerm2 get cursor without font, Herdr/Warp untouched.
+  await $.command.run({ ...RUN, args: 'mac-os-x-pro --no-font' })
+  expect(JSON.parse(files.get(vsSettings)!)).toMatchObject({
+    'editor.fontSize': 14,
+    'terminal.integrated.cursorStyle': 'block',
+    'terminal.integrated.cursorBlinking': false,
+  })
+  expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBeUndefined()
+  expect(files.get(`${ghosttyXdg}/config`)).toContain('font-family = "JetBrains Mono"')
+  expect(files.get(`${ghosttyXdg}/config`)).toContain('cursor-style = block')
+  expect(files.get(`${ghosttyXdg}/config`)).toContain('cursor-style-blink = false')
+  expect(files.get(`${kittyDir}/themmey.conf`)).toContain('cursor_shape block')
+  expect(files.get(`${kittyDir}/themmey.conf`)).toContain('cursor_blink_interval 0')
+  expect(files.get(`${kittyDir}/themmey.conf`)).not.toContain('font_family')
+  expect(files.get(`${kittyDir}/kitty.conf`)).toMatch(/cursor_shape beam\ninclude themmey\.conf\n$/)
+  expect(files.get(`${alacrittyDir}/themmey.toml`)).toContain('shape = "Block"')
+  expect(files.get(`${alacrittyDir}/themmey.toml`)).toContain('blinking = "Off"')
+  expect(files.get(`${alacrittyDir}/themmey.toml`)).not.toContain('[font.normal]')
+  expect(JSON.parse(files.get(itermProfile)!).Profiles[0]).toMatchObject({ 'Cursor Type': 2, 'Blinking Cursor': false })
+  expect(JSON.parse(files.get(itermProfile)!).Profiles[0]['Normal Font']).toBeUndefined()
+  expect(JSON.parse(files.get(herdrSettings)!).font).toBe('Geist Mono')
+  expect(files.get(warpSettings)).toContain('font_name = "Fira Code"')
+  // Ghostty reloads once per apply even with two Ghostty config directories.
+  expect(ran.filter(a => a[0] === 'pkill' && a[3] === 'ghostty')).toHaveLength(1)
+
+  // Cursor-only slots in retro-state do NOT trigger restoreFailed / appliedFont when switching away with sealed retro-state.
+  sealed.add(norm(retroStateFile))
+  const degradedApple = await $.command.run({ ...RUN, args: 'apple-ii --font' })
+  expect(degradedApple.text).toContain('retro state skipped')
+  // Degraded retro-state skips Ghostty & VS Code retro font writes without clobbering user's JetBrains Mono.
+  expect(files.get(`${ghosttyXdg}/config`)).toContain('font-family = "JetBrains Mono"')
+  expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBeUndefined()
+  sealed.delete(norm(retroStateFile))
+
+  // 2) Toggle retro font on via bare `/themmey --font` on Apple II, then Mac OS X Pro: Menlo + bold 600 + 1.05 line height across all apps.
+  await $.command.run({ ...RUN, args: 'mac-os-x-pro --no-font' })
+  const toggleOn = await $.command.run({ ...RUN, args: '--font' })
+  expect(toggleOn.text).toContain('Retro font: on (Mac OS X Pro')
+  expect(JSON.parse(files.get(vsSettings)!)).toMatchObject({
+    'terminal.integrated.fontFamily': 'Menlo',
+    'terminal.integrated.fontWeight': 'normal',
+    'terminal.integrated.fontWeightBold': 'bold',
+    'terminal.integrated.lineHeight': 1.05,
+    'terminal.integrated.cursorStyle': 'block',
+    'terminal.integrated.cursorBlinking': false,
+  })
+  expect(files.get(`${ghosttyXdg}/config`)).toContain('font-family = "Menlo"')
+  expect(files.get(`${ghosttyXdg}/config`)).toContain('adjust-cell-height = 5%')
+  expect(files.get(`${kittyDir}/themmey.conf`)).toContain('font_family Menlo')
+  expect(files.get(`${kittyDir}/themmey.conf`)).toContain('bold_font auto')
+  expect(files.get(`${kittyDir}/themmey.conf`)).toContain('modify_font cell_height 105%')
+  expect(files.get(`${alacrittyDir}/themmey.toml`)).toContain('family = "Menlo"')
+  expect(files.get(`${alacrittyDir}/themmey.toml`)).not.toContain('[font.bold]')
+  expect(JSON.parse(files.get(itermProfile)!).Profiles[0]).toMatchObject({
+    'Normal Font': 'Menlo 12',
+    'Use Bold Font': true,
+    'Vertical Spacing': 1.05,
+  })
+  expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({
+    font: 'Menlo',
+    font_weight: 400,
+    font_weight_bold: 600,
+    terminal_line_height: 1.05,
+  })
+  expect(files.get(warpSettings)).toContain('font_name = "Menlo"')
+
+  // 3) Switch to Classic Mac OS (400-weight, blinking block, Monaco): Alacritty suppresses synthetic bold.
+  await $.command.run({ ...RUN, args: 'classic-mac-os --font' })
+  expect(files.get(`${alacrittyDir}/themmey.toml`)).toContain('[font.bold]\nfamily = "Monaco"\nstyle = "Regular"')
+  expect(files.get(`${kittyDir}/themmey.conf`)).toContain('bold_font Monaco')
+  expect(files.get(`${kittyDir}/themmey.conf`)).toContain('cursor_blink_interval 0.5')
+
+  // 4) Switch back to a non-OS theme: restores Ghostty, VS Code, Herdr, Warp, Kitty, Alacritty, iTerm2 cleanly.
+  await $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
+  expect(files.get(`${ghosttyXdg}/config`)).toBe('# user ghostty\nfont-family = "JetBrains Mono"\ntheme = themmey\n')
+  expect(files.get(`${ghosttyApp}/config`)).toBe('theme = themmey\n')
+  expect(JSON.parse(files.get(vsSettings)!)).toEqual({
+    'editor.fontSize': 14,
+    'workbench.colorTheme': 'Default Dark Modern',
+    'workbench.colorCustomizations': expect.any(Object),
+    'editor.tokenColorCustomizations': expect.any(Object),
+  })
+  expect(files.get(`${kittyDir}/themmey.conf`)).not.toContain('cursor_shape')
+  expect(files.get(`${kittyDir}/themmey.conf`)).not.toContain('font_family')
+  expect(files.get(`${alacrittyDir}/themmey.toml`)).not.toContain('[cursor.style]')
+  expect(JSON.parse(files.get(itermProfile)!).Profiles[0]['Cursor Type']).toBeUndefined()
+  expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({
+    font: 'Geist Mono',
+    font_weight: 300,
+    font_weight_bold: 700,
+    terminal_line_height: 1.3,
+  })
+  expect(files.get(warpSettings)).toContain('font_name = "Fira Code"')
+  expect(JSON.parse(files.get(retroStateFile)!)).toEqual({})
+})
+
+test('legacy flat VS Code RetroSlot upgrades cleanly via normalizeVscodeRetroState and picker t + Esc restores prior apps', async ($, on) => {
+  const vsSettings = `${HOME}/.config/Code/User/settings.json`
+  const retroStateFile = `${HOME}/.claude/themmey/retro-state.json`
+  const { files } = world(on)
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  files.set(vsSettings, JSON.stringify({ 'editor.fontSize': 14, 'terminal.integrated.fontFamily': 'Lucida Console' }, null, 2))
+  // Legacy flat RetroSlot<string> stored by an earlier version before VscodeRetroState object migration.
+  files.set(retroStateFile, JSON.stringify({
+    vscode: {
+      [vsSettings]: { hadKey: true, original: 'JetBrains Mono', applied: 'Lucida Console' },
+    },
+  }, null, 2))
+  await $.session.start(START)
+
+  // Switching to a new OS theme (Windows 95) with --no-font upgrades legacy slot cleanly and restores JetBrains Mono while applying cursorStyle.
+  await $.command.run({ ...RUN, args: 'windows-95 --no-font' })
+  const afterUpgrade = JSON.parse(files.get(vsSettings)!)
+  expect(afterUpgrade['terminal.integrated.fontFamily']).toBe('JetBrains Mono')
+  expect(afterUpgrade['terminal.integrated.cursorStyle']).toBe('underline')
+  expect(afterUpgrade['terminal.integrated.cursorBlinking']).toBe(true)
+  const storedRetro = JSON.parse(files.get(retroStateFile)!)
+  expect(storedRetro.vscode[vsSettings].applied).toBeUndefined()
+  expect(storedRetro.vscode[vsSettings].hadKey).toBeUndefined()
+  expect(storedRetro.vscode[vsSettings].cursorStyle.applied).toBe('underline')
+
+  // Switching to non-OS theme cleans up cursor slots and empties retro-state.json.
+  await $.command.run({ ...RUN, args: fallback.slug })
+  expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.cursorStyle']).toBeUndefined()
+  expect(JSON.parse(files.get(retroStateFile)!)).toEqual({})
+
+  // Direct /themmey <name> invocation works for new Windows, Mac, and Linux themes.
+  for (const [slug, label] of [
+    ['windows-xp', 'Windows XP'],
+    ['windows-7', 'Windows 7'],
+    ['system-7', 'System 7'],
+    ['xterm', 'XTerm'],
+    ['gnome-tango', 'GNOME Tango'],
+  ] as const) {
+    const res = await $.command.run({ ...RUN, args: `${slug} --no-font` })
+    expect(res.text).toContain(`Theme: ${label}`)
+  }
+
+  // Picker t toggle on Linux OS theme + Esc undo restores prior theme, retro font toggle, and WT/VS Code settings.
+  const keys = keyWorld()
+  keys.store.set('windowsFont', { value: false, version: 1 })
+  keys.state.set('current', fallback.slug)
+  keys.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  keys.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback)))
+  keys.written.set(WT, JSON.stringify({
+    theme: 'dark',
+    schemes: [{ name: scheme(fallback) }],
+    profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback), cursorShape: 'bar', font: { face: 'JetBrains Mono', size: 10 } }] },
+  }))
+  keys.written.set(`${HOME}/.config/Code/User`, '')
+  keys.written.set(vsSettings, JSON.stringify({ 'editor.fontSize': 14 }, null, 2))
+  await keys.open()
+  await keys.key('tab')
+  await keys.key('tab')
+  expect(keys.state.get('tab')).toBe('os')
+  keys.state.set('highlight', 'linux-tty')
+  // Cursor-only OS apply (fonts off) + failed cursor-only restore leaves appliedFont === false.
+  await keys.key('down')
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(keys.state.get('appliedFont')).toBe(false)
+  expect(JSON.parse(keys.written.get(vsSettings)!)['terminal.integrated.cursorStyle']).toBe('block')
+  keys.sealed.add(norm(vsSettings))
+  await keys.key('tab')
+  await keys.key('tab')
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(keys.state.get('appliedFont')).toBe(false)
+  keys.sealed.delete(norm(vsSettings))
+  // Reopening on fallback and pressing Esc retries the pending cursor restore now that settings.json is writable.
+  await keys.open()
+  await keys.key('escape')
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(JSON.parse(keys.written.get(vsSettings)!)['terminal.integrated.cursorStyle']).toBeUndefined()
+  await keys.open()
+  await keys.key('tab')
+  await keys.key('tab')
+  keys.state.set('highlight', 'linux-tty')
+  await keys.key('t')
+  expect(keys.store.get('windowsFont')?.value).toBe(true)
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(keys.state.get('appliedFont')).toBe(true)
+  expect(JSON.parse(keys.written.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
+  expect(JSON.parse(keys.written.get(WT)!).profiles.list[0].cursorShape).toBe('vintage')
+  expect(JSON.parse(keys.written.get(WT)!).theme).toBe('dark')
+  expect(JSON.parse(keys.written.get(vsSettings)!)['terminal.integrated.fontFamily']).toBe('Lucida Console')
+  await keys.key('escape')
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(keys.store.get('windowsFont')?.value).toBe(false)
+  expect(keys.state.get('appliedFont')).toBe(false)
+  expect(JSON.parse(keys.written.get(WT)!).profiles.list[0].font.face).toBe('JetBrains Mono')
+  expect(JSON.parse(keys.written.get(WT)!).profiles.list[0].cursorShape).toBe('bar')
+  expect(JSON.parse(keys.written.get(vsSettings)!)['terminal.integrated.fontFamily']).toBeUndefined()
+  expect(JSON.parse(keys.written.get(vsSettings)!)['terminal.integrated.cursorStyle']).toBeUndefined()
+
+  // Cursor-only Ghostty failed restore with fonts off also keeps appliedFont === false.
+  const posixHome = '/home/ghost-cursor'
+  const ghostConfig = `${posixHome}/.config/ghostty/config`
+  const posixKeys = keyWorld(undefined, undefined, { HOME: posixHome })
+  posixKeys.store.set('windowsFont', { value: false, version: 1 })
+  posixKeys.state.set('current', fallback.slug)
+  posixKeys.written.set(`${posixHome}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  posixKeys.written.set(`${posixHome}/.claude/themes/themmey.json`, JSON.stringify(toLiveTheme(fallback)))
+  posixKeys.written.set(ghostConfig, 'theme = old\n')
+  await posixKeys.open()
+  await posixKeys.key('tab')
+  await posixKeys.key('tab')
+  posixKeys.state.set('highlight', 'mac-os-x-pro')
+  await posixKeys.key('down')
+  await posixKeys.timers[posixKeys.timers.length - 1]!()
+  await idle()
+  expect(posixKeys.state.get('appliedFont')).toBe(false)
+  expect(posixKeys.written.get(ghostConfig)).toContain('cursor-style = ')
+  posixKeys.sealed.add(norm(ghostConfig))
+  posixKeys.sealed.add(norm(`C:${ghostConfig}`))
+  await posixKeys.key('tab')
+  await posixKeys.key('tab')
+  await posixKeys.timers[posixKeys.timers.length - 1]!()
+  await idle()
+  expect(posixKeys.state.get('appliedFont')).toBe(false)
+  posixKeys.sealed.delete(norm(ghostConfig))
+  posixKeys.sealed.delete(norm(`C:${ghostConfig}`))
+  // Reopening on fallback and pressing Esc retries the pending Ghostty cursor restore.
+  await posixKeys.open()
+  await posixKeys.key('escape')
+  await posixKeys.timers[posixKeys.timers.length - 1]!()
+  await idle()
+  expect(posixKeys.written.get(ghostConfig)).toBe('theme = themmey\n')
+  expect(JSON.parse(posixKeys.written.get(`${posixHome}/.claude/themmey/retro-state.json`)!)).toEqual({})
+})
+
+test('Esc retries pending cursor restore after VS Code read failure and retroLock failure while keeping appliedFont false', async () => {
+  const vsSettings = `${HOME}/.config/Code/User/settings.json`
+  const retroStateFile = `${HOME}/.claude/themmey/retro-state.json`
+  const keys = keyWorld()
+  keys.store.set('windowsFont', { value: false, version: 1 })
+  keys.state.set('current', fallback.slug)
+  keys.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  keys.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback)))
+  keys.written.set(`${HOME}/.config/Code/User`, '')
+  keys.written.set(vsSettings, JSON.stringify({ 'editor.fontSize': 14, 'terminal.integrated.cursorStyle': 'line' }, null, 2))
+
+  // 1) Read failure during cursor-only restore leaves cursor restore pending without flipping appliedFont.
+  await keys.open()
+  await keys.key('tab')
+  await keys.key('tab')
+  keys.state.set('highlight', 'linux-tty')
+  await keys.key('down')
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(keys.state.get('appliedFont')).toBe(false)
+  expect(JSON.parse(keys.written.get(vsSettings)!)['terminal.integrated.cursorStyle']).toBe('block')
+
+  keys.readSealed.add(norm(vsSettings))
+  await keys.key('tab')
+  await keys.key('tab')
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(keys.state.get('appliedFont')).toBe(false)
+  expect(JSON.parse(keys.written.get(vsSettings)!)['terminal.integrated.cursorStyle']).toBe('block')
+
+  keys.readSealed.delete(norm(vsSettings))
+  await keys.open()
+  await keys.key('escape')
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(keys.state.get('appliedFont')).toBe(false)
+  expect(JSON.parse(keys.written.get(vsSettings)!)['terminal.integrated.cursorStyle']).toBe('line')
+  expect(JSON.parse(keys.written.get(retroStateFile)!)).toEqual({})
+
+  // 2) retroLock acquisition failure during cursor-only restore also marks cursor restore pending for Esc retry.
+  await keys.open()
+  await keys.key('tab')
+  await keys.key('tab')
+  keys.state.set('highlight', 'linux-tty')
+  await keys.key('down')
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(keys.state.get('appliedFont')).toBe(false)
+  expect(JSON.parse(keys.written.get(vsSettings)!)['terminal.integrated.cursorStyle']).toBe('block')
+
+  keys.storeFail.retroLockGet = true
+  await keys.key('tab')
+  await keys.key('tab')
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(keys.state.get('appliedFont')).toBe(false)
+  expect(JSON.parse(keys.written.get(vsSettings)!)['terminal.integrated.cursorStyle']).toBe('block')
+
+  keys.storeFail.retroLockGet = false
+  await keys.open()
+  await keys.key('escape')
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(keys.state.get('appliedFont')).toBe(false)
+  expect(JSON.parse(keys.written.get(vsSettings)!)['terminal.integrated.cursorStyle']).toBe('line')
+  expect(JSON.parse(keys.written.get(retroStateFile)!)).toEqual({})
+
+  // 3) retro-state.json read failure during cursor-only restore also triggers Esc retry once readable.
+  await keys.open()
+  await keys.key('tab')
+  await keys.key('tab')
+  keys.state.set('highlight', 'linux-tty')
+  await keys.key('down')
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(keys.state.get('appliedFont')).toBe(false)
+  expect(JSON.parse(keys.written.get(vsSettings)!)['terminal.integrated.cursorStyle']).toBe('block')
+
+  keys.readSealed.add(norm(retroStateFile))
+  const beforeFailedJournalRead = keys.written.get(vsSettings)!
+  await keys.key('tab')
+  await keys.key('tab')
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(keys.state.get('appliedFont')).toBe(false)
+  expect(keys.written.get(vsSettings)).toBe(beforeFailedJournalRead)
+  expect(JSON.parse(keys.written.get(vsSettings)!)['terminal.integrated.cursorStyle']).toBe('block')
+
+  keys.readSealed.delete(norm(retroStateFile))
+  await keys.open()
+  await keys.key('escape')
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(keys.state.get('appliedFont')).toBe(false)
+  expect(JSON.parse(keys.written.get(vsSettings)!)['terminal.integrated.cursorStyle']).toBe('line')
+  expect(JSON.parse(keys.written.get(retroStateFile)!)).toEqual({})
+
+  // 4) Pre-existing restoring cursor slot on disk (surviving a session restart where in-memory pendingCursorRestore is undefined) recovers on Esc.
+  const coldKeys = keyWorld()
+  coldKeys.state.set('current', fallback.slug)
+  coldKeys.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  coldKeys.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback)))
+  coldKeys.written.set(`${HOME}/.config/Code/User`, '')
+  coldKeys.written.set(vsSettings, JSON.stringify({ 'editor.fontSize': 14, 'terminal.integrated.cursorStyle': 'block' }, null, 2))
+  coldKeys.written.set(retroStateFile, JSON.stringify({
+    vscode: {
+      [vsSettings]: {
+        cursorStyle: { hadKey: true, original: 'line', applied: 'block', restoring: true },
+      },
+    },
+  }))
+  await coldKeys.open()
+  await coldKeys.key('escape')
+  await coldKeys.timers[coldKeys.timers.length - 1]!()
+  await idle()
+  expect(coldKeys.state.get('appliedFont')).toBe(false)
+  expect(JSON.parse(coldKeys.written.get(vsSettings)!)['terminal.integrated.cursorStyle']).toBe('line')
+  expect(JSON.parse(coldKeys.written.get(retroStateFile)!)).toEqual({})
+
+  // 5) Two hosts sharing one home: untouched Host 1 on fallback does NOT revert Host 2's newer active OS theme or clear its journal on Esc.
+  const osActiveTheme = list.find(t => t.slug === 'ubuntu-human')!
+  const activeRetroJson = JSON.stringify({
+    vscode: {
+      [vsSettings]: {
+        cursorStyle: { hadKey: true, original: 'line', applied: 'block' },
+      },
+    },
+  })
+  const restoringRetroJson = JSON.stringify({
+    vscode: {
+      [vsSettings]: {
+        cursorStyle: { hadKey: true, original: 'line', applied: 'block', restoring: true },
+      },
+    },
+  })
+  const host1Keys = keyWorld()
+  host1Keys.state.set('current', fallback.slug)
+  host1Keys.state.set('outside', fallback.slug)
+  host1Keys.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  host1Keys.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback)))
+  host1Keys.written.set(`${HOME}/.config/Code/User`, '')
+  host1Keys.written.set(vsSettings, JSON.stringify({ 'editor.fontSize': 14, 'terminal.integrated.cursorStyle': 'line' }, null, 2))
+  await host1Keys.open()
+  // Simulate Host 2 applying ubuntu-human to shared HOME while Host 1's picker stays open untouched.
+  host1Keys.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(osActiveTheme)))
+  host1Keys.written.set(vsSettings, JSON.stringify({ 'editor.fontSize': 14, 'terminal.integrated.cursorStyle': 'block' }, null, 2))
+  host1Keys.written.set(retroStateFile, activeRetroJson)
+  await host1Keys.key('escape')
+  await host1Keys.timers[host1Keys.timers.length - 1]?.()
+  await idle()
+  expect(slugOfLiveTheme(host1Keys.written.get(LIVE_FILE))).toBe('ubuntu-human')
+  expect(JSON.parse(host1Keys.written.get(vsSettings)!)['terminal.integrated.cursorStyle']).toBe('block')
+  expect(host1Keys.written.get(retroStateFile)).toBe(activeRetroJson)
+
+  // 6) OS Claude theme + non-OS terminal restore target (openedOutside) checks terminal target for Esc restoring-cursor recovery.
+  const splitKeys = keyWorld()
+  splitKeys.state.set('current', 'command-prompt')
+  splitKeys.state.set('outside', fallback.slug)
+  splitKeys.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  splitKeys.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(list.find(t => t.slug === 'command-prompt')!)))
+  splitKeys.written.set(`${HOME}/.config/Code/User`, '')
+  splitKeys.written.set(vsSettings, JSON.stringify({ 'editor.fontSize': 14, 'terminal.integrated.cursorStyle': 'block' }, null, 2))
+  splitKeys.written.set(retroStateFile, restoringRetroJson)
+  await splitKeys.open()
+  await splitKeys.key('escape')
+  await splitKeys.timers[splitKeys.timers.length - 1]!()
+  await idle()
+  expect(splitKeys.state.get('appliedFont')).toBe(false)
+  expect(JSON.parse(splitKeys.written.get(vsSettings)!)['terminal.integrated.cursorStyle']).toBe('line')
+  expect(JSON.parse(splitKeys.written.get(retroStateFile)!)).toEqual({})
+
+  // 7) Stale local pendingCursorRestore from Host 1 is invalidated if Host 2 supersedes with a newer active OS apply on shared store/HOME.
+  const sharedStore = new Map<string, { value: unknown; version: number }>()
+  const staleHost1 = keyWorld(sharedStore)
+  staleHost1.store.set('windowsFont', { value: false, version: 1 })
+  staleHost1.state.set('current', fallback.slug)
+  staleHost1.state.set('outside', fallback.slug)
+  staleHost1.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  staleHost1.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback)))
+  staleHost1.written.set(`${HOME}/.config/Code/User`, '')
+  staleHost1.written.set(vsSettings, JSON.stringify({ 'editor.fontSize': 14, 'terminal.integrated.cursorStyle': 'line' }, null, 2))
+  await staleHost1.open()
+  await staleHost1.key('tab')
+  await staleHost1.key('tab')
+  staleHost1.state.set('highlight', 'linux-tty')
+  await staleHost1.key('down')
+  await staleHost1.timers[staleHost1.timers.length - 1]!()
+  await idle()
+  staleHost1.sealed.add(norm(vsSettings))
+  await staleHost1.key('tab')
+  await staleHost1.key('tab')
+  await staleHost1.timers[staleHost1.timers.length - 1]!()
+  await idle()
+  staleHost1.sealed.delete(norm(vsSettings))
+  // Now Host 2 supersedes on shared store + shared HOME with command-prompt (active non-restoring cursor slot).
+  await staleHost1.open()
+  const stalePrevVer = (sharedStore.get('retroLock')?.version ?? 0) + 1
+  sharedStore.set('retroLock', { value: null, version: stalePrevVer })
+  staleHost1.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(list.find(t => t.slug === 'command-prompt')!)))
+  staleHost1.written.set(vsSettings, JSON.stringify({ 'editor.fontSize': 14, 'terminal.integrated.cursorStyle': 'block' }, null, 2))
+  staleHost1.written.set(retroStateFile, activeRetroJson)
+  await staleHost1.key('escape')
+  await staleHost1.timers[staleHost1.timers.length - 1]!()
+  await idle()
+  expect(slugOfLiveTheme(staleHost1.written.get(LIVE_FILE))).toBe('command-prompt')
+  expect(JSON.parse(staleHost1.written.get(vsSettings)!)['terminal.integrated.cursorStyle']).toBe('block')
+  expect(staleHost1.written.get(retroStateFile)).toBe(activeRetroJson)
+
+  // 8) Same-slug active journal on shared HOME (Host 1 on command-prompt/fallback, Host 2 active on command-prompt without restoring:true) is untouched on Esc.
+  const sameSlugKeys = keyWorld()
+  sameSlugKeys.state.set('current', 'command-prompt')
+  sameSlugKeys.state.set('outside', fallback.slug)
+  sameSlugKeys.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  sameSlugKeys.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(list.find(t => t.slug === 'command-prompt')!)))
+  sameSlugKeys.written.set(`${HOME}/.config/Code/User`, '')
+  sameSlugKeys.written.set(vsSettings, JSON.stringify({ 'editor.fontSize': 14, 'terminal.integrated.cursorStyle': 'block' }, null, 2))
+  sameSlugKeys.written.set(retroStateFile, activeRetroJson)
+  await sameSlugKeys.open()
+  await sameSlugKeys.key('escape')
+  await sameSlugKeys.timers[sameSlugKeys.timers.length - 1]!()
+  await idle()
+  expect(slugOfLiveTheme(sameSlugKeys.written.get(LIVE_FILE))).toBe('command-prompt')
+  expect(JSON.parse(sameSlugKeys.written.get(vsSettings)!)['terminal.integrated.cursorStyle']).toBe('block')
+  expect(sameSlugKeys.written.get(retroStateFile)).toBe(activeRetroJson)
+
+  // 9) Unreadable retro-state.json on an untouched picker does NOT trigger apply() on Esc.
+  const unreadableKeys = keyWorld()
+  unreadableKeys.state.set('current', fallback.slug)
+  unreadableKeys.state.set('outside', fallback.slug)
+  unreadableKeys.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  unreadableKeys.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback)))
+  unreadableKeys.written.set(`${HOME}/.config/Code/User`, '')
+  unreadableKeys.written.set(vsSettings, JSON.stringify({ 'editor.fontSize': 14, 'terminal.integrated.cursorStyle': 'block' }, null, 2))
+  unreadableKeys.written.set(retroStateFile, activeRetroJson)
+  unreadableKeys.readSealed.add(norm(retroStateFile))
+  const liveBeforeEsc = unreadableKeys.written.get(LIVE_FILE)!
+  const vsBeforeEsc = unreadableKeys.written.get(vsSettings)!
+  await unreadableKeys.open()
+  await unreadableKeys.key('escape')
+  await unreadableKeys.timers[unreadableKeys.timers.length - 1]!()
+  await idle()
+  expect(unreadableKeys.written.get(LIVE_FILE)).toBe(liveBeforeEsc)
+  expect(unreadableKeys.written.get(vsSettings)).toBe(vsBeforeEsc)
+
+  // 10) Race between Host A Esc check and lock acquisition: Host B completes command-prompt while Host A pauses before retroLock; Host A performs zero writes.
+  const raceStore = new Map<string, { value: unknown; version: number }>()
+  let pauseAtEscLock = false
+  let releaseRacePause = () => {}
+  let pausedAtLock!: Promise<void>
+  let markPausedAtLock = () => {}
+  pausedAtLock = new Promise<void>(resolve => { markPausedAtLock = resolve })
+  const racePauseDone = new Promise<void>(resolve => { releaseRacePause = resolve })
+  const raceHostAWrites: string[] = []
+  const raceHostA = keyWorld(raceStore, {
+    onStoreGet: async key => {
+      if (key === 'retroLock' && pauseAtEscLock) {
+        pauseAtEscLock = false
+        markPausedAtLock()
+        await racePauseDone
+      }
+    },
+    onWrite: path => { raceHostAWrites.push(path) },
+  })
+  raceHostA.state.set('current', fallback.slug)
+  raceHostA.state.set('outside', fallback.slug)
+  raceHostA.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  raceHostA.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback)))
+  raceHostA.written.set(`${HOME}/.config/Code/User`, '')
+  raceHostA.written.set(vsSettings, JSON.stringify({ 'editor.fontSize': 14, 'terminal.integrated.cursorStyle': 'block' }, null, 2))
+  raceHostA.written.set(retroStateFile, restoringRetroJson)
+  // Seed evicted stale entry in retroLock so we also verify readProtected does NOT repair retro-state.json before recoveryFence runs!
+  raceStore.set('retroLock', {
+    value: {
+      owner: null,
+      at: 0,
+      evictedByPath: {
+        [retroStateFile]: { writers: { 'old:w1': restoringRetroJson }, latestText: restoringRetroJson, hadLatest: true },
+      },
+    },
+    version: 1,
+  })
+  await raceHostA.open()
+  pauseAtEscLock = true
+  await raceHostA.key('escape')
+  const hostAEscRun = raceHostA.timers[raceHostA.timers.length - 1]!()
+  await pausedAtLock
+  // Host B completes command-prompt with active underline cursor on shared store + shared HOME before Host A acquires retroLock.
+  const hostBActiveRetro = JSON.stringify({
+    vscode: {
+      [vsSettings]: {
+        cursorStyle: { hadKey: true, original: 'line', applied: 'underline' },
+      },
+    },
+  })
+  raceStore.set('retroLock', {
+    value: {
+      owner: null,
+      at: 0,
+      evictedByPath: {
+        [retroStateFile]: { writers: { 'old:w1': hostBActiveRetro }, latestText: restoringRetroJson, hadLatest: true },
+      },
+    },
+    version: (raceStore.get('retroLock')?.version ?? 0) + 2,
+  })
+  raceHostA.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(list.find(t => t.slug === 'command-prompt')!)))
+  raceHostA.written.set(vsSettings, JSON.stringify({ 'editor.fontSize': 14, 'terminal.integrated.cursorStyle': 'underline' }, null, 2))
+  raceHostA.written.set(retroStateFile, hostBActiveRetro)
+  releaseRacePause()
+  await hostAEscRun
+  await idle()
+  expect(raceHostAWrites).toEqual([])
+  expect(slugOfLiveTheme(raceHostA.written.get(LIVE_FILE))).toBe('command-prompt')
+  expect(JSON.parse(raceHostA.written.get(vsSettings)!)['terminal.integrated.cursorStyle']).toBe('underline')
+  expect(raceHostA.written.get(retroStateFile)).toBe(hostBActiveRetro)
+
+  // 11) Race between Host A lock release after failed restore and Host A retry snapshot capture: Host B completes right on release; Host A's snapshot keeps Host A's lockVersion and later Esc aborts with zero writes.
+  const snapStore = new Map<string, { value: unknown; version: number }>()
+  let injectHostBOnRelease = false
+  const snapHostAWrites: string[] = []
+  const hostBPostSnapRetro = JSON.stringify({
+    vscode: {
+      [vsSettings]: {
+        cursorStyle: { hadKey: true, original: 'line', applied: 'underline' },
+      },
+    },
+  })
+  const snapHostA = keyWorld(snapStore, {
+    onWrite: path => { snapHostAWrites.push(path) },
+    onRetroRelease: () => {
+      if (!injectHostBOnRelease) return
+      injectHostBOnRelease = false
+      snapStore.set('retroLock', { value: null, version: (snapStore.get('retroLock')?.version ?? 0) + 2 })
+      snapHostA.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(list.find(t => t.slug === 'command-prompt')!)))
+      snapHostA.written.set(vsSettings, JSON.stringify({ 'editor.fontSize': 14, 'terminal.integrated.cursorStyle': 'underline' }, null, 2))
+      snapHostA.written.set(retroStateFile, hostBPostSnapRetro)
+    },
+  })
+  snapHostA.state.set('current', fallback.slug)
+  snapHostA.state.set('outside', fallback.slug)
+  snapHostA.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  snapHostA.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback)))
+  snapHostA.written.set(`${HOME}/.config/Code/User`, '')
+  snapHostA.written.set(vsSettings, JSON.stringify({ 'editor.fontSize': 14, 'terminal.integrated.cursorStyle': 'line' }, null, 2))
+  await snapHostA.open()
+  await snapHostA.key('tab')
+  await snapHostA.key('tab')
+  snapHostA.state.set('highlight', 'linux-tty')
+  await snapHostA.key('down')
+  await snapHostA.timers[snapHostA.timers.length - 1]!()
+  await idle()
+  snapHostA.sealed.add(norm(vsSettings))
+  injectHostBOnRelease = true
+  await snapHostA.key('tab')
+  await snapHostA.key('tab')
+  await snapHostA.timers[snapHostA.timers.length - 1]!()
+  await idle()
+  snapHostA.sealed.delete(norm(vsSettings))
+  // Now Host B owns command-prompt + underline cursor. Unsealed Host A opens on fallback and presses Esc -> aborts cleanly with zero writes!
+  snapHostAWrites.length = 0
+  await snapHostA.open()
+  await snapHostA.key('escape')
+  await snapHostA.timers[snapHostA.timers.length - 1]!()
+  await idle()
+  expect(snapHostAWrites).toEqual([])
+  expect(slugOfLiveTheme(snapHostA.written.get(LIVE_FILE))).toBe('command-prompt')
+  expect(JSON.parse(snapHostA.written.get(vsSettings)!)['terminal.integrated.cursorStyle']).toBe('underline')
+  expect(snapHostA.written.get(retroStateFile)).toBe(hostBPostSnapRetro)
+
+  // 12) Error-path release race: journal read throws under lock and Host B runs right on error-path lock.release(); Host A's later Esc aborts with zero writes.
+  const errStore = new Map<string, { value: unknown; version: number }>()
+  let injectOnErrorRelease = false
+  const errHostAWrites: string[] = []
+  const errHostA = keyWorld(errStore, {
+    onWrite: path => { errHostAWrites.push(path) },
+    onRetroRelease: () => {
+      if (!injectOnErrorRelease) return
+      injectOnErrorRelease = false
+      errStore.set('retroLock', { value: null, version: (errStore.get('retroLock')?.version ?? 0) + 2 })
+      errHostA.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(list.find(t => t.slug === 'command-prompt')!)))
+      errHostA.written.set(vsSettings, JSON.stringify({ 'editor.fontSize': 14, 'terminal.integrated.cursorStyle': 'underline' }, null, 2))
+      errHostA.written.set(retroStateFile, hostBPostSnapRetro)
+    },
+  })
+  errHostA.state.set('current', fallback.slug)
+  errHostA.state.set('outside', fallback.slug)
+  errHostA.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  errHostA.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback)))
+  errHostA.written.set(`${HOME}/.config/Code/User`, '')
+  errHostA.written.set(vsSettings, JSON.stringify({ 'editor.fontSize': 14, 'terminal.integrated.cursorStyle': 'line' }, null, 2))
+  await errHostA.open()
+  await errHostA.key('tab')
+  await errHostA.key('tab')
+  errHostA.state.set('highlight', 'linux-tty')
+  await errHostA.key('down')
+  await errHostA.timers[errHostA.timers.length - 1]!()
+  await idle()
+  errHostA.readSealed.add(norm(retroStateFile))
+  injectOnErrorRelease = true
+  await errHostA.key('tab')
+  await errHostA.key('tab')
+  await errHostA.timers[errHostA.timers.length - 1]!()
+  await idle()
+  errHostA.readSealed.delete(norm(retroStateFile))
+  errHostAWrites.length = 0
+  await errHostA.open()
+  await errHostA.key('escape')
+  await errHostA.timers[errHostA.timers.length - 1]!()
+  await idle()
+  expect(errHostAWrites).toEqual([])
+  expect(slugOfLiveTheme(errHostA.written.get(LIVE_FILE))).toBe('command-prompt')
+  expect(JSON.parse(errHostA.written.get(vsSettings)!)['terminal.integrated.cursorStyle']).toBe('underline')
+  expect(errHostA.written.get(retroStateFile)).toBe(hostBPostSnapRetro)
+
+  // 13) Lock-acquisition failure race: after 3 failed retroLock reads, Host B completes command-prompt + underline before Host A's fallback snapshot; Host A's next Esc aborts with zero writes.
+  const acqStore = new Map<string, { value: unknown; version: number }>()
+  let failReadsLeft = 0
+  let injectHostBAfter3Fails = false
+  let trackReadsAfterFail = false
+  const acqHostAReadsAfterFail: string[] = []
+  const acqHostAWrites: string[] = []
+  const acqHostA = keyWorld(acqStore, {
+    onRead: path => {
+      if (trackReadsAfterFail) acqHostAReadsAfterFail.push(path)
+    },
+    onWrite: path => { acqHostAWrites.push(path) },
+    onStoreGet: async key => {
+      if (key === 'retroLock' && failReadsLeft > 0) {
+        failReadsLeft--
+        if (failReadsLeft === 0 && injectHostBAfter3Fails) {
+          injectHostBAfter3Fails = false
+          trackReadsAfterFail = true
+          // Store error threw on 3rd attempt; right after failure and before fallback snapshot, Host B acquires/releases lock and completes command-prompt.
+          void Promise.resolve().then(() => {
+            acqStore.set('retroLock', { value: null, version: (acqStore.get('retroLock')?.version ?? 0) + 2 })
+            acqHostA.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(list.find(t => t.slug === 'command-prompt')!)))
+            acqHostA.written.set(vsSettings, JSON.stringify({ 'editor.fontSize': 14, 'terminal.integrated.cursorStyle': 'underline' }, null, 2))
+            acqHostA.written.set(retroStateFile, hostBPostSnapRetro)
+          })
+        }
+        throw new Error('retroLock store unavailable')
+      }
+    },
+  })
+  acqHostA.store.set('windowsFont', { value: false, version: 1 })
+  acqHostA.state.set('current', fallback.slug)
+  acqHostA.state.set('outside', fallback.slug)
+  acqHostA.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  acqHostA.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback)))
+  acqHostA.written.set(`${HOME}/.config/Code/User`, '')
+  acqHostA.written.set(vsSettings, JSON.stringify({ 'editor.fontSize': 14, 'terminal.integrated.cursorStyle': 'line' }, null, 2))
+  await acqHostA.open()
+  await acqHostA.key('tab')
+  await acqHostA.key('tab')
+  acqHostA.state.set('highlight', 'linux-tty')
+  await acqHostA.key('down')
+  await acqHostA.timers[acqHostA.timers.length - 1]!()
+  await idle()
+  failReadsLeft = 3
+  injectHostBAfter3Fails = true
+  await acqHostA.key('tab')
+  await acqHostA.key('tab')
+  await acqHostA.timers[acqHostA.timers.length - 1]!()
+  await idle()
+  expect(acqHostAReadsAfterFail.filter(p => norm(p) === norm(retroStateFile))).toEqual([])
+  trackReadsAfterFail = false
+  acqHostAWrites.length = 0
+  await acqHostA.open()
+  await acqHostA.key('escape')
+  await acqHostA.timers[acqHostA.timers.length - 1]!()
+  await idle()
+  expect(acqHostAWrites).toEqual([])
+  expect(slugOfLiveTheme(acqHostA.written.get(LIVE_FILE))).toBe('command-prompt')
+  expect(JSON.parse(acqHostA.written.get(vsSettings)!)['terminal.integrated.cursorStyle']).toBe('underline')
+  expect(acqHostA.written.get(retroStateFile)).toBe(hostBPostSnapRetro)
+
+  // 14) Journal-only recovery scopes strictly to slots with restoring:true (and carries that scope across transient read-failure retries), leaving active non-restoring slots in sibling IDEs intact.
+  const cursorSettings = `${HOME}/.config/Cursor/User/settings.json`
+  const scopedKeys = keyWorld()
+  scopedKeys.state.set('current', fallback.slug)
+  scopedKeys.state.set('outside', fallback.slug)
+  scopedKeys.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  scopedKeys.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback)))
+  scopedKeys.written.set(`${HOME}/.config/Code/User`, '')
+  scopedKeys.written.set(vsSettings, JSON.stringify({ 'editor.fontSize': 14, 'terminal.integrated.cursorStyle': 'block' }, null, 2))
+  scopedKeys.written.set(`${HOME}/.config/Cursor/User`, '')
+  scopedKeys.written.set(cursorSettings, JSON.stringify({ 'editor.fontSize': 14, 'terminal.integrated.cursorStyle': 'underline' }, null, 2))
+  scopedKeys.written.set(retroStateFile, JSON.stringify({
+    vscode: {
+      [vsSettings]: { cursorStyle: { hadKey: true, original: 'line', applied: 'block', restoring: true } },
+      [cursorSettings]: { cursorStyle: { hadKey: true, original: 'line', applied: 'underline' } },
+    },
+  }))
+  scopedKeys.readSealed.add(norm(vsSettings))
+  await scopedKeys.open()
+  await scopedKeys.key('escape')
+  await scopedKeys.timers[scopedKeys.timers.length - 1]!()
+  await idle()
+  expect(scopedKeys.state.get('appliedFont')).toBe(false)
+  expect(JSON.parse(scopedKeys.written.get(vsSettings)!)['terminal.integrated.cursorStyle']).toBe('block')
+  expect(JSON.parse(scopedKeys.written.get(cursorSettings)!)['terminal.integrated.cursorStyle']).toBe('underline')
+
+  scopedKeys.readSealed.delete(norm(vsSettings))
+  await scopedKeys.open()
+  await scopedKeys.key('escape')
+  await scopedKeys.timers[scopedKeys.timers.length - 1]!()
+  await idle()
+  expect(scopedKeys.state.get('appliedFont')).toBe(false)
+  expect(JSON.parse(scopedKeys.written.get(vsSettings)!)['terminal.integrated.cursorStyle']).toBe('line')
+  expect(JSON.parse(scopedKeys.written.get(cursorSettings)!)['terminal.integrated.cursorStyle']).toBe('underline')
+  expect(JSON.parse(scopedKeys.written.get(retroStateFile)!)).toEqual({
+    vscode: {
+      [cursorSettings]: { cursorStyle: { hadKey: true, original: 'line', applied: 'underline' } },
+    },
+  })
+
+  // 15) Same-file mixed slots & stale WT defaultProfile: restores ONLY sub-slots with restoring:true across VS Code (preserving JSONC comments and active workbench theme), shared WT profiles (even when defaultProfile is stale and WT_PROFILE_GUID is absent), and Ghostty (preserving active theme, font, blink, and themes/themmey palette).
+  const mixedKeys = keyWorld()
+  const guid1 = '{11111111-1111-1111-1111-111111111111}'
+  const guid2 = '{0caa0dad-35be-5f56-a8ff-afceeeaa6101}'
+  mixedKeys.state.set('current', fallback.slug)
+  mixedKeys.state.set('outside', fallback.slug)
+  mixedKeys.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  mixedKeys.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback)))
+  mixedKeys.written.set(`${HOME}/.config/Code/User`, '')
+  mixedKeys.written.set(vsSettings, [
+    '{',
+    '  // keep active theme',
+    '  "workbench.colorTheme": "Catppuccin Mocha",',
+    '  "editor.fontSize": 14,',
+    '  "terminal.integrated.cursorStyle": "block",',
+    '  "terminal.integrated.cursorBlinking": false',
+    '}',
+    '',
+  ].join('\n'))
+  mixedKeys.written.set(WT, JSON.stringify({
+    defaultProfile: '{deleted-default-guid}',
+    theme: 'Themmey Command Prompt',
+    themes: [{ name: 'Themmey Command Prompt', tab: { background: '#0C0C0CFF' } }],
+    schemes: [{ name: 'Command Prompt' }],
+    profiles: {
+      list: [
+        { guid: guid1, colorScheme: 'Command Prompt', cursorShape: 'vintage', font: { face: 'Lucida Console', size: 10 } },
+        { guid: guid2, colorScheme: 'Command Prompt', cursorShape: 'underline', font: { face: 'JetBrains Mono', size: 10 } },
+      ],
+    },
+  }, null, 4))
+  mixedKeys.written.set(retroStateFile, JSON.stringify({
+    vscode: {
+      [vsSettings]: {
+        cursorStyle: { hadKey: true, original: 'line', applied: 'block', restoring: true },
+        cursorBlinking: { hadKey: true, original: true, applied: false },
+      },
+    },
+    wt: {
+      [WT]: {
+        theme: { hadKey: true, original: 'dark', applied: 'Themmey Command Prompt' },
+        profiles: {
+          [guid1]: {
+            cursorShape: { hadKey: true, original: 'bar', applied: 'vintage', restoring: true },
+            fontFace: { hadKey: true, original: 'JetBrains Mono', applied: 'Lucida Console' },
+          },
+          [guid2]: {
+            cursorShape: { hadKey: true, original: 'bar', applied: 'underline' },
+          },
+        },
+      },
+    },
+  }))
+  await mixedKeys.open()
+  await mixedKeys.key('escape')
+  await mixedKeys.timers[mixedKeys.timers.length - 1]!()
+  await idle()
+  expect(mixedKeys.state.get('appliedFont')).toBe(false)
+  const mixedVsText = mixedKeys.written.get(vsSettings)!
+  expect(mixedVsText).toContain('// keep active theme')
+  const mixedVs = parseJsonc(mixedVsText)
+  expect(mixedVs['workbench.colorTheme']).toBe('Catppuccin Mocha')
+  expect(mixedVs['workbench.colorCustomizations']).toBeUndefined()
+  expect(mixedVs['editor.tokenColorCustomizations']).toBeUndefined()
+  expect(mixedVs['terminal.integrated.cursorStyle']).toBe('line')
+  expect(mixedVs['terminal.integrated.cursorBlinking']).toBe(false)
+  const mixedWt = JSON.parse(mixedKeys.written.get(WT)!)
+  expect(mixedWt.defaultProfile).toBe('{deleted-default-guid}')
+  expect(mixedWt.theme).toBe('Themmey Command Prompt')
+  expect(mixedWt.themes).toHaveLength(1)
+  expect(mixedWt.profiles.list[0].cursorShape).toBe('bar')
+  expect(mixedWt.profiles.list[0].font.face).toBe('Lucida Console')
+  expect(mixedWt.profiles.list[1].cursorShape).toBe('underline')
+  expect(JSON.parse(mixedKeys.written.get(retroStateFile)!)).toEqual({
+    vscode: {
+      [vsSettings]: {
+        cursorBlinking: { hadKey: true, original: true, applied: false },
+      },
+    },
+    wt: {
+      [WT]: {
+        theme: { hadKey: true, original: 'dark', applied: 'Themmey Command Prompt' },
+        profiles: {
+          [guid1]: {
+            fontFace: { hadKey: true, original: 'JetBrains Mono', applied: 'Lucida Console' },
+          },
+          [guid2]: {
+            cursorShape: { hadKey: true, original: 'bar', applied: 'underline' },
+          },
+        },
+      },
+    },
+  })
+
+  // Ghostty POSIX mixed cursor-only recovery: preserves mixed line endings, trailing whitespace, active theme line, palette file (even with expired retroLock inflight on palette), font-family, and active cursor-style-blink.
+  const ghStore = new Map<string, { value: unknown; version: number }>([
+    ['retroLock', {
+      version: 1,
+      value: {
+        owner: 'expired-session',
+        at: 0,
+        inflights: {
+          stalePalette: {
+            id: 'stalePalette',
+            path: `${HOME}/.config/ghostty/themes/themmey`,
+            text: '# keep custom ghostty palette\n',
+            hadBaseline: true,
+            baselineText: '# old palette baseline\n',
+            absentText: '',
+          },
+        },
+      },
+    }],
+  ])
+  const ghKeys = keyWorld(ghStore, undefined, { HOME })
+  const ghosttyDir = `${HOME}/.config/ghostty`
+  const ghosttyCfg = `${ghosttyDir}/config`
+  const ghosttyPalette = `${ghosttyDir}/themes/themmey`
+  ghKeys.state.set('current', fallback.slug)
+  ghKeys.state.set('outside', fallback.slug)
+  ghKeys.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  ghKeys.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback)))
+  ghKeys.written.set(ghosttyCfg, 'theme = my-ghostty\nfont-family = "JetBrains Mono"\r\ncursor-style = block\r\ncursor-style-blink = false  \r\n')
+  ghKeys.written.set(ghosttyPalette, '# keep custom ghostty palette\n')
+  ghKeys.written.set(retroStateFile, JSON.stringify({
+    ghostty: {
+      [ghosttyCfg]: {
+        fontFamily: { hadKey: true, original: 'Fira Code', applied: 'JetBrains Mono' },
+        cursorStyle: { hadKey: true, original: 'bar', applied: 'block', restoring: true },
+        cursorStyleBlink: { hadKey: true, original: true, applied: false },
+      },
+    },
+  }))
+  await ghKeys.open()
+  await ghKeys.key('escape')
+  await ghKeys.timers[ghKeys.timers.length - 1]!()
+  await idle()
+  expect(ghKeys.written.get(ghosttyPalette)).toBe('# keep custom ghostty palette\n')
+  expect(ghKeys.written.get(ghosttyCfg)).toBe('theme = my-ghostty\nfont-family = "JetBrains Mono"\r\ncursor-style = bar\r\ncursor-style-blink = false  \r\n')
+  expect(JSON.parse(ghKeys.written.get(retroStateFile)!)).toEqual({
+    ghostty: {
+      [ghosttyCfg]: {
+        fontFamily: { hadKey: true, original: 'Fira Code', applied: 'JetBrains Mono' },
+        cursorStyleBlink: { hadKey: true, original: true, applied: false },
+      },
+    },
+  })
+
+  // Inline JSONC comment on removed key + concurrent deletion during recovery never recreates deleted configs.
+  const inlineKeys = keyWorld()
+  inlineKeys.state.set('current', fallback.slug)
+  inlineKeys.state.set('outside', fallback.slug)
+  inlineKeys.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  inlineKeys.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback)))
+  inlineKeys.written.set(`${HOME}/.config/Code/User`, '')
+  inlineKeys.written.set(vsSettings, '{"workbench.colorTheme":"Catppuccin Mocha","terminal.integrated.cursorStyle":"https://example.com//not-a-comment","terminal.integrated.cursorStyle" /* keep inline */: "block"}')
+  inlineKeys.written.set(retroStateFile, JSON.stringify({
+    vscode: {
+      [vsSettings]: {
+        cursorStyle: { hadKey: false, applied: 'block', restoring: true },
+      },
+    },
+  }))
+  await inlineKeys.open()
+  await inlineKeys.key('escape')
+  await inlineKeys.timers[inlineKeys.timers.length - 1]!()
+  await idle()
+  const inlineVsText = inlineKeys.written.get(vsSettings)!
+  expect(inlineVsText).toContain('/* keep inline */')
+  expect(parseJsonc(inlineVsText)).toEqual({ 'workbench.colorTheme': 'Catppuccin Mocha' })
+  expect(JSON.parse(inlineKeys.written.get(retroStateFile)!)).toEqual({})
+
+  let delWorld!: ReturnType<typeof keyWorld>
+  delWorld = keyWorld(undefined, {
+    onWrite: p => {
+      if (p.includes('/backups/settings/vscode/')) delWorld.written.delete(vsSettings)
+      if (p.includes('/backups/settings/ghostty/')) delWorld.written.delete(ghosttyCfg)
+    },
+  }, { HOME })
+  delWorld.state.set('current', fallback.slug)
+  delWorld.state.set('outside', fallback.slug)
+  delWorld.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  delWorld.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback)))
+  delWorld.written.set(`${HOME}/.config/Code/User`, '')
+  delWorld.written.set(vsSettings, JSON.stringify({ 'workbench.colorTheme': 'user', 'terminal.integrated.cursorStyle': 'block' }))
+  delWorld.written.set(ghosttyCfg, 'theme = user\ncursor-style = block\n')
+  delWorld.written.set(retroStateFile, JSON.stringify({
+    vscode: { [vsSettings]: { cursorStyle: { hadKey: true, original: 'line', applied: 'block', restoring: true } } },
+    ghostty: { [ghosttyCfg]: { cursorStyle: { hadKey: true, original: 'bar', applied: 'block', restoring: true } } },
+  }))
+  await delWorld.open()
+  await delWorld.key('escape')
+  await delWorld.timers[delWorld.timers.length - 1]!()
+  await idle()
+  expect(delWorld.written.has(vsSettings)).toBe(false)
+  expect(delWorld.written.has(ghosttyCfg)).toBe(false)
+  expect(JSON.parse(delWorld.written.get(retroStateFile)!)).toEqual({})
+
+  // Expired '{}' journal clobber in retroLock is healed via lock-resolved baseline on Esc, and deletion during protected-read repair never recreates deleted config.
+  const healedJournal = JSON.stringify({
+    vscode: { [vsSettings]: { cursorStyle: { hadKey: true, original: 'line', applied: 'block', restoring: true } } },
+  })
+  const lockHealStore = new Map<string, { value: unknown; version: number }>([
+    ['retroLock', {
+      version: 1,
+      value: {
+        owner: 'expired-writer',
+        at: 0,
+        inflights: {
+          clobberRetro: {
+            id: 'clobberRetro',
+            path: retroStateFile,
+            text: '{}',
+            hadBaseline: true,
+            baselineText: healedJournal,
+            absentText: '{}\n',
+          },
+          staleVs: {
+            id: 'staleVs',
+            path: vsSettings,
+            text: '{"workbench.colorTheme":"stale","terminal.integrated.cursorStyle":"block"}',
+            hadBaseline: true,
+            baselineText: '{"workbench.colorTheme":"user","terminal.integrated.cursorStyle":"block"}',
+          },
+        },
+      },
+    }],
+  ])
+  const healKeys = keyWorld(lockHealStore, undefined, { HOME })
+  healKeys.state.set('current', fallback.slug)
+  healKeys.state.set('outside', fallback.slug)
+  healKeys.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  healKeys.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback)))
+  healKeys.written.set(`${HOME}/.config/Code/User`, '')
+  healKeys.written.set(vsSettings, '{"workbench.colorTheme":"stale","terminal.integrated.cursorStyle":"block"}')
+  healKeys.written.set(retroStateFile, '{}')
+  await healKeys.open()
+  await healKeys.key('escape')
+  await healKeys.timers[healKeys.timers.length - 1]!()
+  await idle()
+  expect(JSON.parse(healKeys.written.get(vsSettings)!)).toEqual({ 'workbench.colorTheme': 'user', 'terminal.integrated.cursorStyle': 'line' })
+  expect(JSON.parse(healKeys.written.get(retroStateFile)!)).toEqual({})
+
+  const repairDelStore = new Map<string, { value: unknown; version: number }>([
+    ['retroLock', {
+      version: 1,
+      value: {
+        owner: null,
+        at: 0,
+        evictedByPath: {
+          [vsSettings]: {
+            writers: { staleW: '{"workbench.colorTheme":"stale","terminal.integrated.cursorStyle":"block"}' },
+            latestText: '{"workbench.colorTheme":"user","terminal.integrated.cursorStyle":"block"}',
+            hadLatest: true,
+          },
+        },
+      },
+    }],
+  ])
+  let vsReadSeen = false
+  let repairDelWorld!: ReturnType<typeof keyWorld>
+  repairDelWorld = keyWorld(repairDelStore, {
+    onRead: p => {
+      if (p === vsSettings) vsReadSeen = true
+    },
+    onStoreGet: async k => {
+      if (k === 'retroLock' && vsReadSeen) {
+        vsReadSeen = false
+        repairDelWorld.written.delete(vsSettings)
+      }
+    },
+  }, { HOME })
+  repairDelWorld.state.set('current', fallback.slug)
+  repairDelWorld.state.set('outside', fallback.slug)
+  repairDelWorld.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  repairDelWorld.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback)))
+  repairDelWorld.written.set(`${HOME}/.config/Code/User`, '')
+  repairDelWorld.written.set(vsSettings, '{"workbench.colorTheme":"stale","terminal.integrated.cursorStyle":"block"}')
+  repairDelWorld.written.set(retroStateFile, healedJournal)
+  await repairDelWorld.open()
+  await repairDelWorld.key('escape')
+  await repairDelWorld.timers[repairDelWorld.timers.length - 1]!()
+  await idle()
+  expect(repairDelWorld.written.has(vsSettings)).toBe(false)
+
+  // Deleted journal with expired inflight baseline recovers cursor cleanly on Esc.
+  const delJournalStore = new Map<string, { value: unknown; version: number }>([
+    ['retroLock', {
+      version: 1,
+      value: {
+        owner: 'expired-del',
+        at: 0,
+        inflights: {
+          delRetro: {
+            id: 'delRetro',
+            path: retroStateFile,
+            text: '{}',
+            hadBaseline: true,
+            baselineText: healedJournal,
+            absentText: '{}\n',
+          },
+        },
+      },
+    }],
+  ])
+  const delJournalKeys = keyWorld(delJournalStore, undefined, { HOME })
+  delJournalKeys.state.set('current', fallback.slug)
+  delJournalKeys.state.set('outside', fallback.slug)
+  delJournalKeys.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  delJournalKeys.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback)))
+  delJournalKeys.written.set(`${HOME}/.config/Code/User`, '')
+  delJournalKeys.written.set(vsSettings, '{"workbench.colorTheme":"user","terminal.integrated.cursorStyle":"block"}')
+  await delJournalKeys.open()
+  await delJournalKeys.key('escape')
+  await delJournalKeys.timers[delJournalKeys.timers.length - 1]!()
+  await idle()
+  expect(JSON.parse(delJournalKeys.written.get(vsSettings)!)).toEqual({ 'workbench.colorTheme': 'user', 'terminal.integrated.cursorStyle': 'line' })
+  expect(JSON.parse(delJournalKeys.written.get(retroStateFile)!)).toEqual({})
+
+  // Lease-loss heal when app config is deleted after evicted write carries onlyIfExists and never recreates the deleted config.
+  const leaseDelStore = new Map<string, { value: unknown; version: number }>()
+  let leaseEvictArmed = true
+  let leaseEvicted = false
+  let sawHealRead = false
+  let leaseDelWorld!: ReturnType<typeof keyWorld>
+  leaseDelWorld = keyWorld(leaseDelStore, {
+    onWrite: p => {
+      if (p !== vsSettings || !leaseEvictArmed) return
+      leaseEvictArmed = false
+      leaseEvicted = true
+      const cur = leaseDelStore.get('retroLock')!
+      const curVal = cur.value as {
+        inflights?: Record<string, { id: string; path: string; text: string; baselineText?: string; hadBaseline?: boolean }>
+      }
+      const inf = Object.values(curVal.inflights ?? {}).find(x => x.path === vsSettings)!
+      leaseDelStore.set('retroLock', {
+        version: cur.version + 1,
+        value: {
+          owner: null,
+          at: 0,
+          evictedByPath: {
+            [vsSettings]: {
+              writers: { [inf.id]: inf.text },
+              latestText: inf.baselineText,
+              hadLatest: inf.hadBaseline,
+            },
+          },
+        },
+      })
+    },
+    onRead: p => {
+      if (leaseEvicted && p === vsSettings) {
+        leaseEvicted = false
+        sawHealRead = true
+      }
+    },
+    onStoreGet: async k => {
+      if (k === 'retroLock' && sawHealRead) {
+        sawHealRead = false
+        leaseDelWorld.written.delete(vsSettings)
+      }
+    },
+  }, { HOME })
+  leaseDelWorld.state.set('current', fallback.slug)
+  leaseDelWorld.state.set('outside', fallback.slug)
+  leaseDelWorld.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  leaseDelWorld.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback)))
+  leaseDelWorld.written.set(`${HOME}/.config/Code/User`, '')
+  leaseDelWorld.written.set(vsSettings, '{"workbench.colorTheme":"user","terminal.integrated.cursorStyle":"block"}')
+  leaseDelWorld.written.set(retroStateFile, healedJournal)
+  await leaseDelWorld.open()
+  await leaseDelWorld.key('escape')
+  await leaseDelWorld.timers[leaseDelWorld.timers.length - 1]!()
+  await idle()
+  expect(leaseDelWorld.written.has(vsSettings)).toBe(false)
+  const finalLeaseLock = leaseDelStore.get('retroLock')?.value as { evictedByPath?: Record<string, unknown> } | null
+  expect(finalLeaseLock?.evictedByPath?.[vsSettings]).toBeUndefined()
+
+  // Deletion AFTER stat/exists check and right before conditional fs.write (during lease-loss repairWrite) triggers ifVersion miss and never recreates the deleted file.
+  const statDelStore = new Map<string, { value: unknown; version: number }>()
+  let statEvictArmed = true
+  let statHealArmed = false
+  let statDelWorld!: ReturnType<typeof keyWorld>
+  statDelWorld = keyWorld(statDelStore, {
+    onWrite: p => {
+      if (p !== vsSettings || !statEvictArmed) return
+      statEvictArmed = false
+      statHealArmed = true
+      const cur = statDelStore.get('retroLock')!
+      const curVal = cur.value as {
+        inflights?: Record<string, { id: string; path: string; text: string; baselineText?: string; hadBaseline?: boolean }>
+      }
+      const inf = Object.values(curVal.inflights ?? {}).find(x => x.path === vsSettings)!
+      statDelStore.set('retroLock', {
+        version: cur.version + 1,
+        value: {
+          owner: null,
+          at: 0,
+          evictedByPath: {
+            [vsSettings]: {
+              writers: { [inf.id]: inf.text },
+              latestText: inf.baselineText,
+              hadLatest: inf.hadBaseline,
+            },
+          },
+        },
+      })
+    },
+    onStat: p => {
+      if (statHealArmed && p === vsSettings) {
+        statHealArmed = false
+        statDelWorld.written.delete(vsSettings)
+      }
+    },
+  }, { HOME })
+  statDelWorld.state.set('current', fallback.slug)
+  statDelWorld.state.set('outside', fallback.slug)
+  statDelWorld.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  statDelWorld.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback)))
+  statDelWorld.written.set(`${HOME}/.config/Code/User`, '')
+  statDelWorld.written.set(vsSettings, '{"workbench.colorTheme":"user","terminal.integrated.cursorStyle":"block"}')
+  statDelWorld.written.set(retroStateFile, healedJournal)
+  await statDelWorld.open()
+  await statDelWorld.key('escape')
+  await statDelWorld.timers[statDelWorld.timers.length - 1]!()
+  await idle()
+  expect(statDelWorld.written.has(vsSettings)).toBe(false)
+  const finalStatLock = statDelStore.get('retroLock')?.value as { evictedByPath?: Record<string, unknown> } | null
+  expect(finalStatLock?.evictedByPath?.[vsSettings]).toBeUndefined()
+
+  // Non-ENOENT stat error (e.g. EIO) fails closed instead of falling back to an unconditional write, and preserves restoring:true for retry.
+  let throwStatEio = true
+  let eioWorld!: ReturnType<typeof keyWorld>
+  eioWorld = keyWorld(undefined, {
+    onStat: p => {
+      if (throwStatEio && p === vsSettings) {
+        throwStatEio = false
+        eioWorld.written.delete(vsSettings)
+        throw new Error('EIO: stat failed')
+      }
+    },
+  }, { HOME })
+  eioWorld.state.set('current', fallback.slug)
+  eioWorld.state.set('outside', fallback.slug)
+  eioWorld.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  eioWorld.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback)))
+  eioWorld.written.set(`${HOME}/.config/Code/User`, '')
+  eioWorld.written.set(vsSettings, '{"workbench.colorTheme":"user","terminal.integrated.cursorStyle":"block"}')
+  eioWorld.written.set(retroStateFile, healedJournal)
+  await eioWorld.open()
+  await eioWorld.key('escape')
+  await eioWorld.timers[eioWorld.timers.length - 1]!()
+  await idle()
+  expect(eioWorld.written.has(vsSettings)).toBe(false)
+  expect(JSON.parse(eioWorld.written.get(retroStateFile)!)).toEqual(JSON.parse(healedJournal))
+
+  // Concurrent edit between stat and conditional fs.write bumps version (isSet:false while file still exists) -> preserves restoring:true and retries cleanly on next Esc.
+  let conflictOnce = true
+  let conflictWorld!: ReturnType<typeof keyWorld>
+  conflictWorld = keyWorld(undefined, {
+    onStat: p => {
+      if (conflictOnce && p === vsSettings) {
+        conflictOnce = false
+        conflictWorld.written.set(vsSettings, '{"workbench.colorTheme":"Concurrent Edit","terminal.integrated.cursorStyle":"block"}')
+        conflictWorld.fileVersions.set(vsSettings, (conflictWorld.fileVersions.get(vsSettings) ?? 1) + 1)
+      }
+    },
+  }, { HOME })
+  conflictWorld.state.set('current', fallback.slug)
+  conflictWorld.state.set('outside', fallback.slug)
+  conflictWorld.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  conflictWorld.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback)))
+  conflictWorld.written.set(`${HOME}/.config/Code/User`, '')
+  conflictWorld.written.set(vsSettings, '{"workbench.colorTheme":"user","terminal.integrated.cursorStyle":"block"}')
+  conflictWorld.written.set(retroStateFile, healedJournal)
+  await conflictWorld.open()
+  await conflictWorld.key('escape')
+  await conflictWorld.timers[conflictWorld.timers.length - 1]!()
+  await idle()
+  expect(JSON.parse(conflictWorld.written.get(retroStateFile)!)).toEqual(JSON.parse(healedJournal))
+  await conflictWorld.open()
+  await conflictWorld.key('escape')
+  await conflictWorld.timers[conflictWorld.timers.length - 1]!()
+  await idle()
+  expect(JSON.parse(conflictWorld.written.get(vsSettings)!)).toEqual({
+    'workbench.colorTheme': 'Concurrent Edit',
+    'terminal.integrated.cursorStyle': 'line',
+  })
+  expect(JSON.parse(conflictWorld.written.get(retroStateFile)!)).toEqual({})
+
+  // TypeError('stat provider failed') on an existing stat method fails closed (never falls back to unconditional write).
+  let throwStatTypeErr = true
+  let typeErrWorld!: ReturnType<typeof keyWorld>
+  typeErrWorld = keyWorld(undefined, {
+    onStat: p => {
+      if (throwStatTypeErr && p === vsSettings) {
+        throwStatTypeErr = false
+        typeErrWorld.written.delete(vsSettings)
+        throw new TypeError('stat provider failed')
+      }
+    },
+  }, { HOME })
+  typeErrWorld.state.set('current', fallback.slug)
+  typeErrWorld.state.set('outside', fallback.slug)
+  typeErrWorld.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  typeErrWorld.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback)))
+  typeErrWorld.written.set(`${HOME}/.config/Code/User`, '')
+  typeErrWorld.written.set(vsSettings, '{"workbench.colorTheme":"user","terminal.integrated.cursorStyle":"block"}')
+  typeErrWorld.written.set(retroStateFile, healedJournal)
+  await typeErrWorld.open()
+  await typeErrWorld.key('escape')
+  await typeErrWorld.timers[typeErrWorld.timers.length - 1]!()
+  await idle()
+  expect(typeErrWorld.written.has(vsSettings)).toBe(false)
+  expect(JSON.parse(typeErrWorld.written.get(retroStateFile)!)).toEqual(JSON.parse(healedJournal))
+
+  // Edit during backup (after readAppConfig captured baselineVersion and before fencedWrite): version conflict preserves concurrent edit + restoring:true and retries cleanly on next Esc.
+  let backupEditOnce = true
+  let backupEditWorld!: ReturnType<typeof keyWorld>
+  backupEditWorld = keyWorld(undefined, {
+    onWrite: p => {
+      if (backupEditOnce && p.includes('/backups/settings/vscode/')) {
+        backupEditOnce = false
+        backupEditWorld.written.set(vsSettings, '{"workbench.colorTheme":"Edit During Backup","terminal.integrated.cursorStyle":"block"}')
+        backupEditWorld.fileVersions.set(vsSettings, (backupEditWorld.fileVersions.get(vsSettings) ?? 1) + 1)
+      }
+    },
+  }, { HOME })
+  backupEditWorld.state.set('current', fallback.slug)
+  backupEditWorld.state.set('outside', fallback.slug)
+  backupEditWorld.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  backupEditWorld.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback)))
+  backupEditWorld.written.set(`${HOME}/.config/Code/User`, '')
+  backupEditWorld.written.set(vsSettings, '{"workbench.colorTheme":"user","terminal.integrated.cursorStyle":"block"}')
+  backupEditWorld.written.set(retroStateFile, healedJournal)
+  await backupEditWorld.open()
+  await backupEditWorld.key('escape')
+  await backupEditWorld.timers[backupEditWorld.timers.length - 1]!()
+  await idle()
+  expect(JSON.parse(backupEditWorld.written.get(vsSettings)!)).toEqual({
+    'workbench.colorTheme': 'Edit During Backup',
+    'terminal.integrated.cursorStyle': 'block',
+  })
+  expect(JSON.parse(backupEditWorld.written.get(retroStateFile)!)).toEqual(JSON.parse(healedJournal))
+  await backupEditWorld.open()
+  await backupEditWorld.key('escape')
+  await backupEditWorld.timers[backupEditWorld.timers.length - 1]!()
+  await idle()
+  expect(JSON.parse(backupEditWorld.written.get(vsSettings)!)).toEqual({
+    'workbench.colorTheme': 'Edit During Backup',
+    'terminal.integrated.cursorStyle': 'line',
+  })
+  expect(JSON.parse(backupEditWorld.written.get(retroStateFile)!)).toEqual({})
+
+  // Transient stat error during lease-loss heal propagates instead of falling back to second stat, preserving concurrent edits and healedJournal.
+  const healErrStore = new Map<string, { value: unknown; version: number }>()
+  let healErrEvictArmed = true
+  let healStatErrArmed = false
+  let healStatEioFired = false
+  let postEioVsReads = 0
+  let healErrWorld!: ReturnType<typeof keyWorld>
+  healErrWorld = keyWorld(healErrStore, {
+    onRead: p => {
+      if (healStatEioFired && p === vsSettings) postEioVsReads++
+    },
+    onWrite: p => {
+      if (p !== vsSettings || !healErrEvictArmed) return
+      healErrEvictArmed = false
+      healStatErrArmed = true
+      const cur = healErrStore.get('retroLock')!
+      const curVal = cur.value as {
+        inflights?: Record<string, { id: string; path: string; text: string; baselineText?: string; hadBaseline?: boolean }>
+      }
+      const inf = Object.values(curVal.inflights ?? {}).find(x => x.path === vsSettings)!
+      healErrStore.set('retroLock', {
+        version: cur.version + 1,
+        value: {
+          owner: null,
+          at: 0,
+          evictedByPath: {
+            [vsSettings]: {
+              writers: { [inf.id]: inf.text },
+              latestText: inf.baselineText,
+              hadLatest: inf.hadBaseline,
+            },
+          },
+        },
+      })
+    },
+    onStat: p => {
+      if (healStatErrArmed && p === vsSettings) {
+        healStatErrArmed = false
+        healStatEioFired = true
+        healErrWorld.written.set(vsSettings, '{"workbench.colorTheme":"Concurrent During Heal","terminal.integrated.cursorStyle":"block"}')
+        healErrWorld.fileVersions.set(vsSettings, (healErrWorld.fileVersions.get(vsSettings) ?? 1) + 1)
+        throw new Error('EIO: transient heal stat failure')
+      }
+    },
+  }, { HOME })
+  healErrWorld.state.set('current', fallback.slug)
+  healErrWorld.state.set('outside', fallback.slug)
+  healErrWorld.written.set(`${HOME}/.claude/settings.json`, JSON.stringify({ theme: LIVE }))
+  healErrWorld.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback)))
+  healErrWorld.written.set(`${HOME}/.config/Code/User`, '')
+  healErrWorld.written.set(vsSettings, '{"workbench.colorTheme":"user","terminal.integrated.cursorStyle":"block"}')
+  healErrWorld.written.set(retroStateFile, healedJournal)
+  await healErrWorld.open()
+  await healErrWorld.key('escape')
+  await healErrWorld.timers[healErrWorld.timers.length - 1]!()
+  await idle()
+  expect(healStatEioFired).toBe(true)
+  expect(postEioVsReads).toBe(0)
+  expect(JSON.parse(healErrWorld.written.get(vsSettings)!)).toEqual({
+    'workbench.colorTheme': 'Concurrent During Heal',
+    'terminal.integrated.cursorStyle': 'block',
+  })
+  expect(JSON.parse(healErrWorld.written.get(retroStateFile)!)).toEqual(JSON.parse(healedJournal))
+})
+
+test('Linux fontDirs probes discover DejaVu, Ubuntu Mono, and Terminus directly without fc-list', async ($, on) => {
+  const home = '/home/linus-direct'
+  const xdgConfig = `${home}/.config`
+  const vsSettings = `${xdgConfig}/Code/User/settings.json`
+  const installedFiles = new Set([
+    '/usr/share/fonts/truetype/ubuntu/UbuntuMono-R.ttf',
+    '/usr/share/fonts/truetype/terminus/TerminusTTF.ttf',
+    '/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf',
+  ])
+  const { files } = world(
+    on,
+    { HOME: home, XDG_CONFIG_HOME: xdgConfig },
+    p => installedFiles.has(p.replace(/\\/g, '/').replace(/^[A-Za-z]:/, '')),
+    undefined,
+    false,
+  )
+  files.set(`${home}/.claude/settings.json`, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  files.set(vsSettings, '{}')
+  await $.session.start(posixStart(home))
+
+  await $.command.run({ ...RUN, args: 'ubuntu-human --font' })
+  expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBe('Ubuntu Mono')
+
+  await $.command.run({ ...RUN, args: 'linux-tty --font' })
+  expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBe('Terminus (TTF)')
+
+  await $.command.run({ ...RUN, args: 'cde --font' })
+  expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBe('DejaVu Sans Mono')
+})
+
+function mockFontInstallerWorld(
+  on: On,
+  opts: {
+    installedFiles?: Set<string>
+    preExistingHkcu?: Set<string>
+    onProcess?: (argv: readonly string[]) => void
+    onStoreGet?: (key: string) => Promise<void> | void
+    trackOrdering?: boolean
+  } = {},
+) {
+  invalidateFontInventoryCache()
+  const installedFiles = opts.installedFiles ?? new Set<string>()
+  const preExistingHkcu = opts.preExistingHkcu ?? new Set<string>()
+  const createdHkcu = new Set<string>()
+  const lockDirs = new Set<string>()
+  const events: string[] = []
+  const storeMap = new Map<string, { value: unknown; version: number }>()
+
+  if (opts.trackOrdering || opts.onStoreGet) {
+    on('store.get', async (_$, e) => {
+      await opts.onStoreGet?.(e.key)
+      const held = storeMap.get(e.key)
+      return e.isVersioned ? { value: held?.value, version: held?.version ?? 0 } : { value: held?.value }
+    })
+    on('store.set', async (_$, e) => {
+      const cur = storeMap.get(e.key)
+      const ver = cur?.version ?? 0
+      if (e.ifVersion !== undefined && e.ifVersion !== ver) {
+        return { value: { isSet: false, version: ver } }
+      }
+      if (e.key === 'retroLock' && e.value && typeof e.value === 'object' && 'owner' in e.value && (e.value as { owner?: unknown }).owner) {
+        events.push('retroLock:acquire')
+      }
+      storeMap.set(e.key, { value: e.value, version: ver + 1 })
+      return { value: { isSet: true, version: ver + 1 } }
+    })
+  }
+
+  const { files, log, sealed } = world(
+    on,
+    { APPDATA: 'C:/roaming', LOCALAPPDATA: 'C:/local', SystemRoot: 'C:/Windows' },
+    p => installedFiles.has(norm(p)),
+    p => {
+      const np = p.replace(/\\/g, '/')
+      if (np.includes('/docs/fonts/')) {
+        return `TTF_BYTES:${np.split('/').pop()}`
+      }
+      return undefined
+    },
+    true,
+    Boolean(opts.trackOrdering || opts.onStoreGet),
+  )
+
+  if (opts.trackOrdering) {
+    log.onAsk = header => {
+      events.push(`ask:${header}`)
+    }
+  }
+
+  on('process.run', async (_$, e) => {
+    const argv = e.argv
+    opts.onProcess?.(argv)
+    if (argv[0] === 'cmd' && argv[1] === '/c' && argv[2] === 'mkdir') {
+      const d = norm(argv[3]!)
+      if (lockDirs.has(d)) return { value: { exitCode: 1, stdout: '', stderr: 'A subdirectory or file already exists.', isStdoutTruncated: false, isStderrTruncated: false } }
+      lockDirs.add(d)
+      return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    if (argv[0] === 'cmd' && argv[1] === '/c' && argv[2] === 'rmdir') {
+      lockDirs.delete(norm(argv[3]!))
+      return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    if (argv[0] === 'powershell') {
+      const b64 = argv[argv.length - 1]!
+      const req = JSON.parse(atob(b64)) as {
+        action: string
+        registryName?: string
+        existingOwnedRegistry?: boolean
+        ownedRegistry?: boolean
+        skipAddFontResource?: boolean
+        loadedCount?: number
+      }
+      const regName = String(req.registryName ?? '')
+      if (req.action === 'install') {
+        let ownedRegistry = Boolean(req.existingOwnedRegistry)
+        if (!preExistingHkcu.has(regName) && !createdHkcu.has(regName)) {
+          createdHkcu.add(regName)
+          ownedRegistry = true
+        }
+        return {
+          value: {
+            exitCode: 0,
+            stdout: JSON.stringify({ ok: true, ownedRegistry, added: req.skipAddFontResource ? 0 : 1 }),
+            stderr: '',
+            isStdoutTruncated: false,
+            isStderrTruncated: false,
+          },
+        }
+      }
+      if (req.action === 'uninstall') {
+        if (req.ownedRegistry) createdHkcu.delete(regName)
+        return {
+          value: {
+            exitCode: 0,
+            stdout: JSON.stringify({ ok: true, remainingLoadedCount: 0, regRemoved: true }),
+            stderr: '',
+            isStdoutTruncated: false,
+            isStderrTruncated: false,
+          },
+        }
+      }
+    }
+    return { value: { exitCode: 1, stdout: '', stderr: 'unmocked', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+
+  return { files, log, sealed, installedFiles, preExistingHkcu, createdHkcu, events }
+}
+
+test('OS picker preview renders Missing font badge, shrinks visibleRows by 1, and triggers zero prompts on navigation', async ($, on) => {
+  const installedFiles = new Set<string>([
+    norm('C:/local/Microsoft/Windows/Fonts/BigBlueTermPlusNerdFontMono-Regular.ttf'),
+  ])
+  const { files, log } = mockFontInstallerWorld(on, { installedFiles })
+  const clock = mock.clock(on)
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  files.set(WT, JSON.stringify({
+    theme: 'dark',
+    schemes: [{ name: scheme(fallback) }],
+    profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback), font: { face: 'JetBrains Mono', size: 10 } }] },
+  }))
+  await $.session.start(START)
+
+  await $.command.run({ ...RUN, args: '' })
+  const ui = await mount($, 30)
+  await ui.press({ key: 'tab-os' })
+  await clock.advance(TRY_ON_MS)
+  await drained()
+
+  // Scroll through OS themes on terminal surface: badge renders, visible card count shrinks by 1, zero prompts.
+  expect(await ui.find({ type: 'Text', text: 'Missing font: Cascadia Mono' })).toBeDefined()
+  await $.ui.scroll({ ...pane, offset: 1, by: 1, bodyRows: 30, contentRows: 40, pointer: { column: 4, row: 8 }, origin: person })
+  await clock.advance(TRY_ON_MS)
+  await drained()
+  expect(await ui.find({ type: 'Text', text: 'Missing font: Liberation Mono' })).toBeDefined()
+  expect(log.asked).toEqual([])
+  const cardsWithBadge = (await ui.findAll({ type: 'Button' })).filter(b => String(b.props.key ?? '').startsWith('card-'))
+  await ui.press({ key: 'font' })
+  expect(await ui.find({ type: 'Text', text: 'Missing font: Liberation Mono' })).toBeUndefined()
+  const cardsWithoutBadge = (await ui.findAll({ type: 'Button' })).filter(b => String(b.props.key ?? '').startsWith('card-'))
+  expect(cardsWithBadge.length + 1).toBe(cardsWithoutBadge.length)
+  await ui.press({ key: 'font' })
+  await ui.unmount()
+
+  // Search for ms-dos on desktop surface: BigBlueTermPlus NF is a loose lookalike, so status is missing PxPlus IBM VGA8.
+  const desktop = await $.ui.mount({ ...pane, component: 'Pane', surface: 'desktop', props: paneProps(30) })
+  await desktop.press({ key: 'search' })
+  await desktop.input({ key: 'query', text: 'ms-dos', kind: 'change' })
+  await clock.advance(TRY_ON_MS)
+  await drained()
+  expect(await desktop.find({ type: 'Text', text: 'Missing font: PxPlus IBM VGA8' })).toBeDefined()
+  expect(log.asked).toEqual([])
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('BigBlueTermPlus Nerd Font Mono')
+  await desktop.unmount()
+})
+
+test('commit triggers 4-choice Retro Font $.ui.ask across choices, FLIP_QUESTION ordering, retroLock ordering, and select deferral', async ($, on) => {
+  const { files, log, sealed, events } = mockFontInstallerWorld(on, { trackOrdering: true })
+  const clock = mock.clock(on)
+  on('command.run', { command: 'theme' }, async () => ({ text: '' }))
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  files.set(WT, JSON.stringify({
+    theme: 'dark',
+    schemes: [{ name: scheme(fallback) }],
+    profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback), font: { face: 'JetBrains Mono', size: 10 } }] },
+  }))
+  await $.session.start(START)
+
+  // Choice 1 via picker click: installs single font and applies it immediately.
+  const msDosOpts = FONT_PROMPT_OPTIONS('PxPlus IBM VGA8', 'MS-DOS')
+  log.fontAnswer = msDosOpts[0]
+  await $.command.run({ ...RUN, args: '' })
+  const ui = await $.ui.mount({ ...pane, component: 'Pane', surface: 'desktop', props: paneProps(30) })
+  await ui.press({ key: 'tab-os' })
+  await ui.press({ key: 'search' })
+  await ui.input({ key: 'query', text: 'ms-dos', kind: 'change' })
+  await clock.advance(TRY_ON_MS)
+  await drained()
+  expect(log.asked).toEqual([])
+  await ui.press({ key: 'card-ms-dos' })
+  await clock.advance(10)
+  await drained()
+  expect(log.asked).toHaveLength(1)
+  expect(log.asked[0]).toContain('PxPlus IBM VGA8')
+  expect(files.has('C:/local/Microsoft/Windows/Fonts/PxPlus_IBM_VGA8.ttf')).toBe(true)
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('PxPlus IBM VGA8')
+
+  await ui.unmount()
+
+  // Enter / submit commit from desktop search input also triggers the 4-choice Retro Font prompt.
+  log.asked.length = 0
+  log.fontAnswer = 'Skip this time (use fallback)'
+  await $.command.run({ ...RUN, args: '' })
+  const uiSubmit = await $.ui.mount({ ...pane, component: 'Pane', surface: 'desktop', props: paneProps(30) })
+  await uiSubmit.press({ key: 'tab-os' })
+  await uiSubmit.press({ key: 'search' })
+  await uiSubmit.input({ key: 'query', text: 'phosphor-amber', kind: 'change' })
+  await clock.advance(TRY_ON_MS)
+  await drained()
+  expect(log.asked).toEqual([])
+  await uiSubmit.input({ key: 'query', text: 'phosphor-amber', kind: 'submit' })
+  await clock.advance(10)
+  await drained()
+  expect(log.asked).toHaveLength(1)
+  expect(log.asked[0]).toContain('PxPlus IBM MDA')
+  await uiSubmit.unmount()
+
+  // Choice 3 (Skip): on apple-ii, applies fallback without installing PrintChar21.ttf.
+  log.asked.length = 0
+  log.fontAnswer = FONT_PROMPT_OPTIONS('Print Char 21', 'Apple II')[2]
+  await $.command.run({ ...RUN, args: 'apple-ii' })
+  expect(log.asked).toHaveLength(1)
+  expect(files.has('C:/local/Microsoft/Windows/Fonts/PrintChar21.ttf')).toBe(false)
+
+  // Bare /themmey --font flag on an already-active OS theme with missing font skips Retro Font prompt.
+  log.asked.length = 0
+  await $.command.run({ ...RUN, args: '--font' })
+  expect(log.asked).toEqual([])
+
+  // Choice 4 (Don't ask again): persists fontPromptDontAsk and suppresses subsequent prompts.
+  log.asked.length = 0
+  log.fontAnswer = FONT_PROMPT_OPTIONS('Print Char 21', 'Apple II')[3]
+  await $.command.run({ ...RUN, args: 'apple-ii' })
+  expect(log.asked).toHaveLength(1)
+  log.asked.length = 0
+  await $.command.run({ ...RUN, args: 'linux-tty' })
+  expect(log.asked).toEqual([])
+
+  // Reset prompt flag and verify FLIP_QUESTION ordering on dark -> light (windows-3-1):
+  // Declining FLIP_NO after qbasic keeps terminals on dark QBasic and skips Retro Font prompt.
+  await $.command.run({ ...RUN, args: 'fonts reset' })
+  log.fontAnswer = 'Skip this time (use fallback)'
+  await $.command.run({ ...RUN, args: 'qbasic' })
+  log.asked.length = 0
+  log.answer = FLIP_NO
+  const declinedFlip = await $.command.run({ ...RUN, args: 'windows-3-1' })
+  expect(declinedFlip.text).toContain('terminals kept their colors')
+  expect(log.asked).toEqual([FLIP_QUESTION])
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe('Themmey QBasic')
+
+  // Running /themmey fonts install windows-3-1 after FLIP_NO must NOT silently flip terminals to windows-3-1,
+  // while install qbasic + uninstall refreshes the outside terminal (QBasic) font cleanly without changing brightness.
+  const noFlipInstall = await $.command.run({ ...RUN, args: 'fonts install windows-3-1' })
+  expect(noFlipInstall.exitCode).toBeUndefined()
+  expect(noFlipInstall.text).not.toContain('re-applied')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe('Themmey QBasic')
+  const outsideInstall = await $.command.run({ ...RUN, args: 'fonts install qbasic' })
+  expect(outsideInstall.text).toContain('re-applied QBasic')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe('Themmey QBasic')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('PxPlus IBM VGA8')
+  const outsideUninstall = await $.command.run({ ...RUN, args: 'fonts uninstall' })
+  expect(outsideUninstall.text).toContain('re-applied QBasic with fallback')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe('Themmey QBasic')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
+
+  // Bare /themmey --font preserves FLIP_QUESTION confirmation when outside brightness differs from current.
+  log.asked.length = 0
+  log.answer = FLIP_NO
+  await $.command.run({ ...RUN, args: '--font' })
+  expect(log.asked).toEqual([FLIP_QUESTION])
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe('Themmey QBasic')
+
+  // Even after --no-font + FLIP_NO (windowsFont === false), fonts uninstall refreshes outside QBasic back to JetBrains Mono without flipping brightness.
+  await $.command.run({ ...RUN, args: 'fonts install qbasic' })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('PxPlus IBM VGA8')
+  log.asked.length = 0
+  log.answer = FLIP_NO
+  await $.command.run({ ...RUN, args: '--no-font' })
+  expect(log.asked).toEqual([FLIP_QUESTION])
+  const noFontUninstall = await $.command.run({ ...RUN, args: 'fonts uninstall' })
+  expect(noFontUninstall.text).toContain('re-applied QBasic with fallback')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe('Themmey QBasic')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('JetBrains Mono')
+  await $.command.run({ ...RUN, args: 'fonts reset' })
+
+  // Accepting FLIP_YES prompts FLIP_QUESTION first, then Retro Font (Choice 2 installs all 12 bundled fonts) BEFORE retroLock.
+  events.length = 0
+  log.asked.length = 0
+  log.answer = FLIP_YES
+  log.fontAnswer = FONT_PROMPT_OPTIONS('Fixedsys Excelsior', 'Windows 3.1')[1]
+  await $.command.run({ ...RUN, args: 'windows-3-1' })
+  expect(log.asked).toHaveLength(2)
+  expect(log.asked[0]).toBe(FLIP_QUESTION)
+  expect(log.asked[1]).toContain('Fixedsys Excelsior')
+  expect(events.indexOf('ask:Terminals')).toBeGreaterThanOrEqual(0)
+  expect(events.indexOf('ask:Retro Font')).toBeGreaterThan(events.indexOf('ask:Terminals'))
+  expect(events.indexOf('retroLock:acquire')).toBeGreaterThan(events.indexOf('ask:Retro Font'))
+  for (const b of BUNDLED_FONTS) {
+    expect(files.has(`C:/local/Microsoft/Windows/Fonts/${b.fileName}`)).toBe(true)
+  }
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Fixedsys Excelsior')
+
+  // Case B (select === true deferral): clean up fonts, seal SETTINGS, and test flip decline + accept on commit.
+  await $.command.run({ ...RUN, args: 'fonts uninstall' })
+  await $.command.run({ ...RUN, args: fallback.slug })
+  files.set(SETTINGS, JSON.stringify({ env: { A: '1' }, theme: preferenceOf(fallback) }, null, 2))
+  sealed.add(norm(SETTINGS))
+  await $.session.start(START)
+
+  // Declining FLIP_NO on deferred OS pick leaves pending cleared so /theme LIVE selection does NOT flip terminals.
+  log.asked.length = 0
+  log.answer = FLIP_NO
+  const deferredDeclined = await $.command.run({ ...RUN, args: 'windows-3-1' })
+  expect(deferredDeclined.text).toContain('terminals kept their colors')
+  expect(log.asked).toEqual([FLIP_QUESTION])
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  await clock.advance(2000)
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe(scheme(fallback))
+
+  // Accepting FLIP_YES + Choice 1 on deferred OS pick prompts both immediately, installs font, and flushPending runs with zero prompts.
+  files.set(SETTINGS, JSON.stringify({ env: { A: '1' }, theme: preferenceOf(fallback) }, null, 2))
+  await $.session.start(START)
+  log.asked.length = 0
+  log.answer = FLIP_YES
+  log.fontAnswer = FONT_PROMPT_OPTIONS('Fixedsys Excelsior', 'Windows 3.1')[0]
+  await $.command.run({ ...RUN, args: 'windows-3-1' })
+  expect(log.asked).toHaveLength(2)
+  expect(log.asked[0]).toBe(FLIP_QUESTION)
+  expect(log.asked[1]).toContain('Fixedsys Excelsior')
+  expect(files.has('C:/local/Microsoft/Windows/Fonts/FSEX302.ttf')).toBe(true)
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe(scheme(fallback))
+
+  log.asked.length = 0
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  await clock.advance(2000)
+  expect(log.asked).toEqual([])
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe('Themmey Windows 3.1')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Fixedsys Excelsior')
+})
+
+test('/themmey fonts CLI manages status, single/all install, non-OS errors, uninstall manifest safety, and reset', async ($, on) => {
+  const preExistingMda = 'C:/local/Microsoft/Windows/Fonts/PxPlus_IBM_MDA.ttf'
+  const installedFiles = new Set<string>([norm('C:/Windows/Fonts/lucon.ttf')])
+  const preExistingHkcu = new Set<string>(['PxPlus IBM MDA (TrueType)'])
+  const { files, createdHkcu } = mockFontInstallerWorld(on, { installedFiles, preExistingHkcu })
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  files.set(WT, JSON.stringify({
+    theme: 'dark',
+    schemes: [{ name: scheme(fallback) }],
+    profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback), font: { face: 'JetBrains Mono', size: 10 } }] },
+  }))
+  files.set(preExistingMda, 'USER_CUSTOM_MDA')
+  await $.session.start(START)
+
+  // Bare /themmey fonts & status
+  const bareStatus = await $.command.run({ ...RUN, args: 'fonts' })
+  expect(bareStatus.exitCode).toBeUndefined()
+  expect(bareStatus.text).toContain('Retro fonts: on')
+  expect(bareStatus.text).toContain('command-prompt (windows): native (Lucida Console)')
+  expect(bareStatus.text).toContain('ms-dos (windows): missing -> PxPlus IBM VGA8')
+
+  // Non-OS theme error
+  const nonOsErr = await $.command.run({ ...RUN, args: 'fonts install dracula' })
+  expect(nonOsErr.exitCode).toBe(1)
+  expect(nonOsErr.text).toContain('not an OS theme')
+
+  // Single install on OS theme even when native Lucida Console is on disk -> installs LiberationMono-Regular.ttf
+  const cmdInst = await $.command.run({ ...RUN, args: 'fonts install command-prompt' })
+  expect(cmdInst.exitCode).toBeUndefined()
+  expect(files.has('C:/local/Microsoft/Windows/Fonts/LiberationMono-Regular.ttf')).toBe(true)
+
+  // Install ms-dos while ms-dos is active -> re-applies WT with PxPlus IBM VGA8
+  await $.command.run({ ...RUN, args: 'ms-dos' })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
+  const dosInst = await $.command.run({ ...RUN, args: 'fonts install ms-dos' })
+  expect(dosInst.exitCode).toBeUndefined()
+  expect(dosInst.text).toContain('re-applied MS-DOS')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('PxPlus IBM VGA8')
+
+  // Skipped already-present unowned font matching active outside theme must NOT reapply
+  await $.command.run({ ...RUN, args: 'phosphor-amber' })
+  await $.command.run({ ...RUN, args: 'fonts install phosphor-amber' })
+  const mdaSkip = await $.command.run({ ...RUN, args: 'fonts install phosphor-amber' })
+  expect(mdaSkip.exitCode).toBeUndefined()
+  expect(mdaSkip.text).toContain('already present 1 (pxplus-ibm-mda)')
+  expect(mdaSkip.text).not.toContain('re-applied')
+  await $.command.run({ ...RUN, args: 'ms-dos' })
+
+  // Install all -> installs remaining bundled fonts without overwriting pre-existing user MDA file
+  const allInst = await $.command.run({ ...RUN, args: 'fonts install all' })
+  expect(allInst.exitCode).toBeUndefined()
+  expect(files.get(preExistingMda)).toBe('USER_CUSTOM_MDA')
+  expect(preExistingHkcu.has('PxPlus IBM MDA (TrueType)')).toBe(true)
+  expect(createdHkcu.has('PxPlus IBM VGA8 (TrueType)')).toBe(true)
+
+  // Uninstall -> removes only Themmey-owned fonts & HKCU entries, keeps pre-existing MDA, re-applies MS-DOS with fallback
+  const uninst = await $.command.run({ ...RUN, args: 'fonts uninstall' })
+  expect(uninst.exitCode).toBeUndefined()
+  expect(files.has('C:/local/Microsoft/Windows/Fonts/PxPlus_IBM_VGA8.ttf')).toBe(false)
+  expect(files.has(fontManifestPath(HOME))).toBe(false)
+  expect(files.get(preExistingMda)).toBe('USER_CUSTOM_MDA')
+  expect(preExistingHkcu.has('PxPlus IBM MDA (TrueType)')).toBe(true)
+  expect(createdHkcu.has('PxPlus IBM VGA8 (TrueType)')).toBe(false)
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
+
+  // Reset restores windowsFont = true after --no-font
+  await $.command.run({ ...RUN, args: '--no-font' })
+  const offStatus = await $.command.run({ ...RUN, args: 'fonts status' })
+  expect(offStatus.text).toContain('Retro fonts: off')
+  const resetRes = await $.command.run({ ...RUN, args: 'fonts reset' })
+  expect(resetRes.exitCode).toBeUndefined()
+  const onStatus = await $.command.run({ ...RUN, args: 'fonts status' })
+  expect(onStatus.text).toContain('Retro fonts: on')
+})
+
+test('fonts uninstall manifest failure still refreshes outside terminal and late cold scans cannot poison post-install cache', async ($, on) => {
+  const { files, log } = mockFontInstallerWorld(on)
+  mock.clock(on)
+  let scanStarted!: () => void
+  const scanStartedP = new Promise<void>(resolve => { scanStarted = resolve })
+  let releaseDelayedScan!: () => void
+  let holdNextScan = false
+  on('fs.list', async (_$, e) => {
+    const entries: Array<{ name: string; kind: 'file' }> = []
+    for (const b of BUNDLED_FONTS) {
+      if (files.has(`${e.path}/${b.fileName}`)) entries.push({ name: b.fileName, kind: 'file' })
+    }
+    if (holdNextScan && norm(e.path) === norm('C:/local/Microsoft/Windows/Fonts')) {
+      holdNextScan = false
+      scanStarted()
+      await new Promise<void>(resolve => { releaseDelayedScan = resolve })
+      return { value: [] }
+    }
+    return { value: entries as never }
+  })
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  files.set(WT, JSON.stringify({
+    theme: 'dark',
+    schemes: [{ name: scheme(fallback) }],
+    profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback), font: { face: 'JetBrains Mono', size: 10 } }] },
+  }))
+  await $.session.start(START)
+
+  // Fence test: pause an initial fs.list scan while fonts install ms-dos completes, then release empty scan results.
+  holdNextScan = true
+  const pendingOpen = $.command.run({ ...RUN, args: '' })
+  await scanStartedP
+  await $.command.run({ ...RUN, args: 'fonts install ms-dos' })
+  releaseDelayedScan()
+  await pendingOpen
+  const ui = await $.ui.mount({ ...pane, component: 'Pane', surface: 'desktop', props: paneProps(30) })
+  await ui.press({ key: 'tab-os' })
+  await ui.press({ key: 'search' })
+  await ui.input({ key: 'query', text: 'ms-dos', kind: 'change' })
+  expect(await ui.find({ type: 'Text', text: 'Missing font: PxPlus IBM VGA8' })).toBeUndefined()
+  await ui.unmount()
+
+  // Uninstall manifest failure (EACCES) after deleting PxPlus_IBM_VGA8.ttf still refreshes WT off the deleted font.
+  await $.command.run({ ...RUN, args: 'ms-dos' })
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('PxPlus IBM VGA8')
+  log.removeFail = p => {
+    if (norm(p) === norm(fontManifestPath(HOME))) throw new Error('EACCES removing manifest')
+  }
+  const failedUninstall = await $.command.run({ ...RUN, args: 'fonts uninstall' })
+  expect(failedUninstall.exitCode).toBe(1)
+  expect(files.has('C:/local/Microsoft/Windows/Fonts/PxPlus_IBM_VGA8.ttf')).toBe(false)
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
+})
+
+test('arrow navigation, pane render, and quiet try-on share one in-flight scan without blocking on cold cache', async ($, on) => {
+  const { files } = mockFontInstallerWorld(on)
+  const clock = mock.clock(on)
+  let listCalls = 0
+  let holdNextScan = false
+  let scanStarted!: () => void
+  const scanStartedP = new Promise<void>(resolve => { scanStarted = resolve })
+  let releaseDelayedScan!: () => void
+  on('fs.list', async (_$, e) => {
+    if (norm(e.path) === norm('C:/local/Microsoft/Windows/Fonts')) {
+      listCalls++
+      if (holdNextScan) {
+        holdNextScan = false
+        scanStarted()
+        await new Promise<void>(resolve => { releaseDelayedScan = resolve })
+      }
+    }
+    const entries: Array<{ name: string; kind: 'file' }> = []
+    for (const b of BUNDLED_FONTS) {
+      if (files.has(`${e.path}/${b.fileName}`)) entries.push({ name: b.fileName, kind: 'file' })
+    }
+    return { value: entries as never }
+  })
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  files.set(WT, JSON.stringify({
+    theme: 'dark',
+    schemes: [{ name: scheme(fallback) }],
+    profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback), font: { face: 'JetBrains Mono', size: 10 } }] },
+  }))
+  await $.session.start(START)
+  await $.command.run({ ...RUN, args: '' })
+  const termUi = await mount($, 30)
+  await termUi.press({ key: 'tab-os' })
+  await clock.advance(TRY_ON_MS)
+  await drained()
+
+  // 1) Exercise pickerKey (arrow-key hook) directly via keyWorld with a held cold scan:
+  // two Down arrow presses + quiet live try-on timer complete immediately on 1 shared scan,
+  // updating WT colorScheme BEFORE the held scan is released.
+  let kwCalls = 0
+  let kwStarted!: () => void
+  const kwStartedP = new Promise<void>(resolve => { kwStarted = resolve })
+  let kwRelease!: () => void
+  const kw = keyWorld(undefined, {
+    onList: async path => {
+      if (norm(path) === norm('C:/local/Microsoft/Windows/Fonts')) {
+        kwCalls++
+        if (kwCalls === 1) {
+          kwStarted()
+          await new Promise<void>(resolve => { kwRelease = resolve })
+        }
+      }
+      return []
+    },
+  })
+  invalidateFontInventoryCache()
+  kw.state.set('tab', 'os')
+  kw.state.set('highlight', 'campbell')
+  kw.state.set('current', 'campbell')
+  await kw.key('down')
+  await kwStartedP
+  await kw.key('down')
+  expect(kw.state.get('highlight')).not.toBe('campbell')
+  expect(kwCalls).toBe(1)
+  kw.written.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  kw.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  kw.written.set(WT, JSON.stringify({
+    theme: 'dark',
+    schemes: [{ name: scheme(fallback) }],
+    profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback), font: { face: 'JetBrains Mono', size: 10 } }] },
+  }))
+  await kw.timers[kw.timers.length - 1]!()
+  await idle()
+  expect(kwCalls).toBe(1)
+  expect(JSON.parse(kw.written.get(WT)!).profiles.list[0].colorScheme).not.toBe(scheme(fallback))
+  kwRelease()
+  await idle()
+
+  // 2) Clear picker inventory in the plugin runtime and hold the next cold scan:
+  // scroll navigation, cold pane render, and quiet try-on stay unblocked on 1 shared scan.
+  const prevScheme = JSON.parse(files.get(WT)!).profiles.list[0].colorScheme
+  holdNextScan = true
+  listCalls = 0
+  await $.command.run({ ...RUN, args: 'fonts reset' })
+  await termUi.unmount()
+  await $.ui.scroll({ ...pane, offset: 1, by: 1, bodyRows: 30, contentRows: 40, pointer: { column: 4, row: 8 }, origin: person })
+  await scanStartedP
+  await $.ui.scroll({ ...pane, offset: 2, by: 1, bodyRows: 30, contentRows: 40, pointer: { column: 4, row: 8 }, origin: person })
+  expect(listCalls).toBe(1)
+  await clock.advance(TRY_ON_MS)
+  await drained()
+  expect(listCalls).toBe(1)
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).not.toBe(prevScheme)
+  const coldUi = await mount($, 30)
+  expect(listCalls).toBe(1)
+  expect(await coldUi.find({ type: 'Text', text: /^Missing font:/ })).toBeUndefined()
+  releaseDelayedScan()
+  await drained()
+  expect(await coldUi.find({ type: 'Text', text: /^Missing font:/ })).toBeDefined()
+  await coldUi.unmount()
+})
+
+test('queued fonts install and uninstall reapplies never cancel a newer picker try-on', async ($, on) => {
+  const { files, log } = mockFontInstallerWorld(on)
+  const clock = mock.clock(on)
+  on('fs.list', async (_$, e) => {
+    const entries: Array<{ name: string; kind: 'file' }> = []
+    for (const b of BUNDLED_FONTS) {
+      if (files.has(`${e.path}/${b.fileName}`)) entries.push({ name: b.fileName, kind: 'file' })
+    }
+    return { value: entries as never }
+  })
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  files.set(WT, JSON.stringify({
+    theme: 'dark',
+    schemes: [{ name: scheme(fallback) }],
+    profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback), font: { face: 'JetBrains Mono', size: 10 } }] },
+  }))
+  await $.session.start(START)
+
+  // 1) fonts install ms-dos overlaps with scrolling down to a newer OS theme: WT must finish on the newer theme.
+  await $.command.run({ ...RUN, args: 'ms-dos' })
+  const msDosScheme = JSON.parse(files.get(WT)!).profiles.list[0].colorScheme
+  await $.command.run({ ...RUN, args: '' })
+  const ui1 = await mount($, 30)
+  let releaseInstall!: () => void
+  log.slow = { path: 'C:/local/Microsoft/Windows/Fonts/PxPlus_IBM_VGA8.ttf', done: new Promise<void>(r => { releaseInstall = r }) }
+  const instP = $.command.run({ ...RUN, args: 'fonts install ms-dos' })
+  await clock.advance(1)
+  await $.ui.scroll({ ...pane, offset: 1, by: 1, bodyRows: 30, contentRows: 40, pointer: { column: 4, row: 8 }, origin: person })
+  releaseInstall()
+  log.slow = undefined
+  expect((await instP).exitCode).toBeUndefined()
+  await clock.advance(TRY_ON_MS)
+  await drained()
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).not.toBe(msDosScheme)
+  await ui1.unmount()
+
+  // 2) fonts uninstall overlaps with scrolling down from ms-dos to a newer OS theme: WT must finish on the newer theme.
+  await $.command.run({ ...RUN, args: 'ms-dos' })
+  await $.command.run({ ...RUN, args: '' })
+  const ui2 = await mount($, 30)
+  let releaseUninstall!: () => void
+  log.slow = { path: 'C:/local/Microsoft/Windows/Fonts/PxPlus_IBM_VGA8.ttf', done: new Promise<void>(r => { releaseUninstall = r }) }
+  const uninstP = $.command.run({ ...RUN, args: 'fonts uninstall' })
+  await clock.advance(1)
+  await $.ui.scroll({ ...pane, offset: 1, by: 1, bodyRows: 30, contentRows: 40, pointer: { column: 4, row: 8 }, origin: person })
+  releaseUninstall()
+  log.slow = undefined
+  expect((await uninstP).exitCode).toBeUndefined()
+  await clock.advance(TRY_ON_MS)
+  await drained()
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).not.toBe(msDosScheme)
+  await ui2.unmount()
+})
+
+test('cold font scan completion refreshes the active quiet try-on only while its try-on remains current', async ($, on) => {
+  const mdaPath = 'C:/local/Microsoft/Windows/Fonts/PxPlus_IBM_MDA.ttf'
+  let pauseNextWinFontGet = false
+  let winFontGetPaused!: () => void
+  const winFontGetPausedP = new Promise<void>(resolve => { winFontGetPaused = resolve })
+  let releaseWinFontGet!: () => void
+  let pauseNextCurrentRead = false
+  let currentReadPaused!: () => void
+  const currentReadPausedP = new Promise<void>(resolve => { currentReadPaused = resolve })
+  let releaseCurrentRead!: () => void
+  const appliedFontWrites: unknown[] = []
+  on('state.get', async (_$, e, next) => {
+    if (pauseNextCurrentRead && e.key === 'current' && files.get(WT)?.includes('PxPlus IBM MDA')) {
+      pauseNextCurrentRead = false
+      currentReadPaused()
+      await new Promise<void>(resolve => { releaseCurrentRead = resolve })
+    }
+    return next(e)
+  })
+  on('state.set', async (_$, e, next) => {
+    if (e.key === 'appliedFont') appliedFontWrites.push(e.value)
+    return next(e)
+  })
+  const { files, log } = mockFontInstallerWorld(on, {
+    installedFiles: new Set([mdaPath]),
+    onStoreGet: async key => {
+      if (pauseNextWinFontGet && key === 'windowsFont') {
+        pauseNextWinFontGet = false
+        winFontGetPaused()
+        await new Promise<void>(resolve => { releaseWinFontGet = resolve })
+      }
+    },
+  })
+  files.set(mdaPath, 'TTF_BYTES:PxPlus_IBM_MDA.ttf')
+  const clock = mock.clock(on)
+  let listCalls = 0
+  let holdNextScan = false
+  let scanStarted!: () => void
+  let scanStartedP = new Promise<void>(resolve => { scanStarted = resolve })
+  let releaseDelayedScan!: () => void
+  on('fs.list', async (_$, e) => {
+    if (norm(e.path) === norm('C:/local/Microsoft/Windows/Fonts')) {
+      listCalls++
+      if (holdNextScan) {
+        holdNextScan = false
+        scanStarted()
+        await new Promise<void>(resolve => { releaseDelayedScan = resolve })
+      }
+    }
+    const entries: Array<{ name: string; kind: 'file' }> = []
+    for (const b of BUNDLED_FONTS) {
+      if (files.has(`${e.path}/${b.fileName}`)) entries.push({ name: b.fileName, kind: 'file' })
+    }
+    return { value: entries as never }
+  })
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  files.set(WT, JSON.stringify({
+    theme: 'dark',
+    schemes: [{ name: scheme(fallback) }],
+    profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback), font: { face: 'JetBrains Mono', size: 10 } }] },
+  }))
+  await $.session.start(START)
+
+  // 1) Scroll/search to Phosphor Amber while cold scan is held -> WT initially gets Lucida Console fallback,
+  // then upgrades to PxPlus IBM MDA automatically once the held scan completes for the still-current try-on.
+  await $.command.run({ ...RUN, args: 'campbell' })
+  log.asked.length = 0
+  await $.command.run({ ...RUN, args: '' })
+  const ui1 = await $.ui.mount({ ...pane, component: 'Pane', surface: 'desktop', props: paneProps(30) })
+  await $.command.run({ ...RUN, args: 'fonts reset' })
+  listCalls = 0
+  holdNextScan = true
+  await ui1.press({ key: 'search' })
+  await ui1.input({ key: 'query', text: 'phosphor-amber', kind: 'change' })
+  await scanStartedP
+  await clock.advance(TRY_ON_MS)
+  await drained()
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe('Themmey Phosphor Amber')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
+  releaseDelayedScan()
+  await drained()
+  expect(listCalls).toBe(1)
+  expect(log.asked).toEqual([])
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe('Themmey Phosphor Amber')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('PxPlus IBM MDA')
+  await ui1.unmount()
+
+  // 1b) Narrowing/broadening search while highlight stays unchanged (phosphor-amber -> phosphor)
+  // preserves the pending cold-scan refresh and still upgrades to PxPlus IBM MDA.
+  await $.command.run({ ...RUN, args: 'campbell' })
+  await $.command.run({ ...RUN, args: '' })
+  const ui1b = await $.ui.mount({ ...pane, component: 'Pane', surface: 'desktop', props: paneProps(30) })
+  await $.command.run({ ...RUN, args: 'fonts reset' })
+  scanStartedP = new Promise<void>(resolve => { scanStarted = resolve })
+  holdNextScan = true
+  await ui1b.press({ key: 'search' })
+  await ui1b.input({ key: 'query', text: 'phosphor-amber', kind: 'change' })
+  await scanStartedP
+  await clock.advance(TRY_ON_MS)
+  await drained()
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
+  await ui1b.input({ key: 'query', text: 'phosphor', kind: 'change' })
+  releaseDelayedScan()
+  await clock.advance(TRY_ON_MS)
+  await drained()
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe('Themmey Phosphor Amber')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('PxPlus IBM MDA')
+  await ui1b.unmount()
+
+  // 2) Moving highlight away before the held scan completes suppresses the stale Phosphor Amber reapply.
+  await $.command.run({ ...RUN, args: 'campbell' })
+  await $.command.run({ ...RUN, args: '' })
+  const ui2 = await $.ui.mount({ ...pane, component: 'Pane', surface: 'desktop', props: paneProps(30) })
+  await $.command.run({ ...RUN, args: 'fonts reset' })
+  scanStartedP = new Promise<void>(resolve => { scanStarted = resolve })
+  holdNextScan = true
+  await ui2.press({ key: 'search' })
+  await ui2.input({ key: 'query', text: 'phosphor-amber', kind: 'change' })
+  await scanStartedP
+  await clock.advance(TRY_ON_MS)
+  await drained()
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
+  await ui2.input({ key: 'query', text: 'ms-dos', kind: 'change' })
+  await clock.advance(TRY_ON_MS)
+  await drained()
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe('Themmey MS-DOS')
+  releaseDelayedScan()
+  await drained()
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe('Themmey MS-DOS')
+  await ui2.unmount()
+
+  // 3) Superseding the try-on AFTER the queued refresh entered queue(...) and suspended at store.get('windowsFont')
+  // still aborts before applyOutside and never writes PxPlus IBM MDA.
+  await $.command.run({ ...RUN, args: 'campbell' })
+  await $.command.run({ ...RUN, args: '' })
+  const ui3 = await $.ui.mount({ ...pane, component: 'Pane', surface: 'desktop', props: paneProps(30) })
+  await $.command.run({ ...RUN, args: 'fonts reset' })
+  scanStartedP = new Promise<void>(resolve => { scanStarted = resolve })
+  holdNextScan = true
+  await ui3.press({ key: 'search' })
+  await ui3.input({ key: 'query', text: 'phosphor-amber', kind: 'change' })
+  await scanStartedP
+  await clock.advance(TRY_ON_MS)
+  await drained()
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
+  pauseNextWinFontGet = true
+  releaseDelayedScan()
+  await winFontGetPausedP
+  await ui3.input({ key: 'query', text: 'ms-dos', kind: 'change' })
+  releaseWinFontGet()
+  await drained()
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe('Themmey Phosphor Amber')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
+  await clock.advance(TRY_ON_MS)
+  await drained()
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe('Themmey MS-DOS')
+  await ui3.unmount()
+
+  // 4) Superseding the try-on AFTER applyOutside finished inside queue(...) while paused at read($, current)
+  // suppresses the stale appliedFont write.
+  await $.command.run({ ...RUN, args: 'campbell' })
+  await $.command.run({ ...RUN, args: '' })
+  const ui4 = await $.ui.mount({ ...pane, component: 'Pane', surface: 'desktop', props: paneProps(30) })
+  await $.command.run({ ...RUN, args: 'fonts reset' })
+  scanStartedP = new Promise<void>(resolve => { scanStarted = resolve })
+  holdNextScan = true
+  await ui4.press({ key: 'search' })
+  await ui4.input({ key: 'query', text: 'phosphor-amber', kind: 'change' })
+  await scanStartedP
+  await clock.advance(TRY_ON_MS)
+  await drained()
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
+  pauseNextCurrentRead = true
+  releaseDelayedScan()
+  await currentReadPausedP
+  appliedFontWrites.length = 0
+  await ui4.input({ key: 'query', text: '', kind: 'change' })
+  await ui4.press({ key: 'tab-dark' })
+  releaseCurrentRead()
+  await drained()
+  expect(appliedFontWrites).toEqual([])
+  await clock.advance(TRY_ON_MS)
+  await drained()
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).not.toBe('Themmey Phosphor Amber')
+  expect(appliedFontWrites).toEqual([false])
+  await ui4.unmount()
+})
+
+test('cold scan completing mid-lookup during quiet try-on uses resolved font without falling back', async ($, on) => {
+  invalidateFontInventoryCache()
+  const macHome = '/Users/macprobe'
+  const vsSettings = `${macHome}/Library/Application Support/Code/User/settings.json`
+  const mdaPath = `${macHome}/Library/Fonts/PxPlus_IBM_MDA.ttf`
+  const { files, log } = world(on, { HOME: macHome }, undefined, undefined, false)
+  const clock = mock.clock(on)
+  let listCalls = 0
+  let holdNextScan = false
+  let scanStarted!: () => void
+  const scanStartedP = new Promise<void>(resolve => { scanStarted = resolve })
+  let releaseDelayedScan!: () => void
+  on('fs.list', async (_$, e) => {
+    if (e.path.replace(/\\/g, '/').endsWith('/Users/macprobe/Library/Fonts')) {
+      listCalls++
+      if (holdNextScan) {
+        holdNextScan = false
+        scanStarted()
+        await new Promise<void>(resolve => { releaseDelayedScan = resolve })
+      }
+    }
+    const entries: Array<{ name: string; kind: 'file' }> = []
+    for (const b of BUNDLED_FONTS) {
+      if (files.has(`${e.path}/${b.fileName}`)) entries.push({ name: b.fileName, kind: 'file' })
+    }
+    return { value: entries as never }
+  })
+  files.set(`${macHome}/.claude/settings.json`, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(`${macHome}/.claude/themes/themmey.json`, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  files.set(`${macHome}/Library/Application Support/.keep`, '')
+  files.set(mdaPath, 'TTF_BYTES:PxPlus_IBM_MDA.ttf')
+  files.set(vsSettings, JSON.stringify({ 'workbench.colorTheme': 'Default', 'terminal.integrated.fontFamily': 'JetBrains Mono' }, null, 2))
+  await $.session.start({ cwd: macHome, surface: 'terminal', isInteractive: true })
+  await $.command.run({ ...RUN, args: '' })
+  const ui = await $.ui.mount({ ...pane, component: 'Pane', surface: 'desktop', props: paneProps(30) })
+  await $.command.run({ ...RUN, args: 'fonts reset' })
+  listCalls = 0
+  holdNextScan = true
+  await ui.press({ key: 'tab-os' })
+  await ui.press({ key: 'search' })
+  await ui.input({ key: 'query', text: 'phosphor-amber', kind: 'change' })
+  await scanStartedP
+  log.onExists = async p => {
+    if (p.replace(/\\/g, '/').endsWith('/Users/macprobe/Library/Application Support')) {
+      log.onExists = undefined
+      releaseDelayedScan()
+      await Promise.resolve()
+      await Promise.resolve()
+    }
+  }
+  await clock.advance(TRY_ON_MS)
+  await drained()
+  expect(listCalls).toBe(1)
+  expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBe('PxPlus IBM MDA')
+  await ui.unmount()
 })

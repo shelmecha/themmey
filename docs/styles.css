@@ -26,6 +26,103 @@
   line-gap-override: 0%;
 }
 
+/* Bundled period-accurate retro OS fonts (docs/fonts/) */
+@font-face {
+  font-family: "Fixedsys Excelsior";
+  src: url("./fonts/FSEX302.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "PxPlus IBM VGA8";
+  src: url("./fonts/PxPlus_IBM_VGA8.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "PxPlus IBM MDA";
+  src: url("./fonts/PxPlus_IBM_MDA.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Liberation Mono";
+  src: url("./fonts/LiberationMono-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Cascadia Mono";
+  src: url("./fonts/CascadiaMono.ttf") format("truetype");
+  font-weight: 200 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Print Char 21";
+  src: url("./fonts/PrintChar21.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "ProFont";
+  src: url("./fonts/ProFontWindows.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Meslo LG S";
+  src: url("./fonts/MesloLGS-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Terminus";
+  src: url("./fonts/TerminusTTF.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "GohuFont 14";
+  src: url("./fonts/gohufont-14.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "DejaVu Sans Mono";
+  src: url("./fonts/DejaVuSansMono.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Ubuntu Mono";
+  src: url("./fonts/UbuntuMono-R.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   /* Initial fallbacks matching default dark pink theme; overwritten synchronously by app.js */
   --bg: #342c34;
@@ -813,6 +910,106 @@ html[data-mode="dark"] .mode-slot-dark {
   color: var(--on-accent);
 }
 
+/* OS Platform Sub-Filter Pills & Grouped Sections */
+.os-subfilters {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  margin-bottom: 18px;
+  border-radius: var(--radius-outer);
+  background: var(--surface);
+  border: 2px solid var(--outline);
+  box-shadow: 3px 3px 0 var(--shadow-hard);
+}
+
+.os-subfilters[hidden] {
+  display: none;
+}
+
+.os-sub-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1.5px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-pixel);
+  font-synthesis: none;
+  text-transform: uppercase;
+  font-size: 1rem;
+  font-weight: 400;
+  font-variant-ligatures: none;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 80ms var(--ease-snap), background-color 0ms, color 0ms;
+}
+
+.os-sub-pill:hover {
+  color: var(--fg);
+  background: var(--surface-hover);
+}
+
+.os-sub-pill:active {
+  transform: translate(1px, 1px);
+}
+
+.os-sub-pill.is-active {
+  background: var(--accent-bg);
+  color: var(--on-accent);
+  border-color: var(--outline);
+}
+
+.os-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.os-sections[hidden],
+.os-section[hidden] {
+  display: none;
+}
+
+.os-section-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding-bottom: 8px;
+  border-bottom: 2px solid var(--outline);
+}
+
+.os-section-title {
+  margin: 0;
+  font-family: var(--font-pixel);
+  font-synthesis: none;
+  text-transform: uppercase;
+  font-size: 1.25rem;
+  font-weight: 400;
+  font-variant-ligatures: none;
+  letter-spacing: 0.02em;
+  color: var(--fg);
+}
+
+.os-section-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 8px;
+  border-radius: var(--radius-xs);
+  border: 1.5px solid var(--outline);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
 /* Search Input */
 .search-wrap {
   position: relative;
@@ -1120,14 +1317,518 @@ html[data-mode="dark"] .mode-slot-dark {
   box-shadow: inset 1px 1px 0 #ffffff, inset -1px -1px 0 #808080;
 }
 
+.theme-card.is-windows .term-line,
+.theme-card.is-os .term-line {
+  height: 1.125rem;
+  line-height: 1.125rem;
+}
+
+html[data-win-font="true"] .theme-card.is-windows .term-line,
+html[data-win-font="true"] .theme-card.is-os .term-line {
+  height: auto;
+  min-height: 1em;
+  line-height: inherit;
+}
+
+/* OS Cursor Shapes & Blinking */
+.theme-card.is-os[data-cursor-shape="block"] .t-cursor {
+  width: 7px;
+  height: 0.92em;
+  vertical-align: -1px;
+}
+
+.theme-card.is-os[data-cursor-shape="bar"] .t-cursor {
+  width: 2px;
+  height: 0.98em;
+  vertical-align: -2px;
+}
+
+.theme-card.is-os[data-cursor-shape="underline"] .t-cursor {
+  width: 7px;
+  height: 2px;
+  vertical-align: -1px;
+}
+
+@keyframes cursor-blink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
+html[data-win-font="true"] .theme-card.is-os[data-cursor-blink="true"] .t-cursor {
+  animation: cursor-blink 1s steps(1, end) infinite;
+}
+
+/* Windows Era Window Chrome Refinements */
+.theme-card.is-windows[data-win-slug="windows-95"] .term-chrome {
+  background: #000080;
+}
+
+.theme-card.is-windows[data-win-slug="windows-98"] .term-chrome {
+  background: linear-gradient(90deg, #0a246a 0%, #3a6ea5 55%, #a6caf0 100%);
+  color: #ffffff;
+}
+
+.theme-card.is-windows[data-win-slug="windows-xp"] .term-preview {
+  border-radius: 5px 5px 0 0;
+  border-color: #0054e3;
+}
+
+.theme-card.is-windows[data-win-slug="windows-xp"] .term-chrome {
+  background: linear-gradient(180deg, #2b75f5 0%, #0054e3 50%, #003cb3 100%);
+  border-bottom-color: #003cb3;
+}
+
+.theme-card.is-windows[data-win-slug="windows-xp"] .term-win-btn:last-child {
+  background: #e04b33;
+  color: #ffffff;
+  border-color: #ffffff;
+  box-shadow: none;
+}
+
+.theme-card.is-windows[data-win-slug="windows-vista"] .term-preview,
+.theme-card.is-windows[data-win-slug="windows-7"] .term-preview {
+  border-radius: 5px;
+  border-color: #5a87b8;
+}
+
+.theme-card.is-windows[data-win-slug="windows-vista"] .term-chrome {
+  background: linear-gradient(180deg, rgba(43, 76, 106, 0.92) 0%, #102436 100%);
+  border-bottom-color: #2b4c6a;
+}
+
+.theme-card.is-windows[data-win-slug="windows-7"] .term-chrome {
+  background: linear-gradient(180deg, #dceafc 0%, #b9d1ea 100%);
+  color: #14202e;
+  border-bottom-color: #5a87b8;
+}
+
+/* Classic & Vintage Mac Window Chrome */
+.theme-card.is-mac .term-preview {
+  border-radius: 0;
+  border: 1.5px solid var(--t-border);
+}
+
+.theme-card.is-mac .term-chrome {
+  padding: 5px 8px;
+  background: var(--t-win-bar, #dcdcdc);
+  color: var(--t-win-fg, #111111);
+  border-bottom: 1.5px solid var(--t-border);
+}
+
+.theme-card.is-mac .term-title {
+  color: var(--t-win-fg, #111111);
+  opacity: 0.95;
+}
+
+.term-mac-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.term-mac-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.term-mac-btn {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border: 1px solid currentColor;
+  background: transparent;
+}
+
+.term-mac-tag {
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 600;
+  opacity: 0.78;
+}
+
+.theme-card.is-mac[data-os-slug="apple-ii"] .term-preview {
+  border-color: #1f6b32;
+}
+
+.theme-card.is-mac[data-os-slug="classic-mac-os"] .term-preview,
+.theme-card.is-mac[data-os-slug="system-7"] .term-preview {
+  border-color: #111111;
+  box-shadow: inset 1px 1px 0 #ffffff;
+}
+
+.theme-card.is-mac[data-os-slug="classic-mac-os"] .term-chrome {
+  background: repeating-linear-gradient(
+    0deg,
+    #ffffff 0px,
+    #ffffff 1px,
+    #111111 1px,
+    #111111 2px
+  );
+  border-bottom-color: #111111;
+}
+
+.theme-card.is-mac[data-os-slug="classic-mac-os"] .term-title,
+.theme-card.is-mac[data-os-slug="classic-mac-os"] .term-mac-tag {
+  background: #ffffff;
+  color: #000000;
+  padding: 0 4px;
+}
+
+.theme-card.is-mac[data-os-slug="classic-mac-os"] .term-mac-btn {
+  background: #ffffff;
+  border-color: #000000;
+}
+
+.theme-card.is-mac[data-os-slug="classic-mac-os"] .term-mac-btn-2,
+.theme-card.is-mac[data-os-slug="classic-mac-os"] .term-mac-btn-3 {
+  display: none;
+}
+
+.theme-card.is-mac[data-os-slug="system-7"] .term-chrome {
+  background: repeating-linear-gradient(
+    0deg,
+    #e8e8e8 0px,
+    #e8e8e8 1px,
+    #c8c8c8 1px,
+    #c8c8c8 2px
+  );
+  border-bottom-color: #555555;
+}
+
+.theme-card.is-mac[data-os-slug="system-7"] .term-title,
+.theme-card.is-mac[data-os-slug="system-7"] .term-mac-tag {
+  background: #dcdcdc;
+  color: #111111;
+  padding: 0 4px;
+}
+
+.theme-card.is-mac[data-os-slug="system-7"] .term-mac-btn {
+  background: #ececec;
+  border-color: #444444;
+}
+
+.theme-card.is-mac[data-os-slug="mac-os-x-aqua"] .term-preview,
+.theme-card.is-mac[data-os-slug="mac-os-x-pro"] .term-preview {
+  border-radius: 6px;
+}
+
+.theme-card.is-mac[data-os-slug="mac-os-x-aqua"] .term-chrome {
+  background: linear-gradient(180deg, #f7f9fc 0%, #dce4ef 100%);
+  border-bottom-color: #b7c4d6;
+}
+
+.theme-card.is-mac[data-os-slug="mac-os-x-pro"] .term-chrome {
+  background: linear-gradient(180deg, #2d323c 0%, #1c2027 100%);
+  border-bottom-color: #343b46;
+}
+
+.theme-card.is-mac[data-os-slug="mac-os-x-aqua"] .term-mac-btn,
+.theme-card.is-mac[data-os-slug="mac-os-x-pro"] .term-mac-btn {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border-width: 1px;
+}
+
+.theme-card.is-mac[data-os-slug="mac-os-x-aqua"] .term-mac-btn-1,
+.theme-card.is-mac[data-os-slug="mac-os-x-pro"] .term-mac-btn-1 {
+  background: #ff5f56;
+  border-color: #e0443e;
+}
+
+.theme-card.is-mac[data-os-slug="mac-os-x-aqua"] .term-mac-btn-2,
+.theme-card.is-mac[data-os-slug="mac-os-x-pro"] .term-mac-btn-2 {
+  background: #ffbd2e;
+  border-color: #dea123;
+}
+
+.theme-card.is-mac[data-os-slug="mac-os-x-aqua"] .term-mac-btn-3,
+.theme-card.is-mac[data-os-slug="mac-os-x-pro"] .term-mac-btn-3 {
+  background: #27c93f;
+  border-color: #1aab29;
+}
+
+/* Vintage Linux Window Chrome */
+.theme-card.is-linux .term-preview {
+  border-radius: 2px;
+  border: 1.5px solid var(--t-border);
+}
+
+.theme-card.is-linux .term-chrome {
+  padding: 5px 8px;
+  background: var(--t-win-bar, #24292b);
+  color: var(--t-win-fg, #eeeeec);
+  border-bottom: 1.5px solid var(--t-border);
+}
+
+.theme-card.is-linux .term-title {
+  color: var(--t-win-fg, #eeeeec);
+  opacity: 0.95;
+}
+
+.term-linux-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.term-linux-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.term-linux-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.term-linux-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 12px;
+  border: 1px solid currentColor;
+  font-family: var(--font-mono);
+  font-size: 0.56rem;
+  font-weight: 700;
+  line-height: 1;
+  opacity: 0.85;
+}
+
+.theme-card.is-linux[data-os-slug="linux-tty"] .term-preview,
+.theme-card.is-linux[data-os-slug="xterm"] .term-preview {
+  border-radius: 0;
+}
+
+.theme-card.is-linux[data-os-slug="cde"] .term-preview {
+  border-radius: 0;
+  border-color: #7c7770;
+  box-shadow: inset 1px 1px 0 #ebe7e0, inset -1px -1px 0 #66615a;
+}
+
+.theme-card.is-linux[data-os-slug="ubuntu-human"] .term-preview {
+  border-radius: 5px 5px 2px 2px;
+  border-color: #5e2750;
+}
+
+.theme-card.is-linux[data-os-slug="ubuntu-human"] .term-chrome {
+  background: linear-gradient(180deg, #4b183c 0%, #24071b 100%);
+  border-bottom-color: #e95420;
+}
+
+.theme-card.is-linux[data-os-slug="ubuntu-human"] .term-linux-badge {
+  border-color: #e95420;
+  color: #e95420;
+}
+
+.theme-card.is-linux[data-os-slug="gnome-tango"] .term-preview {
+  border-radius: 4px 4px 2px 2px;
+  border-color: #555753;
+}
+
+.theme-card.is-linux[data-os-slug="gnome-tango"] .term-chrome {
+  background: linear-gradient(180deg, #3a4042 0%, #24292b 100%);
+}
+
+html[data-windows="true"] .install-cmd,
+html[data-os="windows"] .install-cmd,
+html[data-os="mac"] .install-cmd,
+html[data-os="linux"] .install-cmd {
+  line-height: 1.07rem;
+}
+
 html[data-win-font="true"] .theme-card.is-windows .term-body,
-html[data-windows="true"][data-win-font="true"] .install-cmd {
-  font-family: "Lucida Console", "VT323", var(--font-mono);
+html[data-win-font="true"] .theme-card.is-os .term-body,
+html[data-windows="true"][data-win-font="true"] .install-cmd,
+html[data-os="windows"][data-win-font="true"] .install-cmd,
+html[data-os="mac"][data-win-font="true"] .install-cmd,
+html[data-os="linux"][data-win-font="true"] .install-cmd {
+  font-family: "Lucida Console", "Liberation Mono", Monaco, "DejaVu Sans Mono", var(--font-mono);
+  font-variant-ligatures: none;
+  font-weight: 400;
+}
+
+html[data-win-font="true"] .theme-card.is-windows .term-body,
+html[data-win-font="true"] .theme-card.is-os .term-body {
+  line-height: 1.15;
+}
+
+/* Single-weight retro eras disable bold prompt weight */
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="windows-3-1"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="windows-95"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="windows-98"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="windows-xp"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="command-prompt"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="command-silver"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="ms-dos"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="qbasic"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="phosphor-amber"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="powershell"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="apple-ii"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="classic-mac-os"] .t-prompt {
+  font-weight: 400;
+}
+
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="linux-tty"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="xterm"] .t-prompt {
+  font-weight: 700;
+}
+
+html[data-win-font="true"] .theme-card.is-windows[data-win-slug="ms-dos"] .term-body,
+html[data-win-font="true"] .theme-card.is-windows[data-win-slug="qbasic"] .term-body {
+  font-family: "PxPlus IBM VGA8", "PxPlus IBM VGA9", "More Perfect DOS VGA", "Perfect DOS VGA 437 Win", "Perfect DOS VGA 437", "BigBlueTermPlus Nerd Font Mono", "BigBlueTerm437 Nerd Font Mono", "VT323", var(--font-mono);
+  font-size: 0.74rem;
+}
+
+html[data-windows="true"][data-win-font="true"][data-win-slug="ms-dos"] .install-cmd,
+html[data-windows="true"][data-win-font="true"][data-win-slug="qbasic"] .install-cmd {
+  font-family: "PxPlus IBM VGA8", "PxPlus IBM VGA9", "More Perfect DOS VGA", "Perfect DOS VGA 437 Win", "Perfect DOS VGA 437", "BigBlueTermPlus Nerd Font Mono", "BigBlueTerm437 Nerd Font Mono", "VT323", var(--font-mono);
+}
+
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="apple-ii"] .term-body {
+  font-family: "Print Char 21", "PxPlus IBM VGA8", "BigBlueTermPlus Nerd Font Mono", "VT323", var(--font-mono);
+  font-size: 0.74rem;
+}
+
+html[data-os-slug="apple-ii"][data-win-font="true"] .install-cmd {
+  font-family: "Print Char 21", "PxPlus IBM VGA8", "BigBlueTermPlus Nerd Font Mono", "VT323", var(--font-mono);
+}
+
+/* Bundled PxPlus IBM MDA precedes Google-loaded VT323 so CRT typography stays crisp offline and online. */
+html[data-win-font="true"] .theme-card.is-windows[data-win-slug="phosphor-amber"] .term-body {
+  font-family: "PxPlus IBM MDA", "Glass TTY VT220", "3270 Nerd Font Mono", "IBM 3270", "VT323", var(--font-mono);
+  font-size: 0.75rem;
+}
+
+html[data-windows="true"][data-win-font="true"][data-win-slug="phosphor-amber"] .install-cmd {
+  font-family: "PxPlus IBM MDA", "Glass TTY VT220", "3270 Nerd Font Mono", "IBM 3270", "VT323", var(--font-mono);
+}
+
+html[data-win-font="true"] .theme-card.is-windows[data-win-slug="windows-3-1"] .term-body,
+html[data-windows="true"][data-win-font="true"][data-win-slug="windows-3-1"] .install-cmd {
+  font-family: "Fixedsys Excelsior", "Fixedsys Excelsior 3.01", "Courier New", Courier, "Liberation Mono", var(--font-mono);
+}
+
+html[data-win-font="true"] .theme-card.is-windows[data-win-slug="windows-95"] .term-body,
+html[data-win-font="true"] .theme-card.is-windows[data-win-slug="windows-98"] .term-body,
+html[data-windows="true"][data-win-font="true"][data-win-slug="windows-95"] .install-cmd,
+html[data-windows="true"][data-win-font="true"][data-win-slug="windows-98"] .install-cmd {
+  font-family: "Fixedsys Excelsior", "Fixedsys Excelsior 3.01", "Lucida Console", "Liberation Mono", Monaco, "DejaVu Sans Mono", var(--font-mono);
+}
+
+html[data-win-font="true"] .theme-card.is-windows[data-win-slug="command-prompt"] .term-body,
+html[data-win-font="true"] .theme-card.is-windows[data-win-slug="command-silver"] .term-body,
+html[data-win-font="true"] .theme-card.is-windows[data-win-slug="windows-xp"] .term-body,
+html[data-windows="true"][data-win-font="true"][data-win-slug="command-prompt"] .install-cmd,
+html[data-windows="true"][data-win-font="true"][data-win-slug="command-silver"] .install-cmd,
+html[data-windows="true"][data-win-font="true"][data-win-slug="windows-xp"] .install-cmd {
+  font-family: "Lucida Console", "Liberation Mono", "DejaVu Sans Mono", var(--font-mono);
+}
+
+html[data-win-font="true"] .theme-card.is-windows[data-win-slug="powershell"] .term-body,
+html[data-win-font="true"] .theme-card.is-windows[data-win-slug="windows-vista"] .term-body,
+html[data-win-font="true"] .theme-card.is-windows[data-win-slug="windows-7"] .term-body,
+html[data-windows="true"][data-win-font="true"][data-win-slug="powershell"] .install-cmd,
+html[data-windows="true"][data-win-font="true"][data-win-slug="windows-vista"] .install-cmd,
+html[data-windows="true"][data-win-font="true"][data-win-slug="windows-7"] .install-cmd {
+  font-family: Consolas, "Cascadia Mono", Menlo, "DejaVu Sans Mono", var(--font-mono);
 }
 
 html[data-win-font="true"] .theme-card.is-windows[data-win-slug="campbell"] .term-body,
 html[data-windows="true"][data-win-font="true"][data-win-slug="campbell"] .install-cmd {
-  font-family: "Consolas", var(--font-mono);
+  font-family: "Cascadia Mono", "Cascadia Mono PL", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", var(--font-mono);
+}
+
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="classic-mac-os"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="system-7"] .term-body,
+html[data-os-slug="classic-mac-os"][data-win-font="true"] .install-cmd,
+html[data-os-slug="system-7"][data-win-font="true"] .install-cmd {
+  font-family: Monaco, "ProFont", "Courier New", "Liberation Mono", "DejaVu Sans Mono", var(--font-mono);
+}
+
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="mac-os-x-aqua"] .term-body,
+html[data-os-slug="mac-os-x-aqua"][data-win-font="true"] .install-cmd {
+  font-family: Monaco, "ProFont", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", var(--font-mono);
+}
+
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="mac-os-x-pro"] .term-body,
+html[data-os-slug="mac-os-x-pro"][data-win-font="true"] .install-cmd {
+  font-family: Menlo, "Meslo LG S", Monaco, Consolas, "Liberation Mono", "DejaVu Sans Mono", var(--font-mono);
+}
+
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="linux-tty"] .term-body,
+html[data-os-slug="linux-tty"][data-win-font="true"] .install-cmd {
+  font-family: Terminus, "Terminus (TTF)", "PxPlus IBM VGA8", "PxPlus IBM VGA9", "More Perfect DOS VGA", "VT323", "Lucida Console", Monaco, "DejaVu Sans Mono", var(--font-mono);
+}
+
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="xterm"] .term-body,
+html[data-os-slug="xterm"][data-win-font="true"] .install-cmd {
+  font-family: "GohuFont 14", "DejaVu Sans Mono", "Liberation Mono", "Courier New", Monaco, var(--font-mono);
+}
+
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="cde"] .term-body,
+html[data-os-slug="cde"][data-win-font="true"] .install-cmd {
+  font-family: "Lucida Sans Typewriter", "Liberation Mono", "DejaVu Sans Mono", "Courier New", Monaco, var(--font-mono);
+}
+
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="ubuntu-human"] .term-body,
+html[data-os-slug="ubuntu-human"][data-win-font="true"] .install-cmd {
+  font-family: "Ubuntu Mono", "Ubuntu Sans Mono", "DejaVu Sans Mono", Consolas, Menlo, var(--font-mono);
+}
+
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="gnome-tango"] .term-body,
+html[data-os-slug="gnome-tango"][data-win-font="true"] .install-cmd {
+  font-family: "DejaVu Sans Mono", "Liberation Mono", Consolas, Menlo, var(--font-mono);
+}
+
+/* Era-matched line heights when Retro font is enabled */
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="ms-dos"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="qbasic"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="phosphor-amber"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="apple-ii"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="linux-tty"] .term-body {
+  line-height: 1.05;
+}
+
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="windows-3-1"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="windows-95"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="powershell"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="classic-mac-os"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="xterm"] .term-body {
+  line-height: 1.12;
+}
+
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="windows-98"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="windows-xp"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="command-prompt"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="command-silver"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="system-7"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="cde"] .term-body {
+  line-height: 1.18;
+}
+
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="campbell"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="windows-vista"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="windows-7"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="mac-os-x-aqua"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="mac-os-x-pro"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="ubuntu-human"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="gnome-tango"] .term-body {
+  line-height: 1.25;
 }
 
 html[data-windows="true"] .install-box {
@@ -1156,6 +1857,28 @@ html[data-windows="true"][data-win-slug="qbasic"] .install-header {
 html[data-windows="true"][data-win-slug="qbasic"] .install-heading,
 html[data-windows="true"][data-win-slug="qbasic"] .install-hint {
   color: #000000;
+}
+
+html[data-windows="true"][data-win-slug="windows-98"] .install-header {
+  background: linear-gradient(90deg, #0a246a 0%, #3a6ea5 55%, #a6caf0 100%);
+}
+
+html[data-windows="true"][data-win-slug="windows-xp"] .install-header {
+  background: linear-gradient(180deg, #2b75f5 0%, #0054e3 50%, #003cb3 100%);
+}
+
+html[data-windows="true"][data-win-slug="windows-vista"] .install-header {
+  background: linear-gradient(180deg, #2b4c6a 0%, #102436 100%);
+}
+
+html[data-windows="true"][data-win-slug="windows-7"] .install-header {
+  background: linear-gradient(180deg, #dceafc 0%, #b9d1ea 100%);
+  color: #14202e;
+}
+
+html[data-windows="true"][data-win-slug="windows-7"] .install-heading,
+html[data-windows="true"][data-win-slug="windows-7"] .install-hint {
+  color: #14202e;
 }
 
 /* Card Footer */
@@ -1880,6 +2603,13 @@ kbd {
   box-shadow: 0 2px 0 var(--shadow-hard);
 }
 
+.footer-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
 .footer-link {
   display: inline-flex;
   align-items: center;
@@ -1972,6 +2702,19 @@ kbd {
     gap: 4px;
   }
 
+  .os-subfilters {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .os-sub-pill {
+    flex: 1 1 0;
+    justify-content: center;
+    padding: 0 6px;
+    font-size: 0.86rem;
+    gap: 4px;
+  }
+
   .retro-font-btn {
     height: 36px;
     padding: 0 10px;
@@ -2041,5 +2784,10 @@ kbd {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  html[data-win-font="true"] .theme-card.is-os[data-cursor-blink="true"] .t-cursor {
+    animation: none !important;
+    opacity: 1;
   }
 }

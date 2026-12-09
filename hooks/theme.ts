@@ -1,8 +1,12 @@
 // Pure conversions from a palette to application themes and the shared accent record.
-import type { Accent, Theme } from '../types'
+import type { Accent, Theme, ThemeOs } from '../types'
 import { THEMES } from './themes'
 
 export { THEMES } from './themes'
+export type { ThemeOs } from '../types'
+
+export const themeOs = (theme: Theme): ThemeOs | undefined => theme.os ?? (theme.windows ? 'windows' : undefined)
+export const isOsTheme = (theme: Theme): boolean => themeOs(theme) !== undefined
 
 export const WT_PROFILE_GUID = '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}'
 
@@ -277,8 +281,14 @@ export function toWtScheme(theme: Theme): WtScheme {
   }
 }
 
-/** Classic Windows/DOS era titlebar, cursor, and optional font profile for a `windows: true` theme. */
-export type RetroCursor = 'vintage' | 'filledBox'
+/** Classic OS era titlebar, cursor, and optional font profile for an OS theme. */
+export type RetroCursorShape = 'block' | 'bar' | 'underline'
+export type RetroCursor = 'vintage' | 'filledBox' | 'bar' | 'underscore'
+export type RetroCursorSpec = {
+  shape: RetroCursorShape
+  wtShape: RetroCursor
+  blink: boolean
+}
 export type RetroAntialiasing = 'aliased' | 'cleartype' | 'grayscale'
 export type RetroPlatform = 'windows' | 'macos' | 'linux'
 export type RetroFontOptions = {
@@ -332,11 +342,36 @@ export type WarpRetroState = {
   font_name?: RetroSlot<string>
   ligature_rendering_enabled?: RetroSlot<boolean>
 }
+export type VscodeRetroState = {
+  fontFamily?: RetroSlot<string>
+  fontWeight?: RetroSlot<string>
+  fontWeightBold?: RetroSlot<string>
+  lineHeight?: RetroSlot<number>
+  cursorStyle?: RetroSlot<string>
+  cursorBlinking?: RetroSlot<boolean>
+}
+
+export function normalizeVscodeRetroState(
+  prev: VscodeRetroState | RetroSlot<string> | undefined,
+): VscodeRetroState | undefined {
+  if (!prev || typeof prev !== 'object') return undefined
+  if ('applied' in prev && 'hadKey' in prev) return { fontFamily: prev as RetroSlot<string> }
+  return prev as VscodeRetroState
+}
+
+export type GhosttyRetroState = {
+  fontFamily?: RetroSlot<string | string[]>
+  adjustCellHeight?: RetroSlot<string>
+  cursorStyle?: RetroSlot<string>
+  cursorStyleBlink?: RetroSlot<boolean>
+}
+
 export type RetroState = {
   wt?: Record<string, WtRetroState>
   herdr?: Record<string, HerdrRetroState>
   warp?: Record<string, WarpRetroState>
-  vscode?: Record<string, RetroSlot<string>>
+  vscode?: Record<string, VscodeRetroState>
+  ghostty?: Record<string, GhosttyRetroState>
 }
 
 const sameSlotValue = (a: unknown, b: unknown): boolean =>
@@ -470,6 +505,9 @@ export const RETRO_FONT_FILES: Readonly<Record<string, readonly string[]>> = {
   'More Perfect DOS VGA': ['MorePerfectDOSVGA.ttf'],
   'Perfect DOS VGA 437 Win': ['Perfect DOS VGA 437 Win.ttf'],
   'Perfect DOS VGA 437': ['Perfect DOS VGA 437.ttf'],
+  'BigBlueTerm NF': ['BigBlueTermNF-Regular.ttf', 'BigBlueTermPlusNerdFontMono-Regular.ttf', 'BigBlueTerm437NerdFontMono-Regular.ttf'],
+  'BigBlueTermPlus NF': ['BigBlueTermPlusNF-Regular.ttf', 'BigBlueTermPlusNerdFontMono-Regular.ttf'],
+  'BigBlueTerm437 NF': ['BigBlueTerm437NF-Regular.ttf', 'BigBlueTerm437NerdFontMono-Regular.ttf'],
   'BigBlueTermPlus Nerd Font Mono': ['BigBlueTermPlusNerdFontMono-Regular.ttf'],
   'BigBlueTerm437 Nerd Font Mono': ['BigBlueTerm437NerdFontMono-Regular.ttf'],
   'Glass TTY VT220': ['Glass_TTY_VT220.ttf'],
@@ -483,9 +521,53 @@ export const RETRO_FONT_FILES: Readonly<Record<string, readonly string[]>> = {
   'Fixedsys Excelsior': ['FSEX302.ttf'],
   'Cascadia Mono': ['CascadiaMono.ttf'],
   'Cascadia Mono PL': ['CascadiaMonoPL.ttf'],
+  'CaskaydiaMono NF': ['CaskaydiaMonoNF-Regular.ttf', 'CaskaydiaMonoNerdFontMono-Regular.ttf', 'CaskaydiaMonoNerdFont-Regular.ttf', 'CaskaydiaMono NF Regular.ttf'],
+  'CaskaydiaMono Nerd Font': ['CaskaydiaMonoNerdFont-Regular.ttf', 'CaskaydiaMonoNF-Regular.ttf'],
+  'CaskaydiaMono Nerd Font Mono': ['CaskaydiaMonoNerdFontMono-Regular.ttf', 'CaskaydiaMonoNF-Regular.ttf'],
   'Consolas': ['consola.ttf', 'Consolas.ttf'],
   'Courier New': ['cour.ttf', 'Courier_New.ttf', 'Courier New.ttf'],
+  'Lucida Console': ['lucon.ttf', 'LucidaConsole.ttf'],
+  'Lucida Sans Typewriter': ['ltype.ttf', 'LucidaSansTypewriterRegular.ttf', 'LucidaTypewriterRegular.ttf'],
   'Liberation Mono': ['LiberationMono-Regular.ttf'],
+  'Print Char 21': ['PrintChar21.ttf'],
+  'ProFontWindows': ['ProFontWindows.ttf'],
+  'ProFont': ['ProFontWindows.ttf', 'ProFontIIx.ttf'],
+  'ProFontIIx': ['ProFontIIx.ttf'],
+  'ProFont IIx NF': ['ProFontIIxNF-Regular.ttf', 'ProFontIIxNerdFontMono-Regular.ttf', 'ProFontIIxNerdFont-Regular.ttf', 'ProFont IIx NF Regular.ttf'],
+  'ProFont IIx Nerd Font': ['ProFontIIxNerdFont-Regular.ttf', 'ProFontIIxNF-Regular.ttf'],
+  'ProFont IIx Nerd Font Mono': ['ProFontIIxNerdFontMono-Regular.ttf', 'ProFontIIxNF-Regular.ttf'],
+  'ProFontIIx NF': ['ProFontIIxNF-Regular.ttf', 'ProFontIIxNerdFontMono-Regular.ttf', 'ProFontIIxNerdFont-Regular.ttf'],
+  'ProFontIIx Nerd Font': ['ProFontIIxNerdFont-Regular.ttf', 'ProFontIIxNF-Regular.ttf'],
+  'ProFontIIx Nerd Font Mono': ['ProFontIIxNerdFontMono-Regular.ttf', 'ProFontIIxNF-Regular.ttf'],
+  'Meslo LG S': ['MesloLGS-Regular.ttf'],
+  'MesloLGS NF': ['MesloLGSNF-Regular.ttf', 'MesloLGSNerdFontMono-Regular.ttf', 'MesloLGSNerdFont-Regular.ttf', 'MesloLGS NF Regular.ttf'],
+  'MesloLGS Nerd Font': ['MesloLGSNerdFont-Regular.ttf', 'MesloLGSNF-Regular.ttf'],
+  'MesloLGS Nerd Font Mono': ['MesloLGSNerdFontMono-Regular.ttf', 'MesloLGSNF-Regular.ttf'],
+  'Monaco': ['Monaco.ttf', 'Monaco.dfont'],
+  'Menlo': ['Menlo.ttc', 'Menlo-Regular.ttf'],
+  'DejaVu Sans Mono': ['DejaVuSansMono.ttf'],
+  'DejaVuSansM NF': ['DejaVuSansMNF-Regular.ttf', 'DejaVuSansMNerdFontMono-Regular.ttf', 'DejaVuSansMNerdFont-Regular.ttf', 'DejaVuSansM NF Regular.ttf'],
+  'DejaVuSansM Nerd Font': ['DejaVuSansMNerdFont-Regular.ttf', 'DejaVuSansMNF-Regular.ttf'],
+  'DejaVuSansM Nerd Font Mono': ['DejaVuSansMNerdFontMono-Regular.ttf', 'DejaVuSansMNF-Regular.ttf'],
+  'Ubuntu Mono': ['UbuntuMono-R.ttf', 'UbuntuMono-Regular.ttf'],
+  'UbuntuMono NF': ['UbuntuMonoNF-Regular.ttf', 'UbuntuMonoNerdFontMono-Regular.ttf', 'UbuntuMonoNerdFont-Regular.ttf', 'UbuntuMono NF Regular.ttf'],
+  'UbuntuMono Nerd Font': ['UbuntuMonoNerdFont-Regular.ttf', 'UbuntuMonoNF-Regular.ttf'],
+  'UbuntuMono Nerd Font Mono': ['UbuntuMonoNerdFontMono-Regular.ttf', 'UbuntuMonoNF-Regular.ttf'],
+  'Ubuntu Sans Mono': ['UbuntuSansMono-Regular.ttf', 'UbuntuSansMono[wght].ttf'],
+  'Terminus': ['Terminus.ttf', 'TerminusTTF.ttf'],
+  'Terminus (TTF)': ['TerminusTTF.ttf', 'Terminus.ttf'],
+  'Terminus TTF': ['TerminusTTF.ttf', 'Terminus.ttf'],
+  'GohuFont': ['gohufont-14.ttf'],
+  'GohuFont 14': ['gohufont-14.ttf'],
+  'GohuFont 14 NF': ['GohuFont14NF-Regular.ttf', 'GohuFont14NerdFontMono-Regular.ttf', 'GohuFont14NerdFont-Regular.ttf', 'GohuFontuni14NerdFontMono-Regular.ttf', 'GohuFont 14 NF Regular.ttf'],
+  'GohuFont 14 Nerd Font': ['GohuFont14NerdFont-Regular.ttf', 'GohuFontuni14NerdFont-Regular.ttf', 'GohuFont14NF-Regular.ttf'],
+  'GohuFont 14 Nerd Font Mono': ['GohuFont14NerdFontMono-Regular.ttf', 'GohuFontuni14NerdFontMono-Regular.ttf', 'GohuFont14NF-Regular.ttf'],
+  'GohuFont14 NF': ['GohuFont14NF-Regular.ttf', 'GohuFont14NerdFontMono-Regular.ttf', 'GohuFont14NerdFont-Regular.ttf'],
+  'GohuFont14 Nerd Font': ['GohuFont14NerdFont-Regular.ttf', 'GohuFont14NF-Regular.ttf'],
+  'GohuFont14 Nerd Font Mono': ['GohuFont14NerdFontMono-Regular.ttf', 'GohuFont14NF-Regular.ttf'],
+  'GohuFont uni14 NF': ['GohuFontuni14NF-Regular.ttf', 'GohuFontuni14NerdFontMono-Regular.ttf', 'GohuFontuni14NerdFont-Regular.ttf'],
+  'GohuFont uni14 Nerd Font': ['GohuFontuni14NerdFont-Regular.ttf', 'GohuFontuni14NF-Regular.ttf'],
+  'GohuFont uni14 Nerd Font Mono': ['GohuFontuni14NerdFontMono-Regular.ttf', 'GohuFontuni14NF-Regular.ttf'],
 }
 
 const RETRO_VGA_FACES = [
@@ -502,12 +584,15 @@ const RETRO_VGA_FACES = [
   'Perfect DOS VGA 437',
   'BigBlueTermPlus Nerd Font Mono',
   'BigBlueTerm437 Nerd Font Mono',
+  'BigBlueTerm NF',
+  'BigBlueTermPlus NF',
+  'BigBlueTerm437 NF',
   'VT323',
 ] as const
 
 const RETRO_CRT_FACES = [
-  'Glass TTY VT220',
   'PxPlus IBM MDA',
+  'Glass TTY VT220',
   'Ac437 IBM MDA',
   'Mx437 IBM MDA',
   'VT323',
@@ -515,54 +600,168 @@ const RETRO_CRT_FACES = [
   'IBM 3270',
 ] as const
 
-const RETRO_FIXEDSYS_FACES = ['Fixedsys Excelsior 3.01', 'Fixedsys Excelsior'] as const
+const RETRO_FIXEDSYS_FACES = ['Fixedsys Excelsior', 'Fixedsys Excelsior 3.01'] as const
 
-/** Optional font family names to probe on disk for a Windows theme slug and host platform. */
+const CASCADIA_NF_TWINS = [
+  'CaskaydiaMono NF',
+  'CaskaydiaMono Nerd Font',
+  'CaskaydiaMono Nerd Font Mono',
+  'Cascadia Mono PL',
+] as const
+
+const PROFONT_FACES = [
+  'Monaco',
+  'ProFontWindows',
+  'ProFont',
+  'ProFontIIx',
+  'ProFont IIx NF',
+  'ProFont IIx Nerd Font',
+  'ProFont IIx Nerd Font Mono',
+  'ProFontIIx NF',
+  'ProFontIIx Nerd Font',
+  'ProFontIIx Nerd Font Mono',
+] as const
+
+const MESLO_FACES = [
+  'Menlo',
+  'Meslo LG S',
+  'MesloLGS NF',
+  'MesloLGS Nerd Font',
+  'MesloLGS Nerd Font Mono',
+] as const
+
+const GOHU_FACES = [
+  'GohuFont',
+  'GohuFont 14',
+  'GohuFont 14 NF',
+  'GohuFont 14 Nerd Font',
+  'GohuFont 14 Nerd Font Mono',
+  'GohuFont14 NF',
+  'GohuFont14 Nerd Font',
+  'GohuFont14 Nerd Font Mono',
+  'GohuFont uni14 NF',
+  'GohuFont uni14 Nerd Font',
+  'GohuFont uni14 Nerd Font Mono',
+] as const
+
+const TERMINUS_FACES = ['Terminus (TTF)', 'Terminus', 'Terminus TTF'] as const
+
+const DEJAVU_FACES = [
+  'DejaVu Sans Mono',
+  'DejaVuSansM NF',
+  'DejaVuSansM Nerd Font',
+  'DejaVuSansM Nerd Font Mono',
+] as const
+
+const UBUNTU_FACES = [
+  'Ubuntu Mono',
+  'UbuntuMono NF',
+  'UbuntuMono Nerd Font',
+  'UbuntuMono Nerd Font Mono',
+] as const
+
+/** Optional font family names to probe on disk for an OS theme slug and host platform. */
 export function retroFontProbesFor(slug: string, platform: RetroPlatform): readonly string[] {
   switch (slug) {
     case 'campbell':
       return ['Cascadia Mono', 'Cascadia Mono PL']
     case 'powershell':
+    case 'windows-vista':
+    case 'windows-7':
       return platform === 'windows' ? [] : ['Consolas']
     case 'windows-3-1':
       return platform === 'linux'
         ? [...RETRO_FIXEDSYS_FACES, 'Courier New', 'Liberation Mono']
         : RETRO_FIXEDSYS_FACES
+    case 'windows-95':
+    case 'windows-98':
+      return platform === 'linux'
+        ? [...RETRO_FIXEDSYS_FACES, 'Liberation Mono']
+        : RETRO_FIXEDSYS_FACES
     case 'ms-dos':
     case 'qbasic':
+    case 'apple-ii':
       return RETRO_VGA_FACES
     case 'phosphor-amber':
       return RETRO_CRT_FACES
+    case 'classic-mac-os':
+    case 'system-7':
+      return ['Monaco', 'Courier New', 'Liberation Mono']
+    case 'mac-os-x-aqua':
+      return ['Monaco', 'Menlo', 'Liberation Mono']
+    case 'mac-os-x-pro':
+      return ['Menlo', 'Monaco', 'Liberation Mono']
+    case 'linux-tty':
+      return ['Terminus', ...RETRO_VGA_FACES]
+    case 'xterm':
+    case 'cde':
+      return ['DejaVu Sans Mono', 'Liberation Mono', 'Courier New']
+    case 'ubuntu-human':
+      return ['Ubuntu Mono', 'Ubuntu Sans Mono', 'DejaVu Sans Mono']
+    case 'gnome-tango':
+      return ['DejaVu Sans Mono', 'Liberation Mono']
     default:
       return []
   }
 }
 
-/** Era-accurate retro font and antialiasing profile for a `windows: true` theme. */
+/** Era-accurate retro font and antialiasing profile for an OS theme. */
 export function retroFontOf(theme: Theme, options: RetroFontOptions = {}): RetroFontSpec {
   const platform = options.platform ?? 'windows'
   const pick = (names: readonly string[]) => names.find(name => options.installed?.has(name))
+  const hasInstalled = (options.installed?.size ?? 0) > 0
   const stockFallback = platform === 'windows' ? 'Lucida Console' : platform === 'macos' ? 'Monaco' : 'DejaVu Sans Mono'
 
   switch (theme.slug) {
     case 'campbell':
       if (platform === 'windows') {
-        if (!options.installed?.has('Cascadia Mono')) {
-          const pl = pick(['Cascadia Mono PL'])
-          if (pl) return { face: pl, wtFace: 'Cascadia Mono', antialiasingMode: 'cleartype' }
+        if (options.installed?.has('Cascadia Mono')) {
+          return { face: 'Cascadia Mono', antialiasingMode: 'cleartype' }
         }
+        const twin = pick(CASCADIA_NF_TWINS)
+        if (twin) return { face: twin, wtFace: 'Cascadia Mono', antialiasingMode: 'cleartype' }
         return options.hasSystemCascadia === false
           ? { face: 'Consolas', wtFace: 'Cascadia Mono', antialiasingMode: 'cleartype' }
           : { face: 'Cascadia Mono', antialiasingMode: 'cleartype' }
       }
       return {
-        face: pick(['Cascadia Mono', 'Cascadia Mono PL']) ?? (platform === 'macos' ? 'Menlo' : 'DejaVu Sans Mono'),
+        face: pick(['Cascadia Mono', ...CASCADIA_NF_TWINS]) ?? (platform === 'macos' ? 'Menlo' : 'DejaVu Sans Mono'),
         antialiasingMode: 'cleartype',
       }
     case 'powershell':
-      if (platform === 'windows') return { face: 'Consolas', antialiasingMode: 'cleartype' }
+    case 'windows-vista':
+    case 'windows-7':
+      if (platform === 'windows') {
+        const winFace = !hasInstalled || options.installed?.has('Consolas')
+          ? 'Consolas'
+          : pick(['Consolas', 'Cascadia Mono', ...CASCADIA_NF_TWINS]) ?? 'Consolas'
+        return { face: winFace, antialiasingMode: 'cleartype' }
+      }
       return {
-        face: pick(['Consolas']) ?? (platform === 'macos' ? 'Menlo' : 'DejaVu Sans Mono'),
+        face: pick(['Consolas', 'Cascadia Mono', ...CASCADIA_NF_TWINS]) ?? (platform === 'macos' ? 'Menlo' : 'DejaVu Sans Mono'),
+        antialiasingMode: 'cleartype',
+      }
+    case 'command-prompt':
+    case 'command-silver':
+      if (platform === 'windows') {
+        const winFace = !hasInstalled || options.installed?.has('Lucida Console')
+          ? 'Lucida Console'
+          : pick(['Lucida Console', 'Liberation Mono']) ?? stockFallback
+        return { face: winFace, antialiasingMode: 'aliased' }
+      }
+      return {
+        face: pick(['Lucida Console', 'Liberation Mono']) ?? stockFallback,
+        antialiasingMode: 'aliased',
+      }
+    case 'windows-xp':
+      if (platform === 'windows') {
+        const winFace = !hasInstalled || options.installed?.has('Lucida Console')
+          ? 'Lucida Console'
+          : pick(['Lucida Console', 'Liberation Mono']) ?? stockFallback
+        return { face: winFace, antialiasingMode: 'cleartype' }
+      }
+      return {
+        face: pick(['Lucida Console', 'Liberation Mono']) ?? stockFallback,
         antialiasingMode: 'cleartype',
       }
     case 'windows-3-1': {
@@ -575,23 +774,93 @@ export function retroFontOf(theme: Theme, options: RetroFontOptions = {}): Retro
       }
       return { face: fixedsys ?? 'Courier New', antialiasingMode: 'aliased' }
     }
+    case 'windows-95':
+    case 'windows-98': {
+      const fixedsys = pick(RETRO_FIXEDSYS_FACES)
+      if (platform === 'linux') {
+        return {
+          face: fixedsys ?? pick(['Liberation Mono']) ?? stockFallback,
+          antialiasingMode: 'aliased',
+        }
+      }
+      return { face: fixedsys ?? stockFallback, antialiasingMode: 'aliased' }
+    }
     case 'ms-dos':
     case 'qbasic':
       return { face: pick(RETRO_VGA_FACES) ?? stockFallback, antialiasingMode: 'aliased' }
+    case 'apple-ii':
+      return { face: pick(['Print Char 21', ...RETRO_VGA_FACES]) ?? stockFallback, antialiasingMode: 'aliased' }
     case 'phosphor-amber': {
       const crt = pick(RETRO_CRT_FACES)
       const antialiasingMode: RetroAntialiasing = crt === '3270 Nerd Font Mono' || crt === 'IBM 3270' ? 'grayscale' : 'aliased'
       return { face: crt ?? stockFallback, antialiasingMode }
     }
+    case 'classic-mac-os':
+    case 'system-7':
+      if (platform === 'macos') return { face: pick(PROFONT_FACES) ?? 'Monaco', antialiasingMode: 'aliased' }
+      if (platform === 'windows') return { face: pick(PROFONT_FACES) ?? 'Courier New', antialiasingMode: 'aliased' }
+      return { face: pick([...PROFONT_FACES, 'Courier New', 'Liberation Mono']) ?? 'DejaVu Sans Mono', antialiasingMode: 'aliased' }
+    case 'mac-os-x-aqua':
+      if (platform === 'macos') return { face: pick([...PROFONT_FACES, 'Menlo']) ?? 'Monaco', antialiasingMode: 'grayscale' }
+      if (platform === 'windows') return { face: pick([...PROFONT_FACES, 'Menlo']) ?? 'Consolas', antialiasingMode: 'grayscale' }
+      return { face: pick([...PROFONT_FACES, 'Menlo', 'Liberation Mono']) ?? 'DejaVu Sans Mono', antialiasingMode: 'grayscale' }
+    case 'mac-os-x-pro':
+      if (platform === 'macos') return { face: pick([...MESLO_FACES, 'Monaco']) ?? 'Menlo', antialiasingMode: 'grayscale' }
+      if (platform === 'windows') return { face: pick([...MESLO_FACES, 'Monaco']) ?? 'Consolas', antialiasingMode: 'grayscale' }
+      return { face: pick([...MESLO_FACES, 'Monaco', 'Liberation Mono']) ?? 'DejaVu Sans Mono', antialiasingMode: 'grayscale' }
+    case 'linux-tty':
+      return { face: pick([...TERMINUS_FACES, ...RETRO_VGA_FACES]) ?? stockFallback, antialiasingMode: 'aliased' }
+    case 'xterm':
+      if (platform === 'windows') return { face: pick([...GOHU_FACES, 'DejaVu Sans Mono', 'Liberation Mono']) ?? 'Courier New', antialiasingMode: 'aliased' }
+      if (platform === 'macos') return { face: pick([...GOHU_FACES, 'DejaVu Sans Mono', 'Liberation Mono']) ?? 'Monaco', antialiasingMode: 'aliased' }
+      return { face: pick([...GOHU_FACES, 'DejaVu Sans Mono', 'Liberation Mono', 'Courier New']) ?? 'DejaVu Sans Mono', antialiasingMode: 'aliased' }
+    case 'cde':
+      if (platform === 'windows') return { face: pick(['Lucida Sans Typewriter', 'Liberation Mono', 'DejaVu Sans Mono']) ?? 'Courier New', antialiasingMode: 'aliased' }
+      if (platform === 'macos') return { face: pick(['Lucida Sans Typewriter', 'Liberation Mono', 'DejaVu Sans Mono']) ?? 'Monaco', antialiasingMode: 'aliased' }
+      return { face: pick(['Lucida Sans Typewriter', 'Liberation Mono', 'DejaVu Sans Mono', 'Courier New']) ?? 'DejaVu Sans Mono', antialiasingMode: 'aliased' }
+    case 'ubuntu-human':
+      return {
+        face: pick([...UBUNTU_FACES, 'Ubuntu Sans Mono', 'DejaVu Sans Mono'])
+          ?? (platform === 'windows' ? 'Consolas' : platform === 'macos' ? 'Menlo' : 'DejaVu Sans Mono'),
+        antialiasingMode: 'grayscale',
+      }
+    case 'gnome-tango':
+      return {
+        face: pick([...DEJAVU_FACES, 'Liberation Mono'])
+          ?? (platform === 'windows' ? 'Consolas' : platform === 'macos' ? 'Menlo' : 'DejaVu Sans Mono'),
+        antialiasingMode: 'grayscale',
+      }
     default:
       return { face: stockFallback, antialiasingMode: 'aliased' }
   }
 }
 
+export function retroCursorSpecOf(theme: Theme): RetroCursorSpec {
+  switch (theme.slug) {
+    case 'ms-dos':
+    case 'qbasic':
+    case 'apple-ii':
+    case 'classic-mac-os':
+    case 'ubuntu-human':
+      return { shape: 'block', wtShape: 'filledBox', blink: true }
+    case 'phosphor-amber':
+    case 'mac-os-x-pro':
+    case 'xterm':
+      return { shape: 'block', wtShape: 'filledBox', blink: false }
+    case 'windows-vista':
+    case 'windows-7':
+    case 'system-7':
+    case 'mac-os-x-aqua':
+    case 'cde':
+    case 'gnome-tango':
+      return { shape: 'bar', wtShape: 'bar', blink: true }
+    default:
+      return { shape: 'underline', wtShape: 'vintage', blink: true }
+  }
+}
+
 export function retroCursorOf(theme: Theme): RetroCursor {
-  return theme.slug === 'ms-dos' || theme.slug === 'qbasic' || theme.slug === 'phosphor-amber'
-    ? 'filledBox'
-    : 'vintage'
+  return retroCursorSpecOf(theme).wtShape
 }
 
 function wtWindowColors(theme: Theme): { titlebar: string; frame: string } {
@@ -600,6 +869,11 @@ function wtWindowColors(theme: Theme): { titlebar: string; frame: string } {
     case 'ms-dos': return { titlebar: '#000000', frame: '#555555' }
     case 'phosphor-amber': return { titlebar: '#000000', frame: '#805500' }
     case 'qbasic': return { titlebar: '#AAAAAA', frame: '#00AAAA' }
+    case 'windows-95': return { titlebar: '#000080', frame: '#C0C0C0' }
+    case 'windows-98': return { titlebar: '#0A246A', frame: '#A6CAF0' }
+    case 'windows-xp': return { titlebar: '#0054E3', frame: '#3A6EA5' }
+    case 'windows-vista': return { titlebar: '#102436', frame: '#2B4C6A' }
+    case 'windows-7': return { titlebar: '#B9D1EA', frame: '#5A87B8' }
     default: return { titlebar: '#000080', frame: '#C0C0C0' }
   }
 }
@@ -638,7 +912,7 @@ export function toOrcaRequest(theme: Theme) {
   const terminal = Object.fromEntries(
     Object.entries({ ...colors, cursor: cursorColor!, magenta: purple!, brightMagenta: brightPurple! }).map(([key, hex]) => [key, hex.toLowerCase()]),
   )
-  if (!theme.windows) {
+  if (!isOsTheme(theme)) {
     return { name: theme.label, mode: theme.dark ? 'dark' : 'light', terminal } as const
   }
   const c = theme.colors
@@ -981,8 +1255,38 @@ export function updateHerdrSettings(text: string | undefined, theme: Theme): str
   return JSON.stringify({ ...settings, theme: HERDR_THEME, appearance: theme.dark ? 'dark' : 'light', colors: toHerdrColors(theme) }, null, 2) + '\n'
 }
 
-const HERDR_12PX_FACES = new Set(['BigBlueTermPlus Nerd Font Mono', 'BigBlueTerm437 Nerd Font Mono'])
-const HERDR_14PX_FACES = new Set(['PxPlus IBM MDA', 'Ac437 IBM MDA', 'Mx437 IBM MDA'])
+const HERDR_12PX_FACES = new Set([
+  'BigBlueTermPlus Nerd Font Mono',
+  'BigBlueTerm437 Nerd Font Mono',
+  'BigBlueTerm NF',
+  'BigBlueTermPlus NF',
+  'BigBlueTerm437 NF',
+  'ProFontWindows',
+  'ProFont',
+  'ProFontIIx',
+  'ProFont IIx NF',
+  'ProFont IIx Nerd Font',
+  'ProFont IIx Nerd Font Mono',
+  'ProFontIIx NF',
+  'ProFontIIx Nerd Font',
+  'ProFontIIx Nerd Font Mono',
+])
+const HERDR_14PX_FACES = new Set([
+  'PxPlus IBM MDA',
+  'Ac437 IBM MDA',
+  'Mx437 IBM MDA',
+  'GohuFont',
+  'GohuFont 14',
+  'GohuFont 14 NF',
+  'GohuFont 14 Nerd Font',
+  'GohuFont 14 Nerd Font Mono',
+  'GohuFont14 NF',
+  'GohuFont14 Nerd Font',
+  'GohuFont14 Nerd Font Mono',
+  'GohuFont uni14 NF',
+  'GohuFont uni14 Nerd Font',
+  'GohuFont uni14 Nerd Font Mono',
+])
 const HERDR_20PX_FACES = new Set(['Glass TTY VT220'])
 const HERDR_16PX_FACES = new Set([
   'PxPlus IBM VGA8',
@@ -998,6 +1302,10 @@ const HERDR_16PX_FACES = new Set([
   'Perfect DOS VGA 437',
   'Fixedsys Excelsior 3.01',
   'Fixedsys Excelsior',
+  'Print Char 21',
+  'Terminus (TTF)',
+  'Terminus',
+  'Terminus TTF',
   '3270 Nerd Font Mono',
   'IBM 3270',
   'VT323',
@@ -1049,29 +1357,82 @@ export function retroMetricsOf(
 
   let herdrLineHeight = 1.05
   let wtCellHeight = '1.05'
-  if (isModernWt) {
+  let herdrBoldWeight = 400
+  if (spec.face === '3270 Nerd Font Mono' || spec.face === 'IBM 3270') {
+    herdrLineHeight = 1
+    wtCellHeight = '1.09'
+  } else if (isModernWt) {
     herdrLineHeight = 1.03
     wtCellHeight = '1.2'
+    herdrBoldWeight = 600
   } else if (options.themeSlug === 'powershell' || (!options.themeSlug && spec.face === 'Consolas')) {
     herdrLineHeight = 1
     wtCellHeight = '1.17'
+  } else if (options.themeSlug === 'windows-3-1') {
+    herdrLineHeight = 1
+    wtCellHeight = HERDR_16PX_FACES.has(spec.face) ? '1.0' : '1.13'
+  } else if (options.themeSlug === 'windows-95') {
+    herdrLineHeight = 1
+    wtCellHeight = '1.05'
+  } else if (options.themeSlug === 'windows-98') {
+    herdrLineHeight = 1.02
+    wtCellHeight = '1.06'
+  } else if (options.themeSlug === 'windows-xp') {
+    herdrLineHeight = 1.05
+    wtCellHeight = '1.12'
+  } else if (options.themeSlug === 'windows-vista' || options.themeSlug === 'windows-7') {
+    herdrLineHeight = 1.02
+    wtCellHeight = '1.16'
+    herdrBoldWeight = 600
+  } else if (options.themeSlug === 'classic-mac-os') {
+    herdrLineHeight = 1
+    wtCellHeight = '1.05'
+  } else if (options.themeSlug === 'system-7') {
+    herdrLineHeight = 1.02
+    wtCellHeight = '1.08'
+    herdrBoldWeight = 600
   } else if (
-    spec.face === 'Courier New' ||
-    (options.themeSlug === 'windows-3-1' && !HERDR_16PX_FACES.has(spec.face))
+    options.themeSlug === 'mac-os-x-aqua' ||
+    options.themeSlug === 'mac-os-x-pro' ||
+    options.themeSlug === 'ubuntu-human'
   ) {
+    herdrLineHeight = 1.05
+    wtCellHeight = '1.15'
+    herdrBoldWeight = 600
+  } else if (options.themeSlug === 'linux-tty') {
     herdrLineHeight = 1
-    wtCellHeight = '1.13'
-  } else if (spec.face === '3270 Nerd Font Mono' || spec.face === 'IBM 3270') {
+    wtCellHeight = '1.0'
+    herdrBoldWeight = 700
+  } else if (options.themeSlug === 'xterm') {
     herdrLineHeight = 1
-    wtCellHeight = '1.09'
+    wtCellHeight = '1.05'
+    herdrBoldWeight = 700
+  } else if (options.themeSlug === 'cde') {
+    herdrLineHeight = 1.05
+    wtCellHeight = '1.1'
+    herdrBoldWeight = 600
+  } else if (options.themeSlug === 'gnome-tango') {
+    herdrLineHeight = 1.04
+    wtCellHeight = '1.14'
+    herdrBoldWeight = 600
+  } else if (
+    options.themeSlug === 'command-prompt' ||
+    options.themeSlug === 'command-silver'
+  ) {
+    herdrLineHeight = 1.05
+    wtCellHeight = '1.05'
   } else if (
     options.themeSlug === 'ms-dos' ||
     options.themeSlug === 'qbasic' ||
     options.themeSlug === 'phosphor-amber' ||
-    fixedSize
+    options.themeSlug === 'apple-ii' ||
+    (!options.themeSlug && fixedSize)
   ) {
     herdrLineHeight = 1
     wtCellHeight = '1.0'
+  } else if (!options.themeSlug && spec.face === 'Courier New') {
+    herdrLineHeight = 1
+    wtCellHeight = '1.13'
   }
 
   return {
@@ -1079,13 +1440,13 @@ export function retroMetricsOf(
     herdrFontSize,
     ...(wtFontSize !== undefined ? { wtFontSize } : {}),
     fontWeight: 400,
-    herdrBoldWeight: isModernWt ? 600 : 400,
+    herdrBoldWeight,
     wtFontWeight: 'normal',
     herdrLineHeight,
     herdrCellWidth: 1,
     wtCellHeight,
     wtCellWidth: '1.0ch',
-    ...(isModernWt ? {} : { wtIntenseTextStyle: 'none' }),
+    ...(herdrBoldWeight < 600 ? { wtIntenseTextStyle: 'none' } : {}),
   }
 }
 
@@ -1439,10 +1800,18 @@ export function parseJsonc(text: string): Record<string, unknown> {
   return jsoncObject(jsoncTokens(text))
 }
 
+export type VscodeRetroOptions = {
+  wantFont?: string
+  retroFont?: RetroFontSpec
+  metrics?: RetroFontMetrics
+  windowsFont?: boolean
+  slot?: VscodeRetroState | RetroSlot<string>
+}
+
 export function updateVscodeSettings(
   text: string | undefined,
   theme: Theme,
-  fontOpt?: { wantFont?: string; slot?: RetroSlot<string> },
+  fontOpt?: VscodeRetroOptions,
 ): string {
   return updateVscodeSettingsWithState(text, theme, fontOpt).text
 }
@@ -1450,8 +1819,8 @@ export function updateVscodeSettings(
 export function updateVscodeSettingsWithState(
   text: string | undefined,
   theme: Theme,
-  fontOpt?: { wantFont?: string; slot?: RetroSlot<string> },
-): { text: string; slot?: RetroSlot<string> } {
+  fontOpt?: VscodeRetroOptions,
+): { text: string; slot?: VscodeRetroState } {
   const base = text?.trim() ? text : '{\n}\n'
   const tokens = jsoncTokens(base)
   const settings = jsoncObject(tokens)
@@ -1468,19 +1837,89 @@ export function updateVscodeSettingsWithState(
     ['workbench.colorCustomizations', scoped('workbench.colorCustomizations', toVscodeColors(theme))],
     ['editor.tokenColorCustomizations', scoped('editor.tokenColorCustomizations', toVscodeTokenColors(theme))],
   ])
-  let nextSlot = fontOpt?.slot
-  let removeFontKey = false
+
+  const prevState = normalizeVscodeRetroState(fontOpt?.slot)
+  let nextSlot: VscodeRetroState | undefined = prevState
+  const removeKeys = new Set<string>()
   if (fontOpt) {
-    const hasFont = Object.hasOwn(settings, 'terminal.integrated.fontFamily')
-    const curFont = typeof settings['terminal.integrated.fontFamily'] === 'string'
-      ? (settings['terminal.integrated.fontFamily'] as string)
-      : undefined
-    const synced = syncSlot(hasFont, curFont, fontOpt.wantFont, fontOpt.slot)
-    nextSlot = synced.slot
-    if (synced.write) {
-      if (synced.remove) removeFontKey = true
-      else updates.set('terminal.integrated.fontFamily', synced.value)
+    const osActive = isOsTheme(theme)
+    const fontActive = osActive && (fontOpt.windowsFont ?? Boolean(fontOpt.wantFont || fontOpt.retroFont))
+    const cursorSpec = osActive ? retroCursorSpecOf(theme) : undefined
+    const wantFace = fontActive ? (fontOpt?.retroFont?.face ?? fontOpt?.wantFont ?? retroFontOf(theme).face) : undefined
+
+    const readVal = <T>(key: string): { has: boolean; val: T | undefined } => {
+      const has = Object.hasOwn(settings, key)
+      return { has, val: has ? (settings[key] as T) : undefined }
     }
+
+    const curFont = readVal<string>('terminal.integrated.fontFamily')
+    const fontFamilySync = syncSlot(curFont.has, curFont.val, wantFace, prevState?.fontFamily)
+
+    const keepFontSub = Boolean(fontActive && !fontFamilySync.slot?.userOwned)
+    const spec = keepFontSub
+      ? (fontOpt?.retroFont ?? { face: wantFace!, antialiasingMode: retroFontOf(theme).antialiasingMode })
+      : undefined
+    const metrics = keepFontSub ? (fontOpt?.metrics ?? retroMetricsOf(spec!, { themeSlug: theme.slug })) : undefined
+
+    const curWeight = readVal<string>('terminal.integrated.fontWeight')
+    const fontWeightSync = syncSlot(
+      curWeight.has,
+      curWeight.val,
+      metrics?.wtFontWeight,
+      prevState?.fontWeight,
+      keepFontSub,
+    )
+
+    const curBold = readVal<string>('terminal.integrated.fontWeightBold')
+    const fontWeightBoldSync = syncSlot(
+      curBold.has,
+      curBold.val,
+      metrics ? (metrics.herdrBoldWeight >= 600 ? 'bold' : 'normal') : undefined,
+      prevState?.fontWeightBold,
+      keepFontSub,
+    )
+
+    const curLh = readVal<number>('terminal.integrated.lineHeight')
+    const lineHeightSync = syncSlot(
+      curLh.has,
+      curLh.val,
+      metrics?.herdrLineHeight,
+      prevState?.lineHeight,
+      keepFontSub,
+    )
+
+    const curCursorStyle = readVal<string>('terminal.integrated.cursorStyle')
+    const wantCursorStyle = cursorSpec ? (cursorSpec.shape === 'bar' ? 'line' : cursorSpec.shape) : undefined
+    const cursorStyleSync = syncSlot(curCursorStyle.has, curCursorStyle.val, wantCursorStyle, prevState?.cursorStyle)
+
+    const curCursorBlink = readVal<boolean>('terminal.integrated.cursorBlinking')
+    const cursorBlinkSync = syncSlot(
+      curCursorBlink.has,
+      curCursorBlink.val,
+      cursorSpec ? cursorSpec.blink : undefined,
+      prevState?.cursorBlinking,
+    )
+
+    const outState: VscodeRetroState = {}
+    if (fontFamilySync.slot) outState.fontFamily = fontFamilySync.slot
+    if (fontWeightSync.slot) outState.fontWeight = fontWeightSync.slot
+    if (fontWeightBoldSync.slot) outState.fontWeightBold = fontWeightBoldSync.slot
+    if (lineHeightSync.slot) outState.lineHeight = lineHeightSync.slot
+    if (cursorStyleSync.slot) outState.cursorStyle = cursorStyleSync.slot
+    if (cursorBlinkSync.slot) outState.cursorBlinking = cursorBlinkSync.slot
+    nextSlot = Object.keys(outState).length ? outState : undefined
+
+    const applySync = (key: string, res: { write: boolean; remove?: boolean; value?: unknown }) => {
+      if (!res.write) return
+      if (res.remove) removeKeys.add(key)
+      else updates.set(key, res.value)
+    }
+    applySync('terminal.integrated.fontFamily', fontFamilySync)
+    applySync('terminal.integrated.fontWeight', fontWeightSync)
+    applySync('terminal.integrated.fontWeightBold', fontWeightBoldSync)
+    applySync('terminal.integrated.lineHeight', lineHeightSync)
+    applySync('terminal.integrated.cursorStyle', cursorStyleSync)
+    applySync('terminal.integrated.cursorBlinking', cursorBlinkSync)
   }
 
   const eol = base.includes('\r\n') ? '\r\n' : '\n'
@@ -1520,7 +1959,7 @@ export function updateVscodeSettingsWithState(
     const hasComma = tokens[i]!.value === ','
     const commaAt = hasComma ? tokens[i]!.start : -1
     const commaEnd = hasComma ? tokens[i]!.end : lastEnd
-    if (removeFontKey && key === 'terminal.integrated.fontFamily') {
+    if (removeKeys.has(key)) {
       const lineStart = base.lastIndexOf('\n', property.start - 1) + 1
       const onlyIndentBefore = /^[ \t]*$/.test(base.slice(lineStart, property.start))
       if (hasComma) {
@@ -1597,53 +2036,204 @@ function appendConfig(text: string, addition: string): string {
 }
 
 export function updateGhosttyConfig(text = '', name = GHOSTTY_THEME): string {
+  const bom = text.startsWith('\uFEFF') ? '\uFEFF' : ''
+  const src = bom ? text.slice(1) : text
   const line = `theme = ${name}`
   let replaced = false
-  const next = text.replace(/^[ \t]*theme[ \t]*=[^\r\n]*(\r?\n|$)/gm, (_old, ending: string) => {
+  const next = src.replace(/^[ \t]*theme[ \t]*=[^\r\n]*(\r?\n|$)/gm, (_old, ending: string) => {
     if (replaced) return ''
     replaced = true
     return line + ending
   })
-  return replaced ? next : appendConfig(text, line)
+  return bom + (replaced ? next : appendConfig(src, line))
 }
 
-export function toKittyTheme(theme: Theme): string {
+export type GhosttyRetroOptions = {
+  theme?: Theme
+  windowsFont?: boolean
+  font?: RetroFontSpec
+  metrics?: RetroFontMetrics
+}
+
+function parseGhosttyValue(raw: string): string {
+  const s = raw.trim()
+  for (const q of ['"', "'"] as const) {
+    if (!s.startsWith(q)) continue
+    const matches = [...s.matchAll(new RegExp(`${q}[ \\t]+#`, 'g'))].filter(m => m.index! > 0)
+    for (const m of matches) {
+      const idx = m.index!
+      const tail = s.slice(idx + m[0].length)
+      const cleanedTail = q === "'" ? tail.replace(/\w'\w/g, '') : tail
+      if ((cleanedTail.split(q).length - 1) % 2 === 0) return s.slice(1, idx)
+    }
+    if (s.length >= 2 && s.endsWith(q)) return s.slice(1, -1)
+    if (matches.length) return s.slice(1, matches.at(-1)!.index!)
+    return s.slice(1)
+  }
+  return s.replace(/#.*$/, '').trim()
+}
+
+export function updateGhosttyConfigWithState(
+  text: string | undefined,
+  want?: GhosttyRetroOptions,
+  state: GhosttyRetroState = {},
+): { text: string; state: GhosttyRetroState } {
+  const withTheme = updateGhosttyConfig(text ?? '', GHOSTTY_THEME)
+  const bom = withTheme.startsWith('\uFEFF') ? '\uFEFF' : ''
+  let out = bom ? withTheme.slice(1) : withTheme
+  const osActive = Boolean(want?.theme && isOsTheme(want.theme))
+  const fontActive = Boolean(osActive && want?.windowsFont)
+  const cursorSpec = osActive ? retroCursorSpecOf(want!.theme!) : undefined
+  const fontSpec = fontActive ? (want!.font ?? retroFontOf(want!.theme!)) : undefined
+
+  const readGhosttyKey = (src: string, key: string): { has: boolean; val?: string; all: string[] } => {
+    const re = new RegExp(`^[ \\t]*${key}[ \\t]*=([^\\r\\n]*)`, 'gm')
+    const all: string[] = []
+    let m: RegExpExecArray | null
+    while ((m = re.exec(src)) !== null) {
+      all.push(parseGhosttyValue(m[1]!))
+    }
+    return all.length ? { has: true, val: all.at(-1), all } : { has: false, all }
+  }
+
+  const curFont = readGhosttyKey(out, 'font-family')
+  const curFontVal: string | string[] | undefined =
+    curFont.all.length > 1 ? curFont.all : curFont.all[0]
+  const fontFamilySync = syncSlot<string | string[]>(curFont.has, curFontVal, fontSpec?.face, state.fontFamily)
+
+  const keepFontSub = Boolean(fontActive && !fontFamilySync.slot?.userOwned)
+  const metrics = keepFontSub
+    ? (want!.metrics ?? retroMetricsOf(fontSpec!, { themeSlug: want!.theme!.slug }))
+    : undefined
+  const wantAdjust = metrics ? `${Math.round((metrics.herdrLineHeight - 1) * 100)}%` : undefined
+  const curAdjust = readGhosttyKey(out, 'adjust-cell-height')
+  const adjustSync = syncSlot(curAdjust.has, curAdjust.val, wantAdjust, state.adjustCellHeight, keepFontSub)
+
+  const curCursor = readGhosttyKey(out, 'cursor-style')
+  const cursorSync = syncSlot(curCursor.has, curCursor.val, cursorSpec?.shape, state.cursorStyle)
+
+  const curBlinkRaw = readGhosttyKey(out, 'cursor-style-blink')
+  const curBlinkVal: boolean | string | undefined =
+    curBlinkRaw.val === 'true' ? true : curBlinkRaw.val === 'false' ? false : curBlinkRaw.val
+  const blinkSync = syncSlot<boolean | string>(
+    curBlinkRaw.has,
+    curBlinkVal,
+    cursorSpec ? cursorSpec.blink : undefined,
+    state.cursorStyleBlink as RetroSlot<boolean | string> | undefined,
+  )
+
+  const nextState: GhosttyRetroState = {}
+  if (fontFamilySync.slot) nextState.fontFamily = fontFamilySync.slot
+  if (adjustSync.slot) nextState.adjustCellHeight = adjustSync.slot
+  if (cursorSync.slot) nextState.cursorStyle = cursorSync.slot
+  if (blinkSync.slot) nextState.cursorStyleBlink = blinkSync.slot as RetroSlot<boolean>
+
+  const quoteGhosttyValue = (val: string) => `"${val}"`
+  const edits: Array<readonly [string, { write: boolean; remove?: boolean; value?: unknown }, (v: unknown) => string[]]> = [
+    ['font-family', fontFamilySync, v => Array.isArray(v) ? v.map(f => quoteGhosttyValue(String(f))) : [quoteGhosttyValue(String(v))]],
+    ['adjust-cell-height', adjustSync, v => [String(v)]],
+    ['cursor-style', cursorSync, v => [String(v)]],
+    ['cursor-style-blink', blinkSync, v => [String(v)]],
+  ]
+
+  if (edits.every(([, res]) => !res.write)) return { text: bom + out, state: nextState }
+
+  const eol = out.includes('\r\n') ? '\r\n' : '\n'
+  const hadTrailingEol = /\r?\n$/.test(out)
+  let lines = (hadTrailingEol ? out.replace(/\r?\n$/, '') : out).split(/\r?\n/)
+
+  for (const [key, res, serialize] of edits) {
+    if (!res.write) continue
+    const keyRe = new RegExp(`^[ \\t]*${key}[ \\t]*=`)
+    if (res.remove) {
+      lines = lines.filter(line => !keyRe.test(line))
+      continue
+    }
+    const newLines = serialize(res.value).map(v => `${key} = ${v}`)
+    let replaced = false
+    lines = lines.flatMap(line => {
+      if (!keyRe.test(line)) return [line]
+      if (replaced) return []
+      replaced = true
+      return newLines
+    })
+    if (!replaced) lines.push(...newLines)
+  }
+
+  out = lines.length ? lines.join(eol) + (hadTrailingEol ? eol : '') : ''
+  return { text: bom + out, state: nextState }
+}
+
+export function toKittyTheme(theme: Theme, retro?: { font?: RetroFontSpec; metrics?: RetroFontMetrics }): string {
   const t = terminalPalette(theme)
-  return [
+  const lines = [
     `# Themmey ${theme.label}, written by themmey.`,
     `background ${t.bg}`, `foreground ${t.fg}`,
     `cursor ${t.cursor}`, `cursor_text_color ${t.cursorText}`,
     `selection_background ${t.selection}`, `selection_foreground ${t.selectedText}`,
     ...t.ansi.map((hex, i) => `color${i} ${hex}`),
-    '',
-  ].join('\n')
+  ]
+  if (retro && isOsTheme(theme)) {
+    const cursorSpec = retroCursorSpecOf(theme)
+    const kittyShape = cursorSpec.shape === 'bar' ? 'beam' : cursorSpec.shape
+    lines.push(`cursor_shape ${kittyShape}`, `cursor_blink_interval ${cursorSpec.blink ? '0.5' : '0'}`)
+    if (retro.font) {
+      const metrics = retro.metrics ?? retroMetricsOf(retro.font, { themeSlug: theme.slug })
+      lines.push(
+        `font_family ${retro.font.face}`,
+        `bold_font ${metrics.herdrBoldWeight >= 600 ? 'auto' : retro.font.face}`,
+        `disable_ligatures always`,
+      )
+      if (metrics.herdrLineHeight !== 1) {
+        lines.push(`modify_font cell_height ${Math.round(metrics.herdrLineHeight * 100)}%`)
+      }
+    }
+  }
+  lines.push('')
+  return lines.join('\n')
 }
 
 export function updateKittyConfig(text = '', file = KITTY_THEME_FILE): string {
   const directive = `include ${file}`
   const isManaged = (line: string) => /^[ \t]*include[ \t]+/.test(line) &&
     line.trim().replace(/^include[ \t]+/, '') === file
-  const affectsColors = /^[ \t]*(?:(?:glob|env)?include|color\d+|background|foreground|cursor|[\w]+_(?:background|foreground|color))[ \t]+/
+  const affectsColors = /^[ \t]*(?:(?:glob|env)?include|color\d+|background|foreground|cursor|[\w]+_(?:background|foreground|color)|font_family|bold_font|italic_font|bold_italic_font|disable_ligatures|modify_font|cursor_shape|cursor_blink_interval|cursor_stop_blinking_after)[ \t]+/
   const last = text.split(/\r?\n/).filter(line => affectsColors.test(line)).at(-1)
   if (last !== undefined && isManaged(last)) return text
   const kept = text.replace(/^[^\r\n]*(?:\r?\n|$)/gm, line => isManaged(line) ? '' : line)
   return appendConfig(kept, directive)
 }
 
-export function toAlacrittyTheme(theme: Theme): string {
+export function toAlacrittyTheme(theme: Theme, retro?: { font?: RetroFontSpec; metrics?: RetroFontMetrics }): string {
   const t = terminalPalette(theme)
   const table = (name: string, colors: readonly string[]) => [
     `[colors.${name}]`,
     ...ANSI_NAMES.map((key, i) => `${key} = "${colors[i]}"`),
     '',
   ]
-  return [
+  const lines = [
     '[colors.primary]', `background = "${t.bg}"`, `foreground = "${t.fg}"`, '',
     '[colors.cursor]', `cursor = "${t.cursor}"`, `text = "${t.cursorText}"`, '',
     '[colors.selection]', `background = "${t.selection}"`, `text = "${t.selectedText}"`, '',
     ...table('normal', t.ansi.slice(0, 8)),
     ...table('bright', t.ansi.slice(8)),
-  ].join('\n')
+  ]
+  if (retro && isOsTheme(theme)) {
+    const cursorSpec = retroCursorSpecOf(theme)
+    const shape = cursorSpec.shape === 'bar' ? 'Beam' : cursorSpec.shape === 'block' ? 'Block' : 'Underline'
+    const blinking = cursorSpec.blink ? 'On' : 'Off'
+    lines.push('[cursor.style]', `shape = "${shape}"`, `blinking = "${blinking}"`, '')
+    if (retro.font) {
+      const metrics = retro.metrics ?? retroMetricsOf(retro.font, { themeSlug: theme.slug })
+      lines.push('[font.normal]', `family = ${JSON.stringify(retro.font.face)}`, '')
+      if (metrics.herdrBoldWeight < 600) {
+        lines.push('[font.bold]', `family = ${JSON.stringify(retro.font.face)}`, 'style = "Regular"', '')
+      }
+      const offsetY = metrics.herdrLineHeight > 1 ? Math.round((metrics.herdrLineHeight - 1) * 16) : 0
+      lines.push('[font.offset]', `y = ${offsetY}`, '')
+    }
+  }
+  return lines.join('\n')
 }
 
 export function updateAlacrittyConfig(text: string | undefined, importPath: string): string {
@@ -1706,22 +2296,64 @@ export function updateAlacrittyConfig(text: string | undefined, importPath: stri
   return base.slice(0, lineEnd) + directive + eol + base.slice(lineEnd)
 }
 
-export function toItermDynamicProfile(theme: Theme): string {
+const ITERM_POSTSCRIPT_NAMES: Record<string, string> = {
+  'Cascadia Mono': 'CascadiaMono-Regular',
+  'Cascadia Mono PL': 'CascadiaMonoPL-Roman',
+  'Courier New': 'CourierNewPSMT',
+  'Lucida Console': 'LucidaConsole',
+  'Lucida Sans Typewriter': 'LucidaSans-Typewriter',
+  'DejaVu Sans Mono': 'DejaVuSansMono',
+  'Liberation Mono': 'LiberationMono',
+  'Ubuntu Mono': 'UbuntuMono-Regular',
+  'Ubuntu Sans Mono': 'UbuntuSansMono-Regular',
+  'Fixedsys Excelsior 3.01': 'FixedsysExcelsiorIIIb',
+  'Fixedsys Excelsior': 'FixedsysExcelsiorIIIb',
+  'PxPlus IBM VGA8': 'PxPlus_IBM_VGA8',
+  'PxPlus IBM MDA': 'PxPlus_IBM_MDA',
+  'Print Char 21': 'PrintChar21',
+  'ProFontWindows': 'ProFontWindows',
+  'ProFont': 'ProFontWindows',
+  'Meslo LG S': 'MesloLGS-Regular',
+  'Terminus (TTF)': 'TerminusTTF',
+  'Terminus': 'TerminusTTF',
+  'Terminus TTF': 'TerminusTTF',
+  'GohuFont': 'GohuFont-14',
+  'GohuFont 14': 'GohuFont-14',
+  '3270 Nerd Font Mono': '3270NFM',
+  'BigBlueTerm437 Nerd Font Mono': 'BigBlueTerm437NFM',
+  'BigBlueTermPlus Nerd Font Mono': 'BigBlueTermPlusNFM',
+}
+
+function itermFontName(face: string): string {
+  return ITERM_POSTSCRIPT_NAMES[face] ?? face.replace(/\s+/g, '')
+}
+
+export function toItermDynamicProfile(theme: Theme, retro?: { font?: RetroFontSpec; metrics?: RetroFontMetrics }): string {
   const t = terminalPalette(theme)
   const color = (hex: string) => {
     const [red, green, blue] = parse(hex).map(byte => Number((byte / 255).toFixed(6)))
     return { 'Color Space': 'sRGB', 'Red Component': red, 'Green Component': green, 'Blue Component': blue }
   }
   const ansi = Object.fromEntries(t.ansi.map((hex, i) => [`Ansi ${i} Color`, color(hex)]))
-  return JSON.stringify({
-    Profiles: [{
-      Name: 'Themmey', Guid: 'themmey-dynamic-profile',
-      'Background Color': color(t.bg), 'Foreground Color': color(t.fg),
-      'Cursor Color': color(t.cursor), 'Cursor Text Color': color(t.cursorText),
-      'Selection Color': color(t.selection), 'Selected Text Color': color(t.selectedText),
-      ...ansi,
-    }],
-  }, null, 2) + '\n'
+  const profile: Record<string, unknown> = {
+    Name: 'Themmey', Guid: 'themmey-dynamic-profile',
+    'Background Color': color(t.bg), 'Foreground Color': color(t.fg),
+    'Cursor Color': color(t.cursor), 'Cursor Text Color': color(t.cursorText),
+    'Selection Color': color(t.selection), 'Selected Text Color': color(t.selectedText),
+    ...ansi,
+  }
+  if (retro && isOsTheme(theme)) {
+    const cursorSpec = retroCursorSpecOf(theme)
+    profile['Cursor Type'] = cursorSpec.shape === 'underline' ? 0 : cursorSpec.shape === 'bar' ? 1 : 2
+    profile['Blinking Cursor'] = cursorSpec.blink
+    if (retro.font) {
+      const metrics = retro.metrics ?? retroMetricsOf(retro.font, { themeSlug: theme.slug })
+      profile['Normal Font'] = `${itermFontName(retro.font.face)} ${Math.round((metrics.herdrFontSize * 72) / 96)}`
+      profile['Use Bold Font'] = metrics.herdrBoldWeight >= 600
+      profile['Vertical Spacing'] = metrics.herdrLineHeight
+    }
+  }
+  return JSON.stringify({ Profiles: [profile] }, null, 2) + '\n'
 }
 
 export function toAccent(theme: Theme): Accent {
@@ -1970,7 +2602,7 @@ export function updateWtSettingsWithState(
       const cursorSync = syncSlot<unknown>(
         Object.hasOwn(target, 'cursorShape'),
         target.cursorShape,
-        active && theme?.windows ? retroCursorOf(theme) : undefined,
+        active && theme && isOsTheme(theme) ? retroCursorOf(theme) : undefined,
         pState.cursorShape,
       )
       if (cursorSync.slot) out.cursorShape = cursorSync.slot
@@ -1979,7 +2611,7 @@ export function updateWtSettingsWithState(
         else target.cursorShape = cursorSync.value
       }
 
-      const wantFont = active && theme?.windows && windowsFont ? (font ?? retroFontOf(theme)) : undefined
+      const wantFont = active && theme && isOsTheme(theme) && windowsFont ? (font ?? retroFontOf(theme)) : undefined
       const fontObj = isObject(target.font) ? target.font : undefined
       const hadFontObj = inferHadFontObject(fontObj, pState)
       const nextFont: Record<string, unknown> = fontObj ? { ...fontObj } : {}

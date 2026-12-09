@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 import { buildSiteData, readThemes, siteDataIsCurrent } from './build-site-data.mjs'
 
@@ -9,11 +14,187 @@ test('docs/data.js is in step with hooks/themes.ts', () => {
 
 test('the site data holds each theme one time and a dark and a light default that exist', () => {
   const themes = readThemes()
-  assert.ok(themes.length > 0)
+  assert.equal(themes.length, 190)
   assert.equal(new Set(themes.map((theme) => theme.slug)).size, themes.length)
+  const osThemes = themes.filter((theme) => theme.os !== undefined)
+  assert.equal(osThemes.length, 23)
+  assert.equal(osThemes.filter((theme) => theme.os === 'windows').length, 13)
+  assert.equal(osThemes.filter((theme) => theme.os === 'mac').length, 5)
+  assert.equal(osThemes.filter((theme) => theme.os === 'linux').length, 5)
+  for (const theme of themes) {
+    if (theme.windows) assert.equal(theme.os, 'windows')
+    if (theme.os !== undefined) assert.ok(['windows', 'mac', 'linux'].includes(theme.os))
+  }
   const data = JSON.parse(buildSiteData().split('window.CUTE = ')[1])
   assert.equal(data.themes.length, themes.length)
+  assert.equal(data.themes.filter((theme) => theme.os === 'windows').length, 13)
+  assert.equal(data.themes.filter((theme) => theme.os === 'mac').length, 5)
+  assert.equal(data.themes.filter((theme) => theme.os === 'linux').length, 5)
   assert.ok(themes.some((theme) => theme.slug === data.site.defaultDark && theme.dark))
   assert.ok(themes.some((theme) => theme.slug === data.site.defaultLight && !theme.dark))
   assert.match(data.site.tagline, new RegExp(`^${themes.length} `))
+})
+
+test('docs/styles.css lets retro-font era line-height apply to .term-line children', () => {
+  const css = readFileSync(new URL('../docs/styles.css', import.meta.url), 'utf8')
+  const retroTermLineMatch = css.match(
+    /html\[data-win-font="true"\]\s*\.theme-card\.is-windows\s*\.term-line\s*,\s*html\[data-win-font="true"\]\s*\.theme-card\.is-os\s*\.term-line\s*\{([^}]*)\}/,
+  )
+  assert.ok(retroTermLineMatch, 'docs/styles.css must override fixed .term-line height/line-height under html[data-win-font="true"]')
+  const body = retroTermLineMatch[1]
+  assert.match(body, /\bheight\s*:\s*auto\b/)
+  assert.match(body, /\bline-height\s*:\s*inherit\b/)
+
+  const themes = readThemes()
+  const osSlugs = themes.filter((theme) => theme.os !== undefined).map((theme) => theme.slug)
+  assert.equal(osSlugs.length, 23)
+  for (const slug of osSlugs) {
+    assert.match(
+      css,
+      new RegExp(`html\\[data-win-font="true"\\][^}]*\\[data-(?:os|win)-slug="${slug}"\\][^}]*\\.term-body[^}]*\\{[^}]*line-height\\s*:`),
+      `${slug} must have an era-matched retro line-height rule in docs/styles.css`,
+    )
+  }
+})
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
+const FONTS_DIR = join(ROOT, 'docs', 'fonts')
+
+const BUNDLED_FONT_FILES = [
+  'FSEX302.ttf',
+  'PxPlus_IBM_VGA8.ttf',
+  'PxPlus_IBM_MDA.ttf',
+  'LiberationMono-Regular.ttf',
+  'CascadiaMono.ttf',
+  'PrintChar21.ttf',
+  'ProFontWindows.ttf',
+  'MesloLGS-Regular.ttf',
+  'TerminusTTF.ttf',
+  'gohufont-14.ttf',
+  'DejaVuSansMono.ttf',
+  'UbuntuMono-R.ttf',
+]
+
+function verifySfnt(buf, fileName) {
+  assert.ok(buf.length > 12, `${fileName} must be larger than 12 bytes`)
+  const sfntVersion = buf.readUInt32BE(0)
+  assert.ok(
+    sfntVersion === 0x00010000 || sfntVersion === 0x74727565,
+    `${fileName} must have a valid TrueType SFNT header (got 0x${sfntVersion.toString(16)})`,
+  )
+  const numTables = buf.readUInt16BE(4)
+  assert.ok(numTables > 0 && buf.length >= 12 + numTables * 16, `${fileName} has truncated SFNT directory`)
+
+  for (let i = 0; i < numTables; i++) {
+    const rec = 12 + i * 16
+    const tag = buf.subarray(rec, rec + 4).toString('ascii')
+    const expectedCsum = buf.readUInt32BE(rec + 4)
+    const offset = buf.readUInt32BE(rec + 8)
+    const length = buf.readUInt32BE(rec + 12)
+    assert.ok(offset + length <= buf.length, `${fileName} table ${tag} exceeds file bounds`)
+
+    let sum = 0
+    const paddedLen = Math.ceil(length / 4) * 4
+    for (let pos = 0; pos < paddedLen; pos += 4) {
+      if (tag === 'head' && pos === 8) continue
+      let word = 0
+      for (let b = 0; b < 4; b++) {
+        word = (word << 8) | (pos + b < length ? buf[offset + pos + b] : 0)
+      }
+      sum = (sum + (word >>> 0)) >>> 0
+    }
+    assert.equal(sum, expectedCsum, `${fileName} table ${tag} checksum mismatch`)
+  }
+
+  let wholeSum = 0
+  const wholePadded = Math.ceil(buf.length / 4) * 4
+  for (let pos = 0; pos < wholePadded; pos += 4) {
+    let word = 0
+    for (let b = 0; b < 4; b++) {
+      word = (word << 8) | (pos + b < buf.length ? buf[pos + b] : 0)
+    }
+    wholeSum = (wholeSum + (word >>> 0)) >>> 0
+  }
+  assert.equal(wholeSum, 0xB1B0AFBA, `${fileName} whole-file SFNT checksum adjustment invalid`)
+}
+
+test('docs/fonts/ holds all 12 valid TTFs + PrintChar21.LICENSE.txt within 1-5 MB and zero duplicates in git', () => {
+  const entries = readdirSync(FONTS_DIR)
+  const ttfEntries = entries.filter((f) => f.toLowerCase().endsWith('.ttf')).sort()
+  assert.deepEqual(ttfEntries, [...BUNDLED_FONT_FILES].sort())
+  assert.equal(existsSync(join(FONTS_DIR, 'PrintChar21.LICENSE.txt')), true)
+
+  let totalBytes = 0
+  const hashes = new Set()
+  for (const file of BUNDLED_FONT_FILES) {
+    const filePath = join(FONTS_DIR, file)
+    const st = statSync(filePath)
+    totalBytes += st.size
+    const buf = readFileSync(filePath)
+    verifySfnt(buf, file)
+    const sha = createHash('sha256').update(buf).digest('hex')
+    assert.equal(hashes.has(sha), false, `duplicate SHA-256 detected for ${file}`)
+    hashes.add(sha)
+  }
+
+  assert.ok(totalBytes > 1024 * 1024, `docs/fonts/ total bytes (${totalBytes}) must exceed 1 MB`)
+  assert.ok(totalBytes <= 5 * 1024 * 1024, `docs/fonts/ total bytes (${totalBytes}) must be <= 5 MB`)
+
+  const gitFiles = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  })
+    .split(/\r?\n/)
+    .filter(Boolean)
+  const fontBinaries = gitFiles.filter((f) => /\.(?:ttf|otf|woff2?)$/i.test(f))
+  assert.deepEqual(
+    fontBinaries.map((f) => f.replace(/\\/g, '/')).sort(),
+    BUNDLED_FONT_FILES.map((f) => `docs/fonts/${f}`).sort(),
+    'repo must have zero duplicate or stray font binaries outside docs/fonts/',
+  )
+})
+
+test('CREDITS.md, PrintChar21.LICENSE.txt, and docs/index.html document all bundled fonts and licenses', () => {
+  const credits = readFileSync(join(ROOT, 'CREDITS.md'), 'utf8')
+  for (const file of BUNDLED_FONT_FILES) {
+    assert.ok(credits.includes(file), `CREDITS.md must document ${file}`)
+    const sha = createHash('sha256').update(readFileSync(join(FONTS_DIR, file))).digest('hex')
+    assert.ok(credits.includes(sha), `CREDITS.md must include SHA-256 for ${file}`)
+  }
+
+  const printCharLic = readFileSync(join(FONTS_DIR, 'PrintChar21.LICENSE.txt'), 'utf8')
+  assert.match(printCharLic, /KREATIVE SOFTWARE RELAY FONTS FREE USE LICENSE/)
+  assert.match(printCharLic, /version 1\.2f/)
+  assert.match(printCharLic, /Kreative Korporation|Kreative Software/)
+  assert.match(credits, /KREATIVE SOFTWARE RELAY FONTS FREE USE LICENSE/)
+  assert.match(credits, /version 1\.2f/)
+
+  const html = readFileSync(join(ROOT, 'docs', 'index.html'), 'utf8')
+  assert.match(html, /href="[^"]*\/blob\/main\/CREDITS\.md"/)
+  assert.match(html, /href="\.\/fonts\/PrintChar21\.LICENSE\.txt"/)
+})
+
+test('docs/styles.css defines all 12 @font-face rules and era-specific OS stacks, and docs/app.js defaults retro fonts ON', () => {
+  const css = readFileSync(join(ROOT, 'docs', 'styles.css'), 'utf8')
+  for (const file of BUNDLED_FONT_FILES) {
+    const escaped = file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    assert.match(
+      css,
+      new RegExp(`@font-face\\s*\\{[^}]*url\\("\\.\/fonts\/${escaped}"\\)[^}]*font-display:\\s*swap`),
+      `docs/styles.css must declare @font-face for ./fonts/${file} with font-display: swap`,
+    )
+  }
+
+  assert.match(css, /\[data-os-slug="apple-ii"\]\s*\.term-body\s*\{[^}]*font-family:\s*"Print Char 21"/)
+  assert.match(css, /\[data-os-slug="xterm"\]\s*\.term-body[^{]*\{[^}]*font-family:\s*"GohuFont 14"/)
+  assert.match(css, /\[data-os-slug="cde"\]\s*\.term-body[^{]*\{[^}]*font-family:\s*"Lucida Sans Typewriter",\s*"Liberation Mono"/)
+  assert.match(css, /\[data-os-slug="classic-mac-os"\]\s*\.term-body[^}]*\{[^}]*font-family:\s*Monaco,\s*"ProFont"/)
+  assert.match(css, /\[data-os-slug="mac-os-x-aqua"\]\s*\.term-body[^}]*\{[^}]*font-family:\s*Monaco,\s*"ProFont"/)
+  assert.match(css, /\[data-os-slug="mac-os-x-pro"\]\s*\.term-body[^}]*\{[^}]*font-family:\s*Menlo,\s*"Meslo LG S"/)
+  assert.match(css, /\[data-win-slug="command-prompt"\]\s*\.term-body[^}]*\{[^}]*font-family:\s*"Lucida Console",\s*"Liberation Mono"/)
+  assert.match(css, /\[data-win-slug="powershell"\]\s*\.term-body[^}]*\{[^}]*font-family:\s*Consolas,\s*"Cascadia Mono"/)
+  assert.match(css, /\[data-win-slug="phosphor-amber"\]\s*\.term-body\s*\{[^}]*font-family:[^;]*?"PxPlus IBM MDA"[^;]*?"VT323"/)
+
+  const appJs = readFileSync(join(ROOT, 'docs', 'app.js'), 'utf8')
+  assert.match(appJs, /localStorage\.getItem\(WIN_FONT_STORAGE_KEY\)\s*!==\s*"0"/)
 })

@@ -201,24 +201,24 @@
             <span>Light</span>
             <span id="count-light" class="pill-count"></span>
           </button>
-          <button class="filter-pill" type="button" data-filter="windows" aria-pressed="false">
+          <button class="filter-pill" type="button" data-filter="os" aria-pressed="false">
             <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true">
               <rect width="20" height="16" x="2" y="4" rx="2"/>
               <path d="M2 8h20"/>
               <path d="m7 15 3-3-3-3"/>
               <path d="M12 15h4"/>
             </svg>
-            <span>Windows</span>
-            <span id="count-windows" class="pill-count"></span>
+            <span>OS</span>
+            <span id="count-os" class="pill-count"></span>
           </button>
         </div>
 
         <button
           id="win-font-toggle"
-          class="retro-font-btn"
+          class="retro-font-btn is-active"
           type="button"
-          aria-pressed="false"
-          title="Optional classic console font for Windows themes"
+          aria-pressed="true"
+          title="Era-matched console fonts for OS themes"
         >
           <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true">
             <polyline points="4 7 4 4 20 4 20 7"/>
@@ -226,7 +226,7 @@
             <line x1="12" x2="12" y1="4" y2="20"/>
           </svg>
           <span>Retro font</span>
-          <span id="win-font-state" class="pill-count">OFF</span>
+          <span id="win-font-state" class="pill-count">ON</span>
         </button>
 
         <div class="search-wrap">
@@ -260,7 +260,52 @@
         <p id="themes-status" class="toolbar-status" aria-live="polite"></p>
       </div>
 
+      <div id="os-subfilters" class="os-subfilters" role="group" aria-label="Filter OS themes by platform" hidden>
+        <button class="os-sub-pill is-active" type="button" data-os-filter="all" aria-pressed="true">
+          <span>All OS</span>
+          <span id="count-os-all" class="pill-count"></span>
+        </button>
+        <button class="os-sub-pill" type="button" data-os-filter="windows" aria-pressed="false">
+          <span>Windows</span>
+          <span id="count-os-windows" class="pill-count"></span>
+        </button>
+        <button class="os-sub-pill" type="button" data-os-filter="mac" aria-pressed="false">
+          <span>Mac</span>
+          <span id="count-os-mac" class="pill-count"></span>
+        </button>
+        <button class="os-sub-pill" type="button" data-os-filter="linux" aria-pressed="false">
+          <span>Linux</span>
+          <span id="count-os-linux" class="pill-count"></span>
+        </button>
+      </div>
+
       <div id="themes-grid" class="themes-grid" aria-label="Theme catalog"></div>
+
+      <div id="os-sections" class="os-sections" aria-label="OS theme catalog" hidden>
+        <section id="os-section-windows" class="os-section" aria-labelledby="os-heading-windows">
+          <div class="os-section-header">
+            <h2 id="os-heading-windows" class="os-section-title">Windows</h2>
+            <span id="os-heading-count-windows" class="os-section-count"></span>
+          </div>
+          <div id="themes-grid-windows" class="themes-grid" aria-label="Windows themes"></div>
+        </section>
+
+        <section id="os-section-mac" class="os-section" aria-labelledby="os-heading-mac">
+          <div class="os-section-header">
+            <h2 id="os-heading-mac" class="os-section-title">Mac</h2>
+            <span id="os-heading-count-mac" class="os-section-count"></span>
+          </div>
+          <div id="themes-grid-mac" class="themes-grid" aria-label="Mac themes"></div>
+        </section>
+
+        <section id="os-section-linux" class="os-section" aria-labelledby="os-heading-linux">
+          <div class="os-section-header">
+            <h2 id="os-heading-linux" class="os-section-title">Linux</h2>
+            <span id="os-heading-count-linux" class="os-section-count"></span>
+          </div>
+          <div id="themes-grid-linux" class="themes-grid" aria-label="Linux themes"></div>
+        </section>
+      </div>
 
       <div id="themes-empty" class="empty-state" hidden>
         <div class="empty-header" aria-hidden="true">
@@ -357,13 +402,29 @@
     <p class="footer-note">
       Click any theme to tint the page &middot; <kbd>Esc</kbd> clears search
     </p>
-    <a id="footer-repo" class="footer-link" target="_blank" rel="noopener noreferrer">
-      Source on GitHub
-      <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M7 7h10v10"/>
-        <path d="M7 17 17 7"/>
-      </svg>
-    </a>
+    <div class="footer-links">
+      <a id="footer-credits" class="footer-link" href="https://github.com/shelmecha/themmey/blob/main/CREDITS.md" target="_blank" rel="noopener noreferrer">
+        Font &amp; theme credits
+        <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M7 7h10v10"/>
+          <path d="M7 17 17 7"/>
+        </svg>
+      </a>
+      <a id="footer-printchar-license" class="footer-link" href="./fonts/PrintChar21.LICENSE.txt" target="_blank" rel="noopener noreferrer">
+        Print Char 21 license
+        <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M7 7h10v10"/>
+          <path d="M7 17 17 7"/>
+        </svg>
+      </a>
+      <a id="footer-repo" class="footer-link" target="_blank" rel="noopener noreferrer">
+        Source on GitHub
+        <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M7 7h10v10"/>
+          <path d="M7 17 17 7"/>
+        </svg>
+      </a>
+    </div>
   </footer>
 
   <div id="live-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>

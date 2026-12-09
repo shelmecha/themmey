@@ -1,4 +1,20 @@
 import { expect, test } from 'claude-code/testing'
+import type { EngineInterface } from 'claude-code'
+import {
+  BUNDLED_FONTS,
+  FONT_PROMPT_OPTIONS,
+  THEME_FONT_TARGETS,
+  detectFontInventory,
+  findBundledFont,
+  fontManifestPath,
+  getFontStatusSummary,
+  installFonts,
+  invalidateFontInventoryCache,
+  readFontManifest,
+  resolveFontDirs,
+  resolveThemeFontStatus,
+  uninstallFonts,
+} from './fonts'
 
 import {
   LIGHT_SUBTLE_CONTRAST,
@@ -72,6 +88,9 @@ import {
   updateAlacrittyConfig,
   toItermDynamicProfile,
   toWtWindowTheme,
+  themeOs,
+  isOsTheme,
+  retroCursorSpecOf,
   retroCursorOf,
   retroFontOf,
   retroFontProbesFor,
@@ -83,7 +102,9 @@ import {
   retroHerdrFontSizeOf,
   extractWtActiveFontSize,
   updateWarpFont,
+  normalizeVscodeRetroState,
   updateVscodeSettingsWithState,
+  updateGhosttyConfigWithState,
 } from './theme'
 
 // The hand-made files from before this mod (2026-10-04): the reference mapping.
@@ -154,18 +175,51 @@ const nextPref = preferenceOf(dark)
 const schemeName = `Themmey ${dark.label}`
 const fallbackName = `Themmey ${fallback.label}`
 
-test('175 themes (including 8 classic Windows themes) have unique slugs and labels and valid colors', () => {
-  expect(THEMES).toHaveLength(175)
-  expect(new Set(THEMES.map(t => t.slug)).size).toBe(175)
-  expect(new Set(THEMES.map(t => t.label)).size).toBe(175)
+test('190 themes (including 23 OS themes: 13 Windows, 5 Mac, 5 Linux) have unique slugs and labels and valid colors', () => {
+  expect(THEMES).toHaveLength(190)
+  expect(new Set(THEMES.map(t => t.slug)).size).toBe(190)
+  expect(new Set(THEMES.map(t => t.label)).size).toBe(190)
   const windows = THEMES.filter(t => t.windows)
-  expect(windows).toHaveLength(8)
-  expect(windows.filter(t => t.dark)).toHaveLength(6)
-  expect(windows.filter(t => !t.dark)).toHaveLength(2)
+  const mac = THEMES.filter(t => themeOs(t) === 'mac')
+  const linux = THEMES.filter(t => themeOs(t) === 'linux')
+  const os = THEMES.filter(t => isOsTheme(t))
+  expect(windows).toHaveLength(13)
+  expect(windows.filter(t => t.dark)).toHaveLength(9)
+  expect(windows.filter(t => !t.dark)).toHaveLength(4)
+  expect(mac).toHaveLength(5)
+  expect(mac.filter(t => t.dark)).toHaveLength(2)
+  expect(mac.filter(t => !t.dark)).toHaveLength(3)
+  expect(linux).toHaveLength(5)
+  expect(linux.filter(t => t.dark)).toHaveLength(3)
+  expect(linux.filter(t => !t.dark)).toHaveLength(2)
+  expect(os).toHaveLength(23)
+  for (const t of windows) expect(themeOs(t)).toBe('windows')
   for (const t of THEMES) {
     expect(t.slug, t.label).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
     for (const hex of [...Object.values(t.colors), ...Object.values(t.ansi ?? {})]) {
       expect(hex, t.label).toMatch(/^#[0-9a-f]{6}$/i)
+    }
+  }
+  const newSlugs = new Set([
+    'windows-95', 'windows-98', 'windows-xp', 'windows-vista', 'windows-7',
+    'apple-ii', 'classic-mac-os', 'system-7', 'mac-os-x-aqua', 'mac-os-x-pro',
+    'linux-tty', 'xterm', 'cde', 'ubuntu-human', 'gnome-tango',
+  ])
+  for (const t of THEMES.filter(x => newSlugs.has(x.slug))) {
+    expect(contrast(t.colors.bg, t.colors.fg), `${t.slug}: fg`).toBeGreaterThanOrEqual(7.0)
+    expect(difference(t.colors.bg, t.colors.sidebar!), `${t.slug}: sidebar`).toBeGreaterThanOrEqual(PANEL_MIN_STEP)
+    expect(t.colors.button, `${t.slug}: button`).toBeDefined()
+    expect(difference(t.colors.sidebar!, t.colors.button!), `${t.slug}: button`).toBeGreaterThanOrEqual(PANEL_MIN_STEP)
+    expect(difference(t.colors.sidebar!, t.colors.hover!), `${t.slug}: hover`).toBeGreaterThanOrEqual(PANEL_MIN_STEP)
+    expect(difference(t.colors.sidebar!, t.colors.border!), `${t.slug}: border`).toBeGreaterThanOrEqual(PANEL_MIN_STEP)
+    if (t.dark) {
+      expect(contrast(t.colors.bg, t.ansi!.brightBlack), `${t.slug}: brightBlack`).toBeGreaterThanOrEqual(3.0)
+      for (const k of ['red', 'green', 'yellow', 'blue', 'purple', 'cyan', 'white'] as const) {
+        expect(contrast(t.colors.bg, t.ansi![k]), `${t.slug}: ${k}`).toBeGreaterThanOrEqual(3.5)
+      }
+    } else {
+      expect(contrast(t.colors.bg, t.colors.subtle), `${t.slug}: subtle`).toBeGreaterThanOrEqual(3.5)
+      expect(contrast(t.colors.bg, t.colors.muted), `${t.slug}: muted`).toBeGreaterThanOrEqual(4.5)
     }
   }
 })
@@ -636,7 +690,7 @@ test('Herdr shows a tab in every theme: bars stand apart from the background, an
       expect(contrast(on, colors.dim!), `${t.label}: dim on ${on}`).toBeGreaterThanOrEqual(3.0)
       expect(contrast(on, colors.accent!), `${t.label}: accent on ${on}`).toBeGreaterThanOrEqual(TERMINAL_CONTRAST)
     }
-    if (t.windows) {
+    if (isOsTheme(t)) {
       const wt = toWtScheme(t)
       expect(contrast(wt.background!, wt.brightBlack!), `${t.label}: WT brightBlack`).toBeGreaterThanOrEqual(3.0)
     }
@@ -1719,4 +1773,1133 @@ test('Herdr & WT era metrics, spacing sync, WT point-size recovery, and render.j
   )
   expect(crashedRestore.antialiasingMode?.userOwned).toBeUndefined()
   expect(JSON.parse(crashedRestore.text!)).toEqual({ antialiasingMode: 'aliased', font: 'Lucida Console' })
+})
+
+test('all 23 OS themes resolve era fonts, cursor specs, bold weights, WT window chrome, and Orca tokens', () => {
+  const bySlug = (slug: string) => THEMES.find(t => t.slug === slug)!
+
+  // Platform fallbacks & probes for the 15 new OS themes.
+  const fontExpectations: Array<[string, string, string, string, string]> = [
+    ['windows-95', 'Lucida Console', 'Monaco', 'DejaVu Sans Mono', 'aliased'],
+    ['windows-98', 'Lucida Console', 'Monaco', 'DejaVu Sans Mono', 'aliased'],
+    ['windows-xp', 'Lucida Console', 'Monaco', 'DejaVu Sans Mono', 'cleartype'],
+    ['windows-vista', 'Consolas', 'Menlo', 'DejaVu Sans Mono', 'cleartype'],
+    ['windows-7', 'Consolas', 'Menlo', 'DejaVu Sans Mono', 'cleartype'],
+    ['apple-ii', 'Lucida Console', 'Monaco', 'DejaVu Sans Mono', 'aliased'],
+    ['classic-mac-os', 'Courier New', 'Monaco', 'DejaVu Sans Mono', 'aliased'],
+    ['system-7', 'Courier New', 'Monaco', 'DejaVu Sans Mono', 'aliased'],
+    ['mac-os-x-aqua', 'Consolas', 'Monaco', 'DejaVu Sans Mono', 'grayscale'],
+    ['mac-os-x-pro', 'Consolas', 'Menlo', 'DejaVu Sans Mono', 'grayscale'],
+    ['linux-tty', 'Lucida Console', 'Monaco', 'DejaVu Sans Mono', 'aliased'],
+    ['xterm', 'Courier New', 'Monaco', 'DejaVu Sans Mono', 'aliased'],
+    ['cde', 'Courier New', 'Monaco', 'DejaVu Sans Mono', 'aliased'],
+    ['ubuntu-human', 'Consolas', 'Menlo', 'DejaVu Sans Mono', 'grayscale'],
+    ['gnome-tango', 'Consolas', 'Menlo', 'DejaVu Sans Mono', 'grayscale'],
+  ]
+  for (const [slug, winFace, macFace, linuxFace, aa] of fontExpectations) {
+    const theme = bySlug(slug)
+    expect(isOsTheme(theme), slug).toBe(true)
+    expect(retroFontOf(theme, { platform: 'windows' }), `${slug} win`).toEqual({ face: winFace, antialiasingMode: aa })
+    expect(retroFontOf(theme, { platform: 'macos' }), `${slug} mac`).toEqual({ face: macFace, antialiasingMode: aa })
+    expect(retroFontOf(theme, { platform: 'linux' }), `${slug} linux`).toEqual({ face: linuxFace, antialiasingMode: aa })
+    expect(toOrcaRequest(theme), `${slug} orca`).toHaveProperty('tokens')
+  }
+  expect(toOrcaRequest(fallback)).not.toHaveProperty('tokens')
+
+  // Installed optional probes override fallbacks cleanly.
+  expect(retroFontOf(bySlug('linux-tty'), { platform: 'linux', installed: new Set(['Terminus']) }).face).toBe('Terminus')
+  expect(retroFontOf(bySlug('ubuntu-human'), { platform: 'linux', installed: new Set(['Ubuntu Mono']) }).face).toBe('Ubuntu Mono')
+  expect(retroFontOf(bySlug('ubuntu-human'), { platform: 'linux', installed: new Set(['Ubuntu Sans Mono']) }).face).toBe('Ubuntu Sans Mono')
+  expect(retroFontOf(bySlug('classic-mac-os'), { platform: 'windows', installed: new Set(['Monaco']) }).face).toBe('Monaco')
+  expect(retroFontProbesFor('linux-tty', 'linux')[0]).toBe('Terminus')
+  expect(retroFontProbesFor('ubuntu-human', 'linux')).toEqual(['Ubuntu Mono', 'Ubuntu Sans Mono', 'DejaVu Sans Mono'])
+  expect(retroFontProbesFor('windows-vista', 'windows')).toEqual([])
+  expect(retroFontProbesFor('windows-vista', 'linux')).toEqual(['Consolas'])
+
+  // Cursor specs across all 23 OS themes.
+  const cursorExpectations: Array<[string, 'block' | 'bar' | 'underline', string, boolean]> = [
+    ['ms-dos', 'block', 'filledBox', true],
+    ['qbasic', 'block', 'filledBox', true],
+    ['phosphor-amber', 'block', 'filledBox', false],
+    ['campbell', 'underline', 'vintage', true],
+    ['windows-95', 'underline', 'vintage', true],
+    ['windows-98', 'underline', 'vintage', true],
+    ['windows-xp', 'underline', 'vintage', true],
+    ['windows-vista', 'bar', 'bar', true],
+    ['windows-7', 'bar', 'bar', true],
+    ['apple-ii', 'block', 'filledBox', true],
+    ['classic-mac-os', 'block', 'filledBox', true],
+    ['system-7', 'bar', 'bar', true],
+    ['mac-os-x-aqua', 'bar', 'bar', true],
+    ['mac-os-x-pro', 'block', 'filledBox', false],
+    ['linux-tty', 'underline', 'vintage', true],
+    ['xterm', 'block', 'filledBox', false],
+    ['cde', 'bar', 'bar', true],
+    ['ubuntu-human', 'block', 'filledBox', true],
+    ['gnome-tango', 'bar', 'bar', true],
+  ]
+  for (const [slug, shape, wtShape, blink] of cursorExpectations) {
+    const t = bySlug(slug)
+    expect(retroCursorSpecOf(t), slug).toEqual({ shape, wtShape, blink })
+    expect(retroCursorOf(t), slug).toBe(wtShape)
+  }
+
+  // wtIntenseTextStyle rule: omitted when herdrBoldWeight >= 600, 'none' when < 600.
+  for (const slug of ['campbell', 'windows-vista', 'windows-7', 'system-7', 'mac-os-x-aqua', 'mac-os-x-pro', 'linux-tty', 'xterm', 'cde', 'ubuntu-human', 'gnome-tango']) {
+    const t = bySlug(slug)
+    const m = retroMetricsOf(retroFontOf(t), { themeSlug: slug, wtPointSize: 10 })
+    expect(m.herdrBoldWeight, slug).toBeGreaterThanOrEqual(600)
+    expect(m.wtIntenseTextStyle, slug).toBeUndefined()
+  }
+  for (const slug of ['powershell', 'windows-3-1', 'command-prompt', 'command-silver', 'ms-dos', 'qbasic', 'phosphor-amber', 'windows-95', 'windows-98', 'windows-xp', 'apple-ii', 'classic-mac-os']) {
+    const t = bySlug(slug)
+    const m = retroMetricsOf(retroFontOf(t), { themeSlug: slug, wtPointSize: 10 })
+    expect(m.herdrBoldWeight, slug).toBeLessThan(600)
+    expect(m.wtIntenseTextStyle, slug).toBe('none')
+  }
+
+  // WT window colors for the 5 new Windows themes.
+  expect(toWtWindowTheme(bySlug('windows-95')).tabRow.background).toBe('#000080')
+  expect(toWtWindowTheme(bySlug('windows-98')).window.frame).toBe('#A6CAF0')
+  expect(toWtWindowTheme(bySlug('windows-xp')).tabRow.background).toBe('#0054E3')
+  expect(toWtWindowTheme(bySlug('windows-vista')).tabRow.background).toBe('#102436')
+  expect(toWtWindowTheme(bySlug('windows-7')).tabRow.background).toBe('#B9D1EA')
+
+  // WT accepts non-Windows OS themes for cursorShape + retro font without writing WT window chrome.
+  const wtBase = JSON.stringify({
+    theme: 'dark',
+    profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', cursorShape: 'vintage', font: { face: 'JetBrains Mono', size: 10 } }] },
+  })
+  const macPro = bySlug('mac-os-x-pro')
+  const wtMac = updateWtSettingsWithState(wtBase, toWtScheme(macPro), undefined, {
+    theme: macPro,
+    windowsFont: true,
+    font: retroFontOf(macPro, { platform: 'windows' }),
+  })
+  const wtMacJson = JSON.parse(wtMac.text)
+  expect(wtMacJson.theme).toBe('dark')
+  expect(wtMacJson.themes).toBeUndefined()
+  expect(wtMacJson.profiles.list[0].cursorShape).toBe('filledBox')
+  expect(wtMacJson.profiles.list[0].font).toEqual({
+    face: 'Consolas', size: 10, weight: 'normal', cellHeight: '1.15', cellWidth: '1.0ch',
+  })
+  expect(wtMacJson.profiles.list[0].intenseTextStyle).toBeUndefined()
+  expect(wtMacJson.profiles.list[0].antialiasingMode).toBe('grayscale')
+  const wtMacRestored = updateWtSettingsWithState(wtMac.text, toWtScheme(fallback), undefined, { theme: fallback, state: wtMac.state })
+  expect(JSON.parse(wtMacRestored.text).profiles.list[0]).toMatchObject({
+    cursorShape: 'vintage',
+    font: { face: 'JetBrains Mono', size: 10 },
+  })
+})
+
+test('VS Code retro state handles cursor, weights, line height, legacy migration, userOwned, and multi-key JSONC cleanup', () => {
+  const bySlug = (slug: string) => THEMES.find(t => t.slug === slug)!
+  const ubuntu = bySlug('ubuntu-human')
+  const xterm = bySlug('xterm')
+  const winVista = bySlug('windows-vista')
+
+  // Legacy flat RetroSlot<string> normalizes cleanly and restores original fontFamily.
+  expect(normalizeVscodeRetroState(undefined)).toBeUndefined()
+  const legacySlot = { hadKey: true, original: 'Fira Code', applied: 'Lucida Console' }
+  expect(normalizeVscodeRetroState(legacySlot)).toEqual({ fontFamily: legacySlot })
+  const legacyDisk = '{\n  "terminal.integrated.fontFamily": "Lucida Console"\n}\n'
+  const legacyMigrated = updateVscodeSettingsWithState(legacyDisk, fallback, { slot: legacySlot })
+  expect(parseJsonc(legacyMigrated.text)['terminal.integrated.fontFamily']).toBe('Fira Code')
+  expect(legacyMigrated.slot).toBeUndefined()
+
+  // Applying OS theme with windowsFont=false sets cursorStyle + cursorBlinking only.
+  const baseJsonc = '{\n  // user comment\n  "editor.fontSize": 14,\n  "terminal.integrated.cursorStyle": "line" // keep comment\n}\n'
+  // Omitted fontOpt leaves terminal.integrated.* untouched (degraded fallback); empty options {} on an OS theme applies cursor-only.
+  expect(updateVscodeSettingsWithState(baseJsonc, xterm).text).not.toContain('cursorBlinking')
+  const omittedOpt = updateVscodeSettingsWithState(baseJsonc, xterm, {})
+  const omittedJson = parseJsonc(omittedOpt.text)
+  expect(omittedJson['terminal.integrated.cursorStyle']).toBe('block')
+  expect(omittedJson['terminal.integrated.cursorBlinking']).toBe(false)
+  expect(omittedJson['terminal.integrated.fontFamily']).toBeUndefined()
+  const omittedRestored = updateVscodeSettingsWithState(omittedOpt.text, fallback, { slot: omittedOpt.slot })
+  expect(parseJsonc(omittedRestored.text)['terminal.integrated.cursorStyle']).toBe('line')
+  expect(parseJsonc(omittedRestored.text)['terminal.integrated.cursorBlinking']).toBeUndefined()
+
+  const cursorOnly = updateVscodeSettingsWithState(baseJsonc, xterm, { windowsFont: false })
+  const cursorOnlyJson = parseJsonc(cursorOnly.text)
+  expect(cursorOnlyJson['terminal.integrated.cursorStyle']).toBe('block')
+  expect(cursorOnlyJson['terminal.integrated.cursorBlinking']).toBe(false)
+  expect(cursorOnlyJson['terminal.integrated.fontFamily']).toBeUndefined()
+  expect(cursorOnlyJson['terminal.integrated.fontWeight']).toBeUndefined()
+
+  // Enabling windowsFont=true sets fontFamily, fontWeight, fontWeightBold, lineHeight.
+  const withFont = updateVscodeSettingsWithState(cursorOnly.text, ubuntu, {
+    windowsFont: true,
+    retroFont: { face: 'Ubuntu Mono', antialiasingMode: 'grayscale' },
+    slot: cursorOnly.slot,
+  })
+  const withFontJson = parseJsonc(withFont.text)
+  expect(withFontJson['terminal.integrated.fontFamily']).toBe('Ubuntu Mono')
+  expect(withFontJson['terminal.integrated.fontWeight']).toBe('normal')
+  expect(withFontJson['terminal.integrated.fontWeightBold']).toBe('bold')
+  expect(withFontJson['terminal.integrated.lineHeight']).toBe(1.05)
+  expect(withFontJson['terminal.integrated.cursorStyle']).toBe('block')
+  expect(withFontJson['terminal.integrated.cursorBlinking']).toBe(true)
+
+  // Manual fontFamily edit marks fontFamily.userOwned and releases fontWeight/fontWeightBold/lineHeight while keeping cursor independent!
+  const userEdited = withFont.text.replace('"Ubuntu Mono"', '"JetBrains Mono"')
+  const afterUserEdit = updateVscodeSettingsWithState(userEdited, winVista, {
+    windowsFont: true,
+    retroFont: { face: 'Consolas', antialiasingMode: 'cleartype' },
+    slot: withFont.slot,
+  })
+  const afterUserJson = parseJsonc(afterUserEdit.text)
+  expect(afterUserEdit.slot?.fontFamily?.userOwned).toBe(true)
+  expect(afterUserJson['terminal.integrated.fontFamily']).toBe('JetBrains Mono')
+  expect(afterUserJson['terminal.integrated.fontWeight']).toBeUndefined()
+  expect(afterUserJson['terminal.integrated.fontWeightBold']).toBeUndefined()
+  expect(afterUserJson['terminal.integrated.lineHeight']).toBeUndefined()
+  expect(afterUserJson['terminal.integrated.cursorStyle']).toBe('line')
+  expect(afterUserJson['terminal.integrated.cursorBlinking']).toBe(true)
+
+  // Multi-key consecutive trailing JSONC deletion restores cleanly without dangling commas.
+  const multiTrailing = [
+    '{',
+    '  "editor.fontSize": 14, // keep me',
+    '  "terminal.integrated.fontFamily": "Ubuntu Mono",',
+    '  "terminal.integrated.fontWeight": "normal",',
+    '  "terminal.integrated.fontWeightBold": "bold",',
+    '  // trailing comment',
+    '  "terminal.integrated.lineHeight": 1.05',
+    '}',
+    '',
+  ].join('\n')
+  const multiApplied = updateVscodeSettingsWithState(
+    '{\n  "editor.fontSize": 14 // keep me\n}\n',
+    ubuntu,
+    { windowsFont: true, retroFont: { face: 'Ubuntu Mono', antialiasingMode: 'grayscale' } },
+  )
+  const multiRestored = updateVscodeSettingsWithState(
+    multiTrailing.replace('"editor.fontSize": 14, // keep me', `"workbench.colorTheme": "Default Dark Modern",\n  "workbench.colorCustomizations": {},\n  "editor.tokenColorCustomizations": {},\n  "editor.fontSize": 14, // keep me`),
+    fallback,
+    { slot: multiApplied.slot },
+  )
+  const multiParsed = parseJsonc(multiRestored.text)
+  expect(multiParsed['editor.fontSize']).toBe(14)
+  expect(multiParsed['terminal.integrated.fontFamily']).toBeUndefined()
+  expect(multiParsed['terminal.integrated.fontWeight']).toBeUndefined()
+  expect(multiParsed['terminal.integrated.fontWeightBold']).toBeUndefined()
+  expect(multiParsed['terminal.integrated.lineHeight']).toBeUndefined()
+  expect(multiRestored.text).toContain('// trailing comment')
+})
+
+test('Ghostty, Kitty, Alacritty, and iTerm2 apply and restore OS retro styling while keeping non-OS output identical', () => {
+  const bySlug = (slug: string) => THEMES.find(t => t.slug === slug)!
+  const macPro = bySlug('mac-os-x-pro')
+  const ubuntu = bySlug('ubuntu-human')
+  const msdos = bySlug('ms-dos')
+
+  // Ghostty: unquoting, trailing # comments, comment-only reset (`font-family = # reset`), ordered font-family fallback stack + empty reset, CRLF preservation, userOwned, and !hadKey cleanup.
+  const ghosttyInit = [
+    '# top comment',
+    'font-family = # reset',
+    "font-family = 'Fira Code' # user font",
+    'font-family = "Cascadia Code"',
+    'cursor-style = bar',
+    'theme = old',
+    '',
+  ].join('\r\n')
+  const g1 = updateGhosttyConfigWithState(ghosttyInit, {
+    theme: ubuntu,
+    windowsFont: true,
+    font: { face: 'Ubuntu Mono', antialiasingMode: 'grayscale' },
+  })
+  expect(g1.text.match(/^font-family\b/gm)).toHaveLength(1)
+  expect(g1.text).toContain('theme = themmey\r\n')
+  expect(g1.text).toContain('font-family = "Ubuntu Mono"\r\n')
+  expect(g1.text).toContain('adjust-cell-height = 5%\r\n')
+  expect(g1.text).toContain('cursor-style = block\r\n')
+  expect(g1.text).toContain('cursor-style-blink = true\r\n')
+  expect(g1.state.fontFamily?.original).toEqual(['', 'Fira Code', 'Cascadia Code'])
+
+  // Switching to --no-font restores the full ordered font-family stack & removes adjust-cell-height while keeping cursor.
+  const gNoFont = updateGhosttyConfigWithState(g1.text, { theme: macPro, windowsFont: false }, g1.state)
+  expect(gNoFont.text).toContain('font-family = ""\r\nfont-family = "Fira Code"\r\nfont-family = "Cascadia Code"\r\n')
+  expect(gNoFont.text).not.toContain('adjust-cell-height')
+  expect(gNoFont.text).toContain('cursor-style = block\r\n')
+  expect(gNoFont.text).toContain('cursor-style-blink = false\r\n')
+
+  // Leaving OS themes restores cursor-style and deletes !hadKey cursor-style-blink.
+  const gExit = updateGhosttyConfigWithState(gNoFont.text, { theme: fallback }, gNoFont.state)
+  expect(gExit.text).toContain('# top comment\r\n')
+  expect(gExit.text).toContain('cursor-style = bar\r\n')
+  expect(gExit.text).not.toContain('cursor-style-blink')
+  expect(gExit.state).toEqual({})
+
+  // Ghostty userOwned font-family (including adding a fallback line) releases adjust-cell-height.
+  const gManual = updateGhosttyConfigWithState(
+    g1.text.replace('font-family = "Ubuntu Mono"', 'font-family = JetBrains Mono'),
+    { theme: macPro, windowsFont: true, font: { face: 'Menlo', antialiasingMode: 'grayscale' } },
+    g1.state,
+  )
+  expect(gManual.state.fontFamily?.userOwned).toBe(true)
+  expect(gManual.text).toContain('font-family = JetBrains Mono')
+  expect(gManual.text).not.toContain('adjust-cell-height')
+  const gFallbackEdit = updateGhosttyConfigWithState(
+    g1.text.replace('font-family = "Ubuntu Mono"', 'font-family = "Ubuntu Mono"\r\nfont-family = "Symbols Nerd Font"'),
+    { theme: macPro, windowsFont: true, font: { face: 'Menlo', antialiasingMode: 'grayscale' } },
+    g1.state,
+  )
+  expect(gFallbackEdit.state.fontFamily?.userOwned).toBe(true)
+  expect(gFallbackEdit.text).toContain('font-family = "Symbols Nerd Font"')
+  expect(gFallbackEdit.text).not.toContain('adjust-cell-height')
+
+  // Ghostty preserves literal backslashes, embedded double quotes, and UTF-8 BOM first-line keys on apply and restore.
+  const ghosttyBackslash = 'font-family = "Example\\Mono"\n'
+  const gBsApply = updateGhosttyConfigWithState(ghosttyBackslash, {
+    theme: ubuntu,
+    windowsFont: true,
+    font: { face: 'Ubuntu Mono', antialiasingMode: 'grayscale' },
+  })
+  expect(gBsApply.state.fontFamily?.original).toBe('Example\\Mono')
+  const gBsRestore = updateGhosttyConfigWithState(gBsApply.text, { theme: fallback }, gBsApply.state)
+  expect(gBsRestore.text).toContain('font-family = "Example\\Mono"\n')
+
+  const ghosttyQuoteInner = 'font-family = "Font\\"Mono"\n'
+  const gQiApply = updateGhosttyConfigWithState(ghosttyQuoteInner, {
+    theme: ubuntu,
+    windowsFont: true,
+    font: { face: 'Ubuntu Mono', antialiasingMode: 'grayscale' },
+  })
+  expect(gQiApply.state.fontFamily?.original).toBe('Font\\"Mono')
+  const gQiRestore = updateGhosttyConfigWithState(gQiApply.text, { theme: fallback }, gQiApply.state)
+  expect(gQiRestore.text).toContain('font-family = "Font\\"Mono"\n')
+
+  const ghosttyBareQuote = 'font-family = JetBrains "Mono"\n'
+  const gBqApply = updateGhosttyConfigWithState(ghosttyBareQuote, {
+    theme: ubuntu,
+    windowsFont: true,
+    font: { face: 'Ubuntu Mono', antialiasingMode: 'grayscale' },
+  })
+  expect(gBqApply.state.fontFamily?.original).toBe('JetBrains "Mono"')
+  const gBqRestore = updateGhosttyConfigWithState(gBqApply.text, { theme: fallback }, gBqApply.state)
+  expect(gBqRestore.text).toContain('font-family = "JetBrains "Mono""\n')
+
+  const ghosttyBom = '\uFEFFfont-family = "Fira Code"\ntheme = old\n'
+  const gBomApply = updateGhosttyConfigWithState(ghosttyBom, {
+    theme: ubuntu,
+    windowsFont: true,
+    font: { face: 'Ubuntu Mono', antialiasingMode: 'grayscale' },
+  })
+  expect(gBomApply.text.startsWith('\uFEFFfont-family = "Ubuntu Mono"\n')).toBe(true)
+  expect(gBomApply.text.match(/^\uFEFF?font-family\b/gm)).toHaveLength(1)
+  const gBomRestore = updateGhosttyConfigWithState(gBomApply.text, { theme: fallback }, gBomApply.state)
+  expect(gBomRestore.text).toBe('\uFEFFfont-family = "Fira Code"\ntheme = themmey\n')
+
+  const ghosttyBomThemeFirst = '\uFEFFtheme = old\nfont-family = "Fira Code"\n'
+  const gBomThemeApply = updateGhosttyConfigWithState(ghosttyBomThemeFirst, {
+    theme: ubuntu,
+    windowsFont: true,
+    font: { face: 'Ubuntu Mono', antialiasingMode: 'grayscale' },
+  })
+  expect(gBomThemeApply.text).toBe(
+    '\uFEFFtheme = themmey\nfont-family = "Ubuntu Mono"\nadjust-cell-height = 5%\ncursor-style = block\ncursor-style-blink = true\n',
+  )
+
+  const ghosttyCommentQuotes = 'font-family = "Fira Code" # formerly "Monaco"\n'
+  const gCqApply = updateGhosttyConfigWithState(ghosttyCommentQuotes, {
+    theme: ubuntu,
+    windowsFont: true,
+    font: { face: 'Ubuntu Mono', antialiasingMode: 'grayscale' },
+  })
+  expect(gCqApply.state.fontFamily?.original).toBe('Fira Code')
+  const gCqRestore = updateGhosttyConfigWithState(gCqApply.text, { theme: fallback }, gCqApply.state)
+  expect(gCqRestore.text).toContain('font-family = "Fira Code"\n')
+
+  const ghosttyHashInQuotes = 'font-family = "Name"#2" # old default\n'
+  const gHqApply = updateGhosttyConfigWithState(ghosttyHashInQuotes, {
+    theme: ubuntu,
+    windowsFont: true,
+    font: { face: 'Ubuntu Mono', antialiasingMode: 'grayscale' },
+  })
+  expect(gHqApply.state.fontFamily?.original).toBe('Name"#2')
+  const gHqRestore = updateGhosttyConfigWithState(gHqApply.text, { theme: fallback }, gHqApply.state)
+  expect(gHqRestore.text).toContain('font-family = "Name"#2"\n')
+
+  const ghosttySingleQuotedQuoteHash = 'font-family = \'Name" #2\'\n'
+  const gSqApply = updateGhosttyConfigWithState(ghosttySingleQuotedQuoteHash, {
+    theme: ubuntu,
+    windowsFont: true,
+    font: { face: 'Ubuntu Mono', antialiasingMode: 'grayscale' },
+  })
+  expect(gSqApply.state.fontFamily?.original).toBe('Name" #2')
+  const gSqRestore = updateGhosttyConfigWithState(gSqApply.text, { theme: fallback }, gSqApply.state)
+  expect(gSqRestore.text).toContain('font-family = "Name" #2"\n')
+  const gSqReapply = updateGhosttyConfigWithState(gSqRestore.text, {
+    theme: ubuntu,
+    windowsFont: true,
+    font: { face: 'Ubuntu Mono', antialiasingMode: 'grayscale' },
+  }, gSqRestore.state)
+  expect(gSqReapply.state.fontFamily?.original).toBe('Name" #2')
+
+  // Multi-boundary scan handles inner quote + `#` inside outer quotes followed by an inline comment.
+  const ghosttyMultiBoundaryDbl = 'font-family = "Name" #2" # old default\n'
+  const gMbDbl = updateGhosttyConfigWithState(ghosttyMultiBoundaryDbl, {
+    theme: ubuntu,
+    windowsFont: true,
+    font: { face: 'Ubuntu Mono', antialiasingMode: 'grayscale' },
+  })
+  expect(gMbDbl.state.fontFamily?.original).toBe('Name" #2')
+  expect(updateGhosttyConfigWithState(gMbDbl.text, { theme: fallback }, gMbDbl.state).text).toContain('font-family = "Name" #2"\n')
+
+  const ghosttyMultiBoundarySgl = "font-family = 'Name' #2' # old default\n"
+  const gMbSgl = updateGhosttyConfigWithState(ghosttyMultiBoundarySgl, {
+    theme: ubuntu,
+    windowsFont: true,
+    font: { face: 'Ubuntu Mono', antialiasingMode: 'grayscale' },
+  })
+  expect(gMbSgl.state.fontFamily?.original).toBe("Name' #2")
+  expect(updateGhosttyConfigWithState(gMbSgl.text, { theme: fallback }, gMbSgl.state).text).toContain('font-family = "Name\' #2"\n')
+
+  const ghosttyApostropheComment = "font-family = 'Menlo' # user's default\n"
+  const gAcApply = updateGhosttyConfigWithState(ghosttyApostropheComment, {
+    theme: ubuntu,
+    windowsFont: true,
+    font: { face: 'Ubuntu Mono', antialiasingMode: 'grayscale' },
+  })
+  expect(gAcApply.state.fontFamily?.original).toBe('Menlo')
+  expect(updateGhosttyConfigWithState(gAcApply.text, { theme: fallback }, gAcApply.state).text).toBe(
+    'font-family = "Menlo"\ntheme = themmey\n',
+  )
+
+  // Kitty: non-OS and omitted retro keep exact color-only output; OS retro emits cursor + font + expanded precedence.
+  expect(toKittyTheme(fallback, { font: { face: 'Menlo', antialiasingMode: 'grayscale' } })).toBe(toKittyTheme(fallback))
+  expect(toKittyTheme(ubuntu)).not.toContain('cursor_shape')
+  const kUbuntu = toKittyTheme(ubuntu, { font: { face: 'Ubuntu Mono', antialiasingMode: 'grayscale' } })
+  expect(kUbuntu).toContain('cursor_shape block\n')
+  expect(kUbuntu).toContain('cursor_blink_interval 0.5\n')
+  expect(kUbuntu).toContain('font_family Ubuntu Mono\n')
+  expect(kUbuntu).toContain('bold_font auto\n')
+  expect(kUbuntu).toContain('disable_ligatures always\n')
+  expect(kUbuntu).toContain('modify_font cell_height 105%\n')
+  const kDos = toKittyTheme(msdos, { font: { face: 'Lucida Console', antialiasingMode: 'aliased' } })
+  expect(kDos).toContain('bold_font Lucida Console\n')
+  expect(kDos).not.toContain('modify_font cell_height')
+
+  const kittyPrior = 'include themmey.conf\nfont_family JetBrains Mono\ncursor_shape beam\nmodify_font cell_height 110%\n'
+  const kittyMoved = updateKittyConfig(kittyPrior)
+  expect(kittyMoved.trimEnd().endsWith('include themmey.conf')).toBe(true)
+  expect(updateKittyConfig(kittyMoved)).toBe(kittyMoved)
+
+  // Alacritty: non-OS and omitted retro unchanged; OS retro adds [cursor.style], [font.normal] (no style), conditional [font.bold], [font.offset].
+  expect(toAlacrittyTheme(fallback, { font: { face: 'Menlo', antialiasingMode: 'grayscale' } })).toBe(toAlacrittyTheme(fallback))
+  expect(toAlacrittyTheme(ubuntu)).not.toContain('[cursor.style]')
+  const aUbuntu = toAlacrittyTheme(ubuntu, { font: { face: 'Ubuntu Mono', antialiasingMode: 'grayscale' } })
+  expect(aUbuntu).toContain('[cursor.style]\nshape = "Block"\nblinking = "On"')
+  expect(aUbuntu).toContain('[font.normal]\nfamily = "Ubuntu Mono"\n\n')
+  expect(aUbuntu).not.toContain('[font.bold]')
+  expect(aUbuntu).toContain('[font.offset]\ny = 1\n')
+  const aDos = toAlacrittyTheme(msdos, { font: { face: 'Lucida Console', antialiasingMode: 'aliased' } })
+  expect(aDos).toContain('[font.bold]\nfamily = "Lucida Console"\nstyle = "Regular"')
+  expect(aDos).toContain('[font.offset]\ny = 0\n')
+
+  // iTerm2: non-OS and omitted retro unchanged; OS retro adds cursor + PostScript font name + spacing properties.
+  expect(toItermDynamicProfile(fallback, { font: { face: 'Menlo', antialiasingMode: 'grayscale' } })).toBe(toItermDynamicProfile(fallback))
+  const itermAqua = JSON.parse(toItermDynamicProfile(bySlug('mac-os-x-aqua'), { font: { face: 'Monaco', antialiasingMode: 'grayscale' } })).Profiles[0]
+  expect(itermAqua['Cursor Type']).toBe(1)
+  expect(itermAqua['Blinking Cursor']).toBe(true)
+  expect(itermAqua['Normal Font']).toBe('Monaco 10')
+  expect(itermAqua['Use Bold Font']).toBe(true)
+  expect(itermAqua['Vertical Spacing']).toBe(1.05)
+  const itermUbuntu = JSON.parse(toItermDynamicProfile(ubuntu, { font: { face: 'Ubuntu Mono', antialiasingMode: 'grayscale' } })).Profiles[0]
+  expect(itermUbuntu['Normal Font']).toBe('UbuntuMono-Regular 10')
+  const itermDejaVu = JSON.parse(toItermDynamicProfile(bySlug('gnome-tango'), { font: { face: 'DejaVu Sans Mono', antialiasingMode: 'grayscale' } })).Profiles[0]
+  expect(itermDejaVu['Normal Font']).toBe('DejaVuSansMono 10')
+  const itermApple = JSON.parse(toItermDynamicProfile(bySlug('apple-ii'), { font: { face: 'Print Char 21', antialiasingMode: 'aliased' } })).Profiles[0]
+  expect(itermApple['Normal Font']).toBe('PrintChar21 12')
+  const itermXterm = JSON.parse(toItermDynamicProfile(bySlug('xterm'), { font: { face: 'GohuFont', antialiasingMode: 'aliased' } })).Profiles[0]
+  expect(itermXterm['Normal Font']).toBe('GohuFont-14 11')
+  const itermTty = JSON.parse(toItermDynamicProfile(bySlug('linux-tty'), { font: { face: 'Terminus (TTF)', antialiasingMode: 'aliased' } })).Profiles[0]
+  expect(itermTty['Normal Font']).toBe('TerminusTTF 12')
+  const itermMacPro = JSON.parse(toItermDynamicProfile(macPro, { font: { face: 'Meslo LG S', antialiasingMode: 'grayscale' } })).Profiles[0]
+  expect(itermMacPro['Normal Font']).toBe('MesloLGS-Regular 10')
+  const itermProFont = JSON.parse(toItermDynamicProfile(bySlug('classic-mac-os'), { font: { face: 'ProFontWindows', antialiasingMode: 'aliased' } })).Profiles[0]
+  expect(itermProFont['Normal Font']).toBe('ProFontWindows 9')
+})
+
+function createMockFontHost(opts: {
+  pluginRoot?: string
+  env?: Record<string, string | undefined>
+  initialFiles?: Record<string, string | { base64: string }>
+  initialStore?: Record<string, unknown>
+  onProcessRun?: (argv: readonly string[], init?: unknown) => Promise<{ exitCode: number; stdout: string; stderr: string; isStdoutTruncated: boolean; isStderrTruncated: boolean }> | { exitCode: number; stdout: string; stderr: string; isStdoutTruncated: boolean; isStderrTruncated: boolean }
+  onWrite?: (path: string, data: unknown, options?: unknown) => void
+  onRemove?: (path: string, options?: unknown) => void
+} = {}) {
+  const norm = (p: string) => p.replace(/\\/g, '/')
+  const files = new Map<string, { data: string | { base64: string }; version: number }>()
+  const dirs = new Set<string>()
+  const ensureParents = (p: string) => {
+    const parts = norm(p).split('/')
+    for (let i = 1; i < parts.length; i++) {
+      dirs.add(parts.slice(0, i).join('/'))
+    }
+  }
+  for (const [k, v] of Object.entries(opts.initialFiles ?? {})) {
+    const nk = norm(k)
+    ensureParents(nk)
+    files.set(nk, { data: v, version: 1 })
+  }
+  const store = new Map<string, { value: unknown; version: number }>()
+  for (const [k, v] of Object.entries(opts.initialStore ?? {})) {
+    store.set(k, { value: v, version: 1 })
+  }
+  const envMap = opts.env ?? {}
+  const pluginRoot = norm(opts.pluginRoot ?? 'C:/plugin')
+  const processCalls: Array<{ argv: readonly string[] }> = []
+
+  const $ = {
+    plugin: { root: pluginRoot },
+    env: {
+      get: async (key: string) => envMap[key],
+    },
+    store: {
+      get: async (key: string, options?: { isVersioned?: boolean }) => {
+        const entry = store.get(key)
+        if (options?.isVersioned) return entry ? { value: entry.value, version: entry.version } : { value: undefined, version: 0 }
+        return entry?.value
+      },
+      set: async (key: string, value: unknown, options?: { ifVersion?: number }) => {
+        const curVer = store.get(key)?.version ?? 0
+        if (options?.ifVersion !== undefined && options.ifVersion !== curVer) return { isSet: false, version: curVer }
+        const nextVer = curVer + 1
+        store.set(key, { value, version: nextVer })
+        return { isSet: true, version: nextVer }
+      },
+    },
+    clock: {
+      sleep: async () => undefined,
+    },
+    fs: {
+      exists: async (path: string) => {
+        const np = norm(path)
+        return files.has(np) || dirs.has(np)
+      },
+      stat: async (path: string) => {
+        const np = norm(path)
+        const entry = files.get(np)
+        if (!entry) throw new Error(`stat failed: ENOENT ${np}`)
+        return { kind: 'file' as const, size: 100, mtimeMs: Date.now(), isLink: false, version: entry.version }
+      },
+      read: async (path: string, options?: { as?: 'text' | 'bytes' }) => {
+        const np = norm(path)
+        const entry = files.get(np)
+        if (!entry) throw new Error(`read failed: ENOENT ${np}`)
+        if (options?.as === 'bytes') {
+          if (typeof entry.data === 'object' && 'base64' in entry.data) return entry.data
+          return { base64: btoa(entry.data) }
+        }
+        return typeof entry.data === 'string' ? entry.data : atob(entry.data.base64)
+      },
+      write: async (path: string, data: string | { base64: string }, options?: { ifVersion?: number }) => {
+        const np = norm(path)
+        opts.onWrite?.(np, data, options)
+        const cur = files.get(np)
+        const curVer = cur?.version ?? 0
+        if (options?.ifVersion !== undefined && options.ifVersion !== curVer) {
+          return { isSet: false, version: curVer }
+        }
+        ensureParents(np)
+        const nextVer = curVer + 1
+        files.set(np, { data, version: nextVer })
+        return { isSet: true, version: nextVer }
+      },
+      remove: async (path: string, options?: { ifVersion?: number }) => {
+        const np = norm(path)
+        opts.onRemove?.(np, options)
+        const cur = files.get(np)
+        if (dirs.has(np) && !cur) {
+          const hasChild = [...files.keys()].some(k => k.startsWith(`${np}/`))
+          if (hasChild) throw new Error(`ENOTEMPTY ${np}`)
+          dirs.delete(np)
+          return options?.ifVersion !== undefined ? { isDeleted: true, version: 0 } : undefined
+        }
+        const curVer = cur?.version ?? 0
+        if (options?.ifVersion !== undefined) {
+          if (options.ifVersion !== curVer) return { isDeleted: false, version: curVer }
+          files.delete(np)
+          return { isDeleted: true, version: curVer }
+        }
+        if (!cur) throw new Error(`ENOENT ${np}`)
+        files.delete(np)
+        return undefined
+      },
+    },
+    process: {
+      run: async (argv: readonly string[], init?: unknown) => {
+        processCalls.push({ argv })
+        if (opts.onProcessRun) return opts.onProcessRun(argv, init)
+        if (argv[0] === 'cmd' && argv[1] === '/c' && argv[2] === 'mkdir') {
+          const d = norm(argv[3]!)
+          if (dirs.has(d) || files.has(d)) return { exitCode: 1, stdout: '', stderr: 'A subdirectory or file already exists.', isStdoutTruncated: false, isStderrTruncated: false }
+          ensureParents(d)
+          dirs.add(d)
+          return { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+        }
+        if (argv[0] === 'cmd' && argv[1] === '/c' && argv[2] === 'rmdir') {
+          const d = norm(argv[3]!)
+          dirs.delete(d)
+          return { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+        }
+        if (argv[0] === 'mkdir' && argv[1] === '-p') {
+          ensureParents(norm(argv[2]!) + '/_')
+          dirs.add(norm(argv[2]!))
+          return { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+        }
+        if (argv[0] === 'mkdir') {
+          const d = norm(argv[1]!)
+          if (dirs.has(d) || files.has(d)) return { exitCode: 1, stdout: '', stderr: 'mkdir: File exists', isStdoutTruncated: false, isStderrTruncated: false }
+          ensureParents(d)
+          dirs.add(d)
+          return { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+        }
+        if (argv[0] === 'rmdir') {
+          dirs.delete(norm(argv[1]!))
+          return { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+        }
+        return { exitCode: 1, stdout: '', stderr: 'unmocked command', isStdoutTruncated: false, isStderrTruncated: false }
+      },
+    },
+  } as unknown as EngineInterface
+
+  return { $, files, dirs, store, processCalls }
+}
+
+function decodeBase64Json(b64: string): Record<string, unknown> {
+  const bin = atob(b64)
+  const bytes = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+  return JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>
+}
+
+test('hooks/fonts resolves all 23 OS themes: native preference, bundled twins, exact NF twins, loose lookalikes, and prompt labels', () => {
+  const osThemes = THEMES.filter(isOsTheme)
+  expect(osThemes).toHaveLength(23)
+  expect(Object.keys(THEME_FONT_TARGETS)).toHaveLength(23)
+  expect(BUNDLED_FONTS).toHaveLength(12)
+
+  // Every OS theme has a valid target in THEME_FONT_TARGETS & BUNDLED_FONTS
+  for (const theme of osThemes) {
+    const req = THEME_FONT_TARGETS[theme.slug]
+    expect(req, theme.slug).toBeDefined()
+    const bundled = BUNDLED_FONTS.find(f => f.id === req!.bundledId)
+    expect(bundled, `${theme.slug} -> ${req!.bundledId}`).toBeDefined()
+  }
+
+  // Exact 4-choice prompt strings
+  expect(FONT_PROMPT_OPTIONS('PxPlus IBM VGA8', 'MS-DOS')).toEqual([
+    'Install PxPlus IBM VGA8 for MS-DOS',
+    'Install all vintage OS fonts',
+    'Skip this time (use fallback)',
+    "Don't ask again",
+  ])
+
+  const bySlug = (slug: string) => THEMES.find(t => t.slug === slug)!
+
+  // 1. Native OS font preference vs bundled twin
+  const cmdPrompt = bySlug('command-prompt')
+  expect(resolveThemeFontStatus(cmdPrompt, { platform: 'windows', installed: new Set(['Lucida Console', 'Liberation Mono']) })).toMatchObject({
+    status: 'native',
+    targetFontId: 'liberation-mono',
+    targetFont: 'Liberation Mono',
+    installedFace: 'Lucida Console',
+    activeFallback: { face: 'Lucida Console', antialiasingMode: 'aliased' },
+  })
+  expect(resolveThemeFontStatus(cmdPrompt, { platform: 'linux', installed: new Set(['Liberation Mono']) })).toMatchObject({
+    status: 'bundled',
+    targetFontId: 'liberation-mono',
+    installedFace: 'Liberation Mono',
+    activeFallback: { face: 'Liberation Mono', antialiasingMode: 'aliased' },
+  })
+
+  const win7 = bySlug('windows-7')
+  expect(resolveThemeFontStatus(win7, { platform: 'windows', installed: new Set(['Consolas', 'Cascadia Mono']) })).toMatchObject({
+    status: 'native',
+    targetFontId: 'cascadia-mono',
+    installedFace: 'Consolas',
+    activeFallback: { face: 'Consolas', antialiasingMode: 'cleartype' },
+  })
+  expect(resolveThemeFontStatus(win7, { platform: 'linux', installed: new Set(['CaskaydiaMono NF']) })).toMatchObject({
+    status: 'nf-twin',
+    targetFontId: 'cascadia-mono',
+    installedFace: 'CaskaydiaMono NF',
+    activeFallback: { face: 'CaskaydiaMono NF', antialiasingMode: 'cleartype' },
+  })
+
+  // Campbell: Consolas is a loose lookalike only -> status remains missing, while activeFallback uses Consolas
+  const campbell = bySlug('campbell')
+  expect(resolveThemeFontStatus(campbell, { platform: 'windows', installed: new Set(['Consolas']), hasSystemCascadia: false })).toMatchObject({
+    status: 'missing',
+    targetFontId: 'cascadia-mono',
+    targetFont: 'Cascadia Mono',
+    activeFallback: { face: 'Consolas', wtFace: 'Cascadia Mono', antialiasingMode: 'cleartype' },
+  })
+  expect(resolveThemeFontStatus(campbell, { platform: 'windows', installed: new Set(['Consolas', 'Cascadia Mono']), hasSystemCascadia: true })).toMatchObject({
+    status: 'bundled',
+    targetFontId: 'cascadia-mono',
+    installedFace: 'Cascadia Mono',
+    activeFallback: { face: 'Cascadia Mono', antialiasingMode: 'cleartype' },
+  })
+
+  // 2. Exact Nerd Font twin recognition across the 5 R3 NF pairs
+  const nfChecks: Array<[string, string, string]> = [
+    ['classic-mac-os', 'ProFont IIx NF', 'profont'],
+    ['system-7', 'ProFont IIx Nerd Font Mono', 'profont'],
+    ['mac-os-x-aqua', 'ProFontIIx NF', 'profont'],
+    ['ubuntu-human', 'UbuntuMono NF', 'ubuntu-mono'],
+    ['xterm', 'GohuFont 14 NF', 'gohufont-14'],
+    ['gnome-tango', 'DejaVuSansM NF', 'dejavu-sans-mono'],
+    ['mac-os-x-pro', 'MesloLGS NF', 'meslo-lg-s'],
+  ]
+  for (const [slug, nfFace, fontId] of nfChecks) {
+    const res = resolveThemeFontStatus(bySlug(slug), { platform: 'linux', installed: new Set([nfFace]) })
+    expect(res.status, `${slug} ${nfFace}`).toBe('nf-twin')
+    expect(res.targetFontId, `${slug} ${nfFace}`).toBe(fontId)
+    expect(res.installedFace, `${slug} ${nfFace}`).toBe(nfFace)
+    expect(res.activeFallback.face, `${slug} ${nfFace}`).toBe(nfFace)
+  }
+
+  // Bundled M1 ID 1 names (ProFontWindows, Terminus (TTF), GohuFont, Print Char 21, Fixedsys Excelsior)
+  expect(resolveThemeFontStatus(bySlug('classic-mac-os'), { platform: 'windows', installed: new Set(['ProFontWindows']) })).toMatchObject({
+    status: 'bundled',
+    targetFontId: 'profont',
+    targetFont: 'ProFont',
+    installedFace: 'ProFontWindows',
+    activeFallback: { face: 'ProFontWindows', antialiasingMode: 'aliased' },
+  })
+  expect(resolveThemeFontStatus(bySlug('linux-tty'), { platform: 'linux', installed: new Set(['Terminus (TTF)']) })).toMatchObject({
+    status: 'bundled',
+    targetFontId: 'terminus-ttf',
+    targetFont: 'Terminus TTF',
+    installedFace: 'Terminus (TTF)',
+    activeFallback: { face: 'Terminus (TTF)', antialiasingMode: 'aliased' },
+  })
+  expect(resolveThemeFontStatus(bySlug('xterm'), { platform: 'linux', installed: new Set(['GohuFont']) })).toMatchObject({
+    status: 'bundled',
+    targetFontId: 'gohufont-14',
+    targetFont: 'GohuFont 14',
+    installedFace: 'GohuFont',
+    activeFallback: { face: 'GohuFont', antialiasingMode: 'aliased' },
+  })
+  expect(resolveThemeFontStatus(bySlug('apple-ii'), { platform: 'macos', installed: new Set(['Print Char 21']) })).toMatchObject({
+    status: 'bundled',
+    targetFontId: 'print-char-21',
+    targetFont: 'Print Char 21',
+    installedFace: 'Print Char 21',
+    activeFallback: { face: 'Print Char 21', antialiasingMode: 'aliased' },
+  })
+
+  // 3. Loose lookalike distinction: BigBlueTerm NF / BigBlueTermPlus Nerd Font Mono provides activeFallback while status stays 'missing'
+  for (const bbtFace of ['BigBlueTerm NF', 'BigBlueTermPlus Nerd Font Mono']) {
+    const dosRes = resolveThemeFontStatus(bySlug('ms-dos'), { platform: 'windows', installed: new Set([bbtFace]) })
+    expect(dosRes.status, `ms-dos with ${bbtFace}`).toBe('missing')
+    expect(dosRes.targetFont, `ms-dos with ${bbtFace}`).toBe('PxPlus IBM VGA8')
+    expect(dosRes.targetFontId).toBe('pxplus-ibm-vga8')
+    expect(dosRes.installedFace).toBeUndefined()
+    expect(dosRes.activeFallback).toEqual({ face: bbtFace, antialiasingMode: 'aliased' })
+  }
+
+  expect(findBundledFont('ms-dos')?.id).toBe('pxplus-ibm-vga8')
+  expect(findBundledFont('ProFontWindows')?.id).toBe('profont')
+})
+
+test('hooks/fonts detectFontInventory probes platform dirs, fc-list aliases, and 10s TTL cache', async () => {
+  invalidateFontInventoryCache()
+  let fcCalls = 0
+  const host = createMockFontHost({
+    env: { LOCALAPPDATA: undefined, APPDATA: undefined, XDG_DATA_HOME: '/home/u/.local/share' },
+    initialFiles: {
+      '/home/u/.local/share/fonts/themmey/gohufont-14.ttf': { base64: 'QQ==' },
+      '/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf': { base64: 'QQ==' },
+    },
+    onProcessRun: argv => {
+      if (argv[0] === 'fc-list') {
+        fcCalls++
+        return {
+          exitCode: 0,
+          stdout: 'GohuFont\nProFont IIx NF\nUbuntuMono Nerd Font Mono\nBigBlueTerm NF\n',
+          stderr: '',
+          isStdoutTruncated: false,
+          isStderrTruncated: false,
+        }
+      }
+      return { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+    },
+  })
+  const dirs = await resolveFontDirs(host.$, '/home/u')
+  const inv1 = await detectFontInventory(host.$, dirs)
+  expect(inv1.platform).toBe('linux')
+  expect(inv1.installed.has('GohuFont')).toBe(true)
+  expect(inv1.installed.has('GohuFont 14')).toBe(true)
+  expect(inv1.installed.has('ProFont IIx NF')).toBe(true)
+  expect(inv1.installed.has('UbuntuMono Nerd Font Mono')).toBe(true)
+  expect(inv1.installed.has('Liberation Mono')).toBe(true)
+  expect(fcCalls).toBe(1)
+
+  // Cached within 10s TTL
+  const inv2 = await detectFontInventory(host.$, dirs)
+  expect(inv2.installed.has('GohuFont')).toBe(true)
+  expect(fcCalls).toBe(1)
+
+  // fresh=true bypasses cache
+  await detectFontInventory(host.$, dirs, true)
+  expect(fcCalls).toBe(2)
+
+  // Windows hasSystemCascadia false when consola.ttf exists without CascadiaMono.ttf, then true when bundled CascadiaMono.ttf exists
+  invalidateFontInventoryCache()
+  const winHost = createMockFontHost({
+    env: { LOCALAPPDATA: 'C:/local', SystemRoot: 'C:/Windows' },
+    initialFiles: {
+      'C:/Windows/Fonts/consola.ttf': { base64: 'QQ==' },
+      'C:/Windows/Fonts/lucon.ttf': { base64: 'QQ==' },
+    },
+  })
+  const winDirs = await resolveFontDirs(winHost.$, 'C:/home')
+  const winInv1 = await detectFontInventory(winHost.$, winDirs, true)
+  expect(winInv1.platform).toBe('windows')
+  expect(winInv1.hasSystemCascadia).toBe(false)
+  expect(winInv1.installed.has('Consolas')).toBe(true)
+  expect(winInv1.installed.has('Lucida Console')).toBe(true)
+
+  winHost.files.set('C:/local/Microsoft/Windows/Fonts/CascadiaMono.ttf', { data: { base64: 'QQ==' }, version: 1 })
+  const winInv2 = await detectFontInventory(winHost.$, winDirs, true)
+  expect(winInv2.hasSystemCascadia).toBe(true)
+  expect(winInv2.installed.has('Cascadia Mono')).toBe(true)
+})
+
+test('hooks/fonts installFonts and uninstallFonts enforce Windows HKCU, GDI ref-counting, ordering, rollback, and non-overwrite safety', async () => {
+  invalidateFontInventoryCache()
+  const events: string[] = []
+  const psPayloads: Array<Record<string, unknown>> = []
+  const preExistingDst = 'C:/local/Microsoft/Windows/Fonts/PxPlus_IBM_MDA.ttf'
+  const preExistingContent = { base64: btoa('USER_CUSTOM_MDA') }
+  const preExistingHkcu = new Set(['PxPlus IBM MDA (TrueType)'])
+  const createdHkcu = new Set<string>()
+  let nextAddResult = 1
+  let nextRemoveOk = true
+  let failRemovePath = ''
+
+  const host = createMockFontHost({
+    pluginRoot: 'C:/plugin',
+    env: { LOCALAPPDATA: 'C:/local', SystemRoot: 'C:/Windows' },
+    initialFiles: {
+      'C:/plugin/docs/fonts/PxPlus_IBM_VGA8.ttf': { base64: btoa('VGA8_TTF') },
+      'C:/plugin/docs/fonts/PxPlus_IBM_MDA.ttf': { base64: btoa('MDA_TTF') },
+      'C:/plugin/docs/fonts/FSEX302.ttf': { base64: btoa('FSEX_TTF') },
+      [preExistingDst]: preExistingContent,
+    },
+    onRemove: path => {
+      events.push(`remove:${path}`)
+      if (failRemovePath && path === failRemovePath) {
+        throw new Error('EBUSY: resource busy or locked')
+      }
+    },
+    onProcessRun: argv => {
+      if (argv[0] === 'powershell') {
+        const payload = decodeBase64Json(argv[argv.length - 1]!)
+        psPayloads.push(payload)
+        const regName = String(payload.registryName ?? '')
+        if (payload.action === 'install') {
+          events.push(`ps-install:${regName}:skip=${String(payload.skipAddFontResource)}`)
+          let ownedRegistry = Boolean(payload.existingOwnedRegistry)
+          let createdHere = false
+          if (!preExistingHkcu.has(regName) && !createdHkcu.has(regName)) {
+            createdHkcu.add(regName)
+            ownedRegistry = true
+            createdHere = true
+          }
+          if (!payload.skipAddFontResource && nextAddResult <= 0) {
+            if (createdHere) createdHkcu.delete(regName)
+            return {
+              exitCode: 1,
+              stdout: JSON.stringify({ ok: false, ownedRegistry: false, added: 0, error: 'AddFontResourceW returned 0' }),
+              stderr: '',
+              isStdoutTruncated: false,
+              isStderrTruncated: false,
+            }
+          }
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({ ok: true, ownedRegistry, added: payload.skipAddFontResource ? 0 : nextAddResult }),
+            stderr: '',
+            isStdoutTruncated: false,
+            isStderrTruncated: false,
+          }
+        }
+        if (payload.action === 'uninstall') {
+          events.push(`ps-uninstall:${regName}:count=${String(payload.loadedCount)}`)
+          let rem = Number(payload.loadedCount ?? 0)
+          if (nextRemoveOk) {
+            rem = 0
+            if (payload.ownedRegistry) createdHkcu.delete(regName)
+          }
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({ ok: true, remainingLoadedCount: rem, regRemoved: nextRemoveOk }),
+            stderr: '',
+            isStdoutTruncated: false,
+            isStderrTruncated: false,
+          }
+        }
+      }
+      if (argv[0] === 'cmd' && argv[1] === '/c' && argv[2] === 'mkdir') {
+        const d = argv[3]!.replace(/\\/g, '/')
+        if (host.dirs.has(d)) return { exitCode: 1, stdout: '', stderr: 'already exists', isStdoutTruncated: false, isStderrTruncated: false }
+        host.dirs.add(d)
+        return { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+      }
+      if (argv[0] === 'cmd' && argv[1] === '/c' && argv[2] === 'rmdir') {
+        host.dirs.delete(argv[3]!.replace(/\\/g, '/'))
+        return { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+      }
+      return { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+    },
+  })
+
+  // 1. Install VGA8 (fresh) + MDA (pre-existing file & HKCU entry)
+  const r1 = await installFonts(host.$, 'C:/home', ['pxplus-ibm-vga8', 'pxplus-ibm-mda'], { platform: 'windows' })
+  expect(r1.ok).toBe(true)
+  expect(r1.installed).toEqual(['pxplus-ibm-vga8', 'pxplus-ibm-mda'])
+  expect(host.files.get('C:/local/Microsoft/Windows/Fonts/PxPlus_IBM_VGA8.ttf')?.data).toEqual({ base64: btoa('VGA8_TTF') })
+  // Pre-existing user file was NOT overwritten
+  expect(host.files.get(preExistingDst)?.data).toEqual(preExistingContent)
+  expect(createdHkcu.has('PxPlus IBM VGA8 (TrueType)')).toBe(true)
+  expect(r1.manifest.fonts['pxplus-ibm-vga8']).toMatchObject({
+    ownedFile: true,
+    ownedRegistry: true,
+    loadedCount: 1,
+  })
+  expect(r1.manifest.fonts['pxplus-ibm-mda']).toMatchObject({
+    ownedFile: false,
+    ownedRegistry: false,
+    loadedCount: 1,
+  })
+
+  // 2. Idempotent retry: skipAddFontResource must be true so GDI ref-count stays 1
+  const r2 = await installFonts(host.$, 'C:/home', ['pxplus-ibm-vga8'], { platform: 'windows' })
+  expect(r2.ok).toBe(true)
+  expect(r2.manifest.fonts['pxplus-ibm-vga8']?.loadedCount).toBe(1)
+  expect(psPayloads.at(-1)?.skipAddFontResource).toBe(true)
+
+  // 3. AddFontResourceW === 0 rollback: newly written file and HKCU entry are rolled back
+  nextAddResult = 0
+  const rFail = await installFonts(host.$, 'C:/home', ['fixedsys-excelsior'], { platform: 'windows' })
+  expect(rFail.ok).toBe(false)
+  expect(rFail.failed).toHaveLength(1)
+  expect(host.files.has('C:/local/Microsoft/Windows/Fonts/FSEX302.ttf')).toBe(false)
+  expect(createdHkcu.has('Fixedsys Excelsior (TrueType)')).toBe(false)
+  expect(rFail.manifest.fonts['fixedsys-excelsior']).toBeUndefined()
+  nextAddResult = 1
+
+  // 4. Uninstall with EBUSY on VGA8 file removal: RemoveFontResourceW runs BEFORE fs.remove,
+  //    pre-existing MDA file & HKCU stay intact, and EBUSY VGA8 retains ownedFile: true with loadedCount: 0
+  events.length = 0
+  failRemovePath = 'C:/local/Microsoft/Windows/Fonts/PxPlus_IBM_VGA8.ttf'
+  const u1 = await uninstallFonts(host.$, 'C:/home')
+  expect(u1.ok).toBe(false)
+  expect(u1.removed).toEqual(['pxplus-ibm-mda'])
+  expect(u1.retained.map(r => r.id)).toEqual(['pxplus-ibm-vga8'])
+  expect(events.indexOf('ps-uninstall:PxPlus IBM VGA8 (TrueType):count=1')).toBeLessThan(
+    events.indexOf('remove:C:/local/Microsoft/Windows/Fonts/PxPlus_IBM_VGA8.ttf'),
+  )
+  // Pre-existing user MDA file & HKCU entry are untouched
+  expect(host.files.get(preExistingDst)?.data).toEqual(preExistingContent)
+  expect(preExistingHkcu.has('PxPlus IBM MDA (TrueType)')).toBe(true)
+  // VGA8 HKCU was removed and GDI unloaded, only file removal failed -> retained with ownedFile: true, ownedRegistry: false, loadedCount: 0
+  expect(u1.manifest.fonts['pxplus-ibm-vga8']).toMatchObject({
+    ownedFile: true,
+    ownedRegistry: false,
+    loadedCount: 0,
+  })
+
+  // 5. Retry uninstall after EBUSY clears -> deletes file and removes empty font-manifest.json
+  failRemovePath = ''
+  const u2 = await uninstallFonts(host.$, 'C:/home')
+  expect(u2.ok).toBe(true)
+  expect(u2.removed).toEqual(['pxplus-ibm-vga8'])
+  expect(host.files.has('C:/local/Microsoft/Windows/Fonts/PxPlus_IBM_VGA8.ttf')).toBe(false)
+  expect(host.files.has(fontManifestPath('C:/home'))).toBe(false)
+  // Lock dir cleaned up
+  expect(host.dirs.has('C:/home/.claude/themmey/font-manifest.lock.d')).toBe(false)
+})
+
+test('hooks/fonts macOS, Linux fc-cache, getFontStatusSummary, and stale-lock PID safety work cleanly', async () => {
+  invalidateFontInventoryCache()
+  // 1. macOS: ~/Library/Fonts + pre-existing preservation
+  const macHost = createMockFontHost({
+    pluginRoot: '/plugin',
+    env: {},
+    initialFiles: {
+      '/Users/u/Library/Application Support/.keep': '',
+      '/Users/u/Library/Fonts/PrintChar21.ttf': { base64: btoa('PREEXISTING_MAC') },
+      '/plugin/docs/fonts/PrintChar21.ttf': { base64: btoa('BUNDLED_PRINTCHAR') },
+      '/plugin/docs/fonts/ProFontWindows.ttf': { base64: btoa('BUNDLED_PROFONT') },
+    },
+  })
+  const macInst = await installFonts(macHost.$, '/Users/u', ['print-char-21', 'profont'], { platform: 'macos' })
+  expect(macInst.ok).toBe(true)
+  expect(macInst.installed).toEqual(['profont'])
+  expect(macInst.skippedExisting).toEqual(['print-char-21'])
+  expect(macHost.files.get('/Users/u/Library/Fonts/PrintChar21.ttf')?.data).toEqual({ base64: btoa('PREEXISTING_MAC') })
+  expect(macHost.files.get('/Users/u/Library/Fonts/ProFontWindows.ttf')?.data).toEqual({ base64: btoa('BUNDLED_PROFONT') })
+
+  const macUninst = await uninstallFonts(macHost.$, '/Users/u')
+  expect(macUninst.ok).toBe(true)
+  expect(macHost.files.has('/Users/u/Library/Fonts/ProFontWindows.ttf')).toBe(false)
+  expect(macHost.files.has('/Users/u/Library/Fonts/PrintChar21.ttf')).toBe(true)
+
+  // 2. Linux: ~/.local/share/fonts/themmey + non-fatal missing fc-cache + getFontStatusSummary
+  invalidateFontInventoryCache()
+  const fcCalls: string[][] = []
+  const linuxHost = createMockFontHost({
+    pluginRoot: '/plugin',
+    env: { XDG_DATA_HOME: '/home/u/.local/share' },
+    initialStore: { fontPromptDontAsk: true },
+    initialFiles: {
+      '/plugin/docs/fonts/gohufont-14.ttf': { base64: btoa('GOHU_TTF') },
+    },
+    onProcessRun: argv => {
+      if (argv[0] === 'fc-cache') {
+        fcCalls.push([...argv])
+        throw new Error('ENOENT fc-cache')
+      }
+      if (argv[0] === 'mkdir' && argv[1] === '-p') {
+        linuxHost.dirs.add(argv[2]!)
+        return { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+      }
+      if (argv[0] === 'mkdir') {
+        if (linuxHost.dirs.has(argv[1]!)) return { exitCode: 1, stdout: '', stderr: 'File exists', isStdoutTruncated: false, isStderrTruncated: false }
+        linuxHost.dirs.add(argv[1]!)
+        return { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+      }
+      if (argv[0] === 'rmdir') {
+        linuxHost.dirs.delete(argv[1]!)
+        return { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+      }
+      return { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+    },
+  })
+  const linInst = await installFonts(linuxHost.$, '/home/u', ['xterm'], { platform: 'linux' })
+  expect(linInst.ok).toBe(true)
+  expect(linInst.installed).toEqual(['gohufont-14'])
+  expect(linInst.warnings.some(w => w.includes('fc-cache'))).toBe(true)
+  expect(fcCalls).toEqual([['fc-cache', '-f', '/home/u/.local/share/fonts/themmey']])
+  expect(linuxHost.files.has('/home/u/.local/share/fonts/themmey/gohufont-14.ttf')).toBe(true)
+
+  const summary = await getFontStatusSummary(linuxHost.$, '/home/u', true)
+  expect(summary.windowsFont).toBe(true)
+  expect(summary.fontPromptDontAsk).toBe(true)
+  expect(summary.manifestCount).toBe(1)
+  expect(summary.themes.find(t => t.slug === 'xterm')?.status).toBe('bundled')
+  expect(summary.bundled.find(b => b.id === 'gohufont-14')?.themmeyManaged).toBe(true)
+
+  const linUninst = await uninstallFonts(linuxHost.$, '/home/u')
+  expect(linUninst.ok).toBe(true)
+  expect(linuxHost.files.has('/home/u/.local/share/fonts/themmey/gohufont-14.ttf')).toBe(false)
+
+  // 3. Stale-lock PID safety: >120s lock owned by a DEAD PID is reclaimed; >120s lock with LIVE PID is NOT reclaimed
+  invalidateFontInventoryCache()
+  let pidAlive = false
+  const lockHost = createMockFontHost({
+    pluginRoot: '/plugin',
+    env: { XDG_DATA_HOME: '/home/u/.local/share' },
+    initialFiles: {
+      '/plugin/docs/fonts/gohufont-14.ttf': { base64: btoa('GOHU_TTF') },
+      '/home/u/.claude/themmey/font-manifest.lock.d/owner.json': JSON.stringify({
+        owner: 'dead-holder',
+        at: Date.now() - 200_000,
+        pid: 999999,
+      }),
+    },
+    onProcessRun: argv => {
+      if (argv[0] === 'kill' && argv[1] === '-0') {
+        return { exitCode: pidAlive ? 0 : 1, stdout: '', stderr: pidAlive ? '' : 'No such process', isStdoutTruncated: false, isStderrTruncated: false }
+      }
+      if (argv[0] === 'mkdir' && argv[1] === '-p') {
+        lockHost.dirs.add(argv[2]!)
+        return { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+      }
+      if (argv[0] === 'mkdir') {
+        if (lockHost.dirs.has(argv[1]!)) return { exitCode: 1, stdout: '', stderr: 'File exists', isStdoutTruncated: false, isStderrTruncated: false }
+        lockHost.dirs.add(argv[1]!)
+        return { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+      }
+      if (argv[0] === 'rmdir') {
+        lockHost.dirs.delete(argv[1]!)
+        return { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+      }
+      return { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+    },
+  })
+  const reclaimed = await installFonts(lockHost.$, '/home/u', ['gohufont-14'], { platform: 'linux' })
+  expect(reclaimed.ok).toBe(true)
+  expect((await readFontManifest(lockHost.$, '/home/u')).fonts['gohufont-14']?.ownedFile).toBe(true)
+
+  // Live PID holding stale-timestamp (>120s) lock MUST NOT be preempted while PID is alive; only succeeds once PID exits.
+  pidAlive = true
+  let killPolls = 0
+  const livePidHost = createMockFontHost({
+    pluginRoot: '/plugin',
+    env: { XDG_DATA_HOME: '/home/u/.local/share' },
+    initialFiles: {
+      '/plugin/docs/fonts/gohufont-14.ttf': { base64: btoa('GOHU_TTF') },
+      '/home/u/.claude/themmey/font-manifest.lock.d/owner.json': JSON.stringify({
+        owner: 'paused-live-holder',
+        at: Date.now() - 200_000,
+        pid: 4242,
+      }),
+    },
+    onProcessRun: argv => {
+      if (argv[0] === 'kill' && argv[1] === '-0') {
+        killPolls++
+        if (killPolls >= 3) pidAlive = false
+        return { exitCode: pidAlive ? 0 : 1, stdout: '', stderr: pidAlive ? '' : 'No such process', isStdoutTruncated: false, isStderrTruncated: false }
+      }
+      if (argv[0] === 'mkdir' && argv[1] === '-p') {
+        livePidHost.dirs.add(argv[2]!)
+        return { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+      }
+      if (argv[0] === 'mkdir') {
+        if (livePidHost.dirs.has(argv[1]!)) return { exitCode: 1, stdout: '', stderr: 'File exists', isStdoutTruncated: false, isStderrTruncated: false }
+        livePidHost.dirs.add(argv[1]!)
+        return { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+      }
+      if (argv[0] === 'rmdir') {
+        livePidHost.dirs.delete(argv[1]!)
+        return { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+      }
+      return { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+    },
+  })
+  const afterExit = await installFonts(livePidHost.$, '/home/u', ['gohufont-14'], { platform: 'linux' })
+  expect(afterExit.ok).toBe(true)
+  expect(killPolls).toBeGreaterThanOrEqual(3)
+
+  // Every one of the 23 OS themes resolves cleanly from missing -> bundled when installed is empty vs populated
+  for (const osTheme of THEMES.filter(isOsTheme)) {
+    const missing = resolveThemeFontStatus(osTheme, { platform: 'linux', installed: new Set(), hasSystemCascadia: false })
+    expect(missing.status, `${osTheme.slug} missing`).toBe('missing')
+    const bundledSpec = BUNDLED_FONTS.find(f => f.id === missing.targetFontId)!
+    const bundled = resolveThemeFontStatus(osTheme, { platform: 'linux', installed: new Set([bundledSpec.family]) })
+    expect(bundled.status, `${osTheme.slug} bundled`).toBe('bundled')
+    expect(bundled.installedFace, `${osTheme.slug} installedFace`).toBe(bundledSpec.family)
+  }
+
+  // Now simulate synthetic host without $.process (falls back to ifVersion: 0)
+  const noProcHost = createMockFontHost({
+    pluginRoot: '/plugin',
+    env: { XDG_DATA_HOME: '/home/u/.local/share' },
+    initialFiles: {
+      '/plugin/docs/fonts/gohufont-14.ttf': { base64: btoa('GOHU_TTF') },
+    },
+  })
+  delete (noProcHost.$ as unknown as { process?: unknown }).process
+  const fallbackRes = await installFonts(noProcHost.$, '/home/u', ['gohufont-14'], { platform: 'linux' })
+  expect(fallbackRes.ok).toBe(true)
+  expect(fallbackRes.installed).toEqual(['gohufont-14'])
 })

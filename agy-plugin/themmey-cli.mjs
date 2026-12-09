@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -12,6 +12,8 @@ const LOCK_STALE_MS = 3_000;
 const LOCK_TIMEOUT_MS = 2_500;
 const PICKER_SESSION_TTL_MS = 3_600_000;
 const MAX_PICKER_SESSIONS = 16;
+export const FONT_PROMPT_MAX = 8;
+export const FONT_PROMPT_TTL_MS = 60_000;
 
 let hooksRegistered = false;
 const moduleCache = new Map();
@@ -81,11 +83,19 @@ async function loadThemmeyModules(root) {
   let cached = moduleCache.get(root);
   if (!cached) {
     ensureTsHooks();
+    const regRaw = readFileSync(join(root, 'hooks', 'register.tsx'), 'utf8');
     cached = Promise.all([
       import(pathToFileURL(join(root, 'hooks', 'theme.ts')).href),
+      import(pathToFileURL(join(root, 'hooks', 'fonts.ts')).href),
       import(pathToFileURL(join(root, 'hooks', 'gallery.ts')).href),
       import(pathToFileURL(join(root, 'hooks', 'register.tsx')).href),
-    ]).then(([theme, gallery, reg]) => ({ theme, gallery, reg }));
+    ]).then(([theme, fonts, gallery, reg]) => ({
+      theme,
+      fonts,
+      gallery,
+      reg,
+      supportsSkipFontPrompt: regRaw.includes('--skip-font-prompt'),
+    }));
     moduleCache.set(root, cached);
   }
   return cached;
@@ -219,7 +229,7 @@ export function withFileLock(lockDir, fn, opts = {}) {
   }
 }
 
-/** Seeds favorites & windowsFont read-only from Claude plugin store files (never writes back to plugins/store). */
+/** Seeds favorites, windowsFont & fontPromptDontAsk read-only from Claude plugin store files (never writes back to plugins/store). */
 function readSeedFromClaudeStore(home) {
   const storeDir = join(home, '.claude', 'plugins', 'store');
   if (!existsSync(storeDir)) return {};
@@ -241,6 +251,9 @@ function readSeedFromClaudeStore(home) {
       }
       if (typeof parsed.windowsFont === 'boolean') {
         seed.windowsFont = parsed.windowsFont;
+      }
+      if (typeof parsed.fontPromptDontAsk === 'boolean') {
+        seed.fontPromptDontAsk = parsed.fontPromptDontAsk;
       }
       if (Object.keys(seed).length) return seed;
     }
@@ -465,7 +478,90 @@ export function recordPickerBackup(home, sessionId, path, sourcePath = '', opts 
   });
 }
 
-function createHost({ root, env, store, pickerSessionId, tryOn }) {
+export function pendingFontPromptsPath(home) {
+  return join(home, '.claude', 'themmey', 'pending-font-prompts.json');
+}
+
+function prunePendingPrompts(rawList, now = Date.now()) {
+  if (!Array.isArray(rawList)) return [];
+  return rawList.filter(
+    (entry) =>
+      entry &&
+      typeof entry === 'object' &&
+      typeof entry.id === 'string' &&
+      entry.id.length > 0 &&
+      typeof entry.slug === 'string' &&
+      entry.slug.length > 0 &&
+      typeof entry.createdAt === 'number' &&
+      Number.isFinite(entry.createdAt) &&
+      now - entry.createdAt < FONT_PROMPT_TTL_MS,
+  );
+}
+
+export function peekPendingFontPrompt(home, now = Date.now()) {
+  const queuePath = pendingFontPromptsPath(home);
+  if (!existsSync(queuePath)) return null;
+  const raw = readJsonObj(queuePath);
+  const valid = prunePendingPrompts(raw.prompts, now);
+  return valid[0] ?? null;
+}
+
+export function hasPendingFontPrompt(home, id, now = Date.now()) {
+  const queuePath = pendingFontPromptsPath(home);
+  if (!existsSync(queuePath)) return false;
+  const raw = readJsonObj(queuePath);
+  const valid = prunePendingPrompts(raw.prompts, now);
+  return valid.some((entry) => entry.id === id);
+}
+
+export function enqueuePendingFontPrompt(home, entry, now = Date.now()) {
+  const queuePath = pendingFontPromptsPath(home);
+  const lockDir = `${queuePath}.lock`;
+  return withFileLock(lockDir, (isHeld) => {
+    if (!isHeld()) return { ok: false, reason: 'lock-lost' };
+    const raw = existsSync(queuePath) ? readJsonObj(queuePath) : {};
+    const prompts = prunePendingPrompts(raw.prompts, now);
+    if (prompts.length >= FONT_PROMPT_MAX) {
+      return { ok: false, reason: 'queue-full', count: prompts.length };
+    }
+    const id = (typeof entry?.id === 'string' && entry.id) || `fp-${now}-${Math.random().toString(36).slice(2, 8)}`;
+    const item = {
+      id,
+      slug: String(entry.slug),
+      label: String(entry.label || entry.slug),
+      targetFont: String(entry.targetFont || ''),
+      targetFontId: String(entry.targetFontId || ''),
+      fallbackFont: String(entry.fallbackFont || ''),
+      createdAt: typeof entry?.createdAt === 'number' ? entry.createdAt : now,
+    };
+    prompts.push(item);
+    if (!isHeld()) return { ok: false, reason: 'lock-lost' };
+    writeAtomic(queuePath, JSON.stringify({ prompts }, null, 2) + '\n');
+    return { ok: true, id, entry: item, count: prompts.length };
+  });
+}
+
+export function removePendingFontPrompt(home, id, now = Date.now()) {
+  const queuePath = pendingFontPromptsPath(home);
+  const lockDir = `${queuePath}.lock`;
+  return withFileLock(lockDir, (isHeld) => {
+    if (!isHeld()) return { ok: false, removed: false, nextPrompt: null, remainingCount: 0 };
+    const raw = existsSync(queuePath) ? readJsonObj(queuePath) : {};
+    const pruned = prunePendingPrompts(raw.prompts, now);
+    const remaining = pruned.filter((p) => p.id !== id);
+    const removed = remaining.length < pruned.length;
+    if (!isHeld()) return { ok: false, removed: false, nextPrompt: null, remainingCount: pruned.length };
+    writeAtomic(queuePath, JSON.stringify({ prompts: remaining }, null, 2) + '\n');
+    return {
+      ok: true,
+      removed,
+      nextPrompt: remaining[0] ?? null,
+      remainingCount: remaining.length,
+    };
+  });
+}
+
+function createHost({ root, env, store, pickerSessionId, tryOn, skipFontPrompt }) {
   const home = (env.USERPROFILE || env.HOME || homedir()).replace(/\\/g, '/').replace(/\/+$/, '');
   const states = new Map();
   const handlers = new Map();
@@ -474,6 +570,40 @@ function createHost({ root, env, store, pickerSessionId, tryOn }) {
 
   const readPathsByText = new Map();
   const seenNonBackupPaths = new Map();
+  const fileVersions = new Map();
+  const lastStatSig = new Map();
+
+  const normKey = (p) => {
+    const clean = resolve(String(p)).replace(/\\/g, '/');
+    return process.platform === 'win32' ? clean.toLowerCase() : clean;
+  };
+  const getFileVersion = (p) => {
+    if (!existsSync(p)) return 0;
+    const st = statSync(p);
+    const sig = `${st.mtimeMs}:${st.size}:${st.ino}`;
+    const k = normKey(p);
+    if (lastStatSig.get(k) !== sig || !fileVersions.has(k)) {
+      const next = (fileVersions.get(k) ?? 0) + 1;
+      lastStatSig.set(k, sig);
+      fileVersions.set(k, next);
+    }
+    return fileVersions.get(k);
+  };
+  const bumpFileVersion = (p) => {
+    const k = normKey(p);
+    const next = (fileVersions.get(k) ?? 0) + 1;
+    fileVersions.set(k, next);
+    if (existsSync(p)) {
+      const st = statSync(p);
+      lastStatSig.set(k, `${st.mtimeMs}:${st.size}:${st.ino}`);
+    }
+    return next;
+  };
+  const clearFileVersion = (p) => {
+    const k = normKey(p);
+    fileVersions.delete(k);
+    lastStatSig.delete(k);
+  };
 
   const on = (event, filterOrFn, maybeFn) => {
     const fn = typeof filterOrFn === 'function' ? filterOrFn : maybeFn;
@@ -504,7 +634,20 @@ function createHost({ root, env, store, pickerSessionId, tryOn }) {
     },
     store: {
       async get(key, options) {
-        return store.get(key, options);
+        const res = store.get(key, options);
+        if (key === 'windowsFont') {
+          if (options && typeof options === 'object' && options.isVersioned) {
+            return { value: res.value !== false, version: res.version };
+          }
+          return res !== false;
+        }
+        if (key === 'fontPromptDontAsk' && (tryOn || skipFontPrompt)) {
+          if (options && typeof options === 'object' && options.isVersioned) {
+            return { value: true, version: res.version };
+          }
+          return true;
+        }
+        return res;
       },
       async set(key, value, options) {
         return store.set(key, value, options);
@@ -514,7 +657,60 @@ function createHost({ root, env, store, pickerSessionId, tryOn }) {
       async exists(path) {
         return existsSync(path);
       },
-      async read(path) {
+      async stat(path) {
+        if (!existsSync(path)) {
+          throw Object.assign(new Error(`ENOENT: no such file or directory, stat '${path}'`), { code: 'ENOENT' });
+        }
+        const st = statSync(path);
+        const version = getFileVersion(path);
+        return {
+          version,
+          size: st.size,
+          mtimeMs: st.mtimeMs,
+          isFile: st.isFile(),
+          isDirectory: st.isDirectory(),
+        };
+      },
+      async list(dir) {
+        return readdirSync(dir, { withFileTypes: true }).map((d) => ({
+          name: d.name,
+          isFile: d.isFile(),
+          isDirectory: d.isDirectory(),
+        }));
+      },
+      async copy(src, dst) {
+        mkdirSync(dirname(dst), { recursive: true });
+        copyFileSync(src, dst);
+        bumpFileVersion(dst);
+      },
+      async rename(src, dst) {
+        mkdirSync(dirname(dst), { recursive: true });
+        renameSync(src, dst);
+        clearFileVersion(src);
+        bumpFileVersion(dst);
+      },
+      async remove(path, opts) {
+        if (opts && typeof opts === 'object' && opts.ifVersion !== undefined) {
+          if (!existsSync(path)) return { isDeleted: false };
+          const curVer = getFileVersion(path);
+          if (curVer !== opts.ifVersion) return { isDeleted: false };
+        }
+        if (!existsSync(path)) {
+          throw Object.assign(new Error(`ENOENT: no such file or directory, unlink '${path}'`), { code: 'ENOENT' });
+        }
+        const st = statSync(path);
+        if (st.isDirectory()) {
+          rmSync(path, { recursive: true, force: false });
+        } else {
+          unlinkSync(path);
+        }
+        clearFileVersion(path);
+        return { isDeleted: true };
+      },
+      async read(path, opts) {
+        if (opts && typeof opts === 'object' && opts.as === 'bytes') {
+          return { base64: readFileSync(path).toString('base64') };
+        }
         const text = readFileSync(path, 'utf8');
         const norm = String(path).replace(/\\/g, '/');
         if (!norm.includes('/.claude/backups/')) {
@@ -536,25 +732,37 @@ function createHost({ root, env, store, pickerSessionId, tryOn }) {
         }
         return text;
       },
-      async write(path, text, options) {
-        const exclusive = options && typeof options === 'object' && options.ifVersion === 0;
+      async write(path, data, options) {
+        const isBytes = Boolean(data && typeof data === 'object' && typeof data.base64 === 'string');
+        const payload = isBytes ? Buffer.from(data.base64, 'base64') : String(data);
+        const hasIfVersion = Boolean(options && typeof options === 'object' && options.ifVersion !== undefined);
+        const targetVer = hasIfVersion ? options.ifVersion : undefined;
         const performWrite = () => {
           mkdirSync(dirname(path), { recursive: true });
-          if (exclusive) {
-            try {
-              writeFileSync(path, text, { flag: 'wx', encoding: 'utf8' });
-              return { isSet: true };
-            } catch (err) {
-              if (err?.code === 'EEXIST') return { isSet: false };
-              throw err;
+          if (hasIfVersion) {
+            if (targetVer === 0) {
+              try {
+                writeFileSync(path, payload, isBytes ? { flag: 'wx' } : { flag: 'wx', encoding: 'utf8' });
+                const version = bumpFileVersion(path);
+                return { isSet: true, version };
+              } catch (err) {
+                if (err?.code === 'EEXIST') return { isSet: false, version: getFileVersion(path) };
+                throw err;
+              }
+            }
+            const curVer = getFileVersion(path);
+            if (curVer !== targetVer) {
+              return { isSet: false, version: curVer };
             }
           }
-          writeFileSync(path, text, 'utf8');
-          return { isSet: true };
+          writeFileSync(path, payload, isBytes ? undefined : 'utf8');
+          const version = bumpFileVersion(path);
+          return { isSet: true, version };
         };
-        if (pickerSessionId) {
+        if (pickerSessionId && !isBytes) {
           const norm = String(path).replace(/\\/g, '/');
           if (norm.includes('/.claude/backups/')) {
+            const text = String(data);
             const set = readPathsByText.get(text);
             const sourcePath = set && set.size > 0 ? set.values().next().value : '';
             const res = writePickerBackupOnce(home, pickerSessionId, path, sourcePath, performWrite);
@@ -614,8 +822,11 @@ function createHost({ root, env, store, pickerSessionId, tryOn }) {
     ui: {
       async ask(question, options) {
         asked.push(question);
-        const yes = options?.options?.[0] ?? 'Change the terminals';
-        return yes;
+        const optsList = Array.isArray(options?.options) ? options.options : [];
+        if (options?.header === 'Retro Font' || optsList.some((o) => /^Install /i.test(String(o)))) {
+          return optsList.find((o) => /^Skip\b/i.test(String(o))) ?? optsList[2] ?? 'Skip this time (use fallback)';
+        }
+        return optsList[0] ?? 'Change the terminals';
       },
       toast(text) {
         toasts.push(text);
@@ -656,16 +867,27 @@ function readFavorites(store) {
   return raw.filter((s) => typeof s === 'string');
 }
 
+function setStoreKey(store, key, value) {
+  for (let i = 0; i < 8; i++) {
+    const cur = store.get(key, { isVersioned: true });
+    const res = store.set(key, value, { ifVersion: cur.version });
+    if (res.isSet) return true;
+  }
+  return false;
+}
+
 export function parseCliArgs(argv) {
   const rest = [];
   let fontFlag;
   let tryOn = false;
+  let skipFontPrompt = false;
   let pickerSession = '';
   let json = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') json = true;
     else if (a === '--try-on') tryOn = true;
+    else if (a === '--skip-font-prompt') skipFontPrompt = true;
     else if (a === '--font' && (argv[i + 1] === 'on' || argv[i + 1] === 'off')) {
       fontFlag = argv[++i] === 'on';
     } else if (a === '--font' || a === '--font=on') fontFlag = true;
@@ -681,14 +903,48 @@ export function parseCliArgs(argv) {
       rest.push(a);
     }
   }
-  return { rest, fontFlag, tryOn, pickerSession, json };
+  return { rest, fontFlag, tryOn, skipFontPrompt, pickerSession, json };
+}
+
+export async function resolveThemeMatch(query, opts = {}) {
+  const env = opts.env ? { ...opts.env } : { ...process.env };
+  const root = opts.root || resolveThemmeyRoot(env);
+  const { theme: themeMod } = await loadThemmeyModules(root);
+  const t = themeMod.findTheme(query);
+  if (!t) return null;
+  return {
+    slug: t.slug,
+    label: t.label,
+    dark: Boolean(t.dark),
+    os: themeMod.themeOs(t) ?? null,
+    windows: Boolean(t.windows),
+  };
+}
+
+async function runCommandViaHost({ root, env, store, regMod, home, commandArgs, pickerSession, tryOn, skipFontPrompt }) {
+  const host = createHost({ root, env, store, pickerSessionId: pickerSession, tryOn, skipFontPrompt });
+  regMod.register(host.on);
+
+  for (const h of host.handlers.get('session.start') || []) {
+    await h.fn(host.$, { cwd: home, surface: 'terminal', isInteractive: true }, async () => ({ cwd: home }));
+  }
+
+  const cmdHandler = (host.handlers.get('command.run') || []).find((h) => h.filter?.command === 'themmey');
+  if (!cmdHandler) throw new Error('command.run handler missing');
+  const cmdRes = await cmdHandler.fn(host.$, {
+    command: 'themmey',
+    args: commandArgs,
+    origin: { kind: 'composer' },
+    presentation: { isFullscreen: true, columns: 160 },
+  });
+  return { host, cmdRes };
 }
 
 export async function runThemmeyCli(argv, opts = {}) {
   const env = opts.env ? { ...opts.env } : { ...process.env };
   const root = opts.root || resolveThemmeyRoot(env);
-  const { theme: themeMod, gallery: galleryMod, reg: regMod } = await loadThemmeyModules(root);
-  const { rest, fontFlag, tryOn, pickerSession, json } = parseCliArgs(argv);
+  const { theme: themeMod, fonts: fontsMod, gallery: galleryMod, reg: regMod, supportsSkipFontPrompt } = await loadThemmeyModules(root);
+  const { rest, fontFlag, tryOn, skipFontPrompt, pickerSession, json } = parseCliArgs(argv);
   const home = (env.USERPROFILE || env.HOME || homedir()).replace(/\\/g, '/').replace(/\/+$/, '');
   const store = opts.store || createCliStore(home, opts.storePath);
 
@@ -698,7 +954,24 @@ export async function runThemmeyCli(argv, opts = {}) {
 
   if (sub === 'state' || sub === 'status') {
     const favorites = readFavorites(store);
-    const windowsFont = store.get('windowsFont') === true;
+    const windowsFont = store.get('windowsFont') !== false;
+    const fontPromptDontAsk = store.get('fontPromptDontAsk') === true;
+    const host = createHost({ root, env, store });
+    const dirs = await fontsMod.resolveFontDirs(host.$, home);
+    const inventory = await fontsMod.detectFontInventory(host.$, dirs, true);
+    const fontStatuses = {};
+    for (const t of listAll) {
+      if (!themeMod.isOsTheme(t)) continue;
+      const resolved = fontsMod.resolveThemeFontStatus(t, inventory);
+      fontStatuses[t.slug] = {
+        status: resolved.status,
+        targetFont: resolved.targetFont,
+        targetFontId: resolved.targetFontId,
+        fallbackFont: resolved.activeFallback.face,
+        ...(resolved.installedFace ? { installedFace: resolved.installedFace } : {}),
+      };
+    }
+    const pendingFontPrompt = peekPendingFontPrompt(home);
     const current = themeMod.findTheme(activeSlug) ?? themeMod.DEFAULT_THEME;
     return {
       ok: true,
@@ -707,29 +980,206 @@ export async function runThemmeyCli(argv, opts = {}) {
       current: current.slug,
       label: current.label,
       dark: current.dark,
+      os: themeMod.themeOs(current) ?? null,
       windows: Boolean(current.windows),
+      retroFont: windowsFont,
       windowsFont,
+      fontPromptDontAsk,
+      fontStatuses,
+      pendingFontPrompt,
       favorites,
       total: listAll.length,
       counts: {
         dark: listAll.filter((t) => t.dark).length,
         light: listAll.filter((t) => !t.dark).length,
-        windows: listAll.filter((t) => Boolean(t.windows)).length,
+        os: listAll.filter((t) => themeMod.isOsTheme(t)).length,
+        windows: listAll.filter((t) => themeMod.themeOs(t) === 'windows').length,
+        mac: listAll.filter((t) => themeMod.themeOs(t) === 'mac').length,
+        linux: listAll.filter((t) => themeMod.themeOs(t) === 'linux').length,
         favorites: favorites.length,
       },
       json,
     };
   }
 
+  if (sub === 'fonts') {
+    const fontSub = (rest[1] || 'status').toLowerCase();
+    const host = createHost({ root, env, store, skipFontPrompt: true });
+
+    if (fontSub === 'status') {
+      const summary = await fontsMod.getFontStatusSummary(host.$, home, true);
+      const missingCount = summary.themes.filter((t) => t.status === 'missing').length;
+      return {
+        ok: true,
+        action: 'fonts',
+        subcommand: 'status',
+        ...summary,
+        message: `Retro fonts ${summary.windowsFont ? 'ON' : 'OFF'} · ${summary.themes.length - missingCount}/${summary.themes.length} OS themes ready (${missingCount} missing)`,
+        json,
+      };
+    }
+
+    if (fontSub === 'install') {
+      const targetArg = rest.slice(2).join(' ').trim();
+      let fontIds = [];
+      if (!targetArg || targetArg.toLowerCase() === 'all') {
+        fontIds = fontsMod.BUNDLED_FONTS.map((f) => f.id);
+      } else {
+        const asTheme = themeMod.findTheme(targetArg);
+        if (asTheme) {
+          if (!themeMod.isOsTheme(asTheme)) {
+            return {
+              ok: false,
+              action: 'fonts',
+              subcommand: 'install',
+              error: `Theme "${asTheme.label}" is not an OS theme.`,
+              json,
+            };
+          }
+          const req = fontsMod.THEME_FONT_TARGETS[asTheme.slug];
+          if (!req) {
+            return {
+              ok: false,
+              action: 'fonts',
+              subcommand: 'install',
+              error: `No bundled font mapping for OS theme "${asTheme.slug}".`,
+              json,
+            };
+          }
+          fontIds = [req.bundledId];
+        } else {
+          const asFont = fontsMod.findBundledFont(targetArg);
+          if (!asFont) {
+            return {
+              ok: false,
+              action: 'fonts',
+              subcommand: 'install',
+              error: `Unknown font or OS theme "${targetArg}".`,
+              json,
+            };
+          }
+          fontIds = [asFont.id];
+        }
+      }
+
+      const report = await fontsMod.installFonts(host.$, home, fontIds);
+      const activeTheme = themeMod.findTheme(activeSlug);
+      const activeFontId = activeTheme && themeMod.isOsTheme(activeTheme)
+        ? fontsMod.THEME_FONT_TARGETS[activeTheme.slug]?.bundledId
+        : undefined;
+      if (report.ok && activeTheme && activeFontId && fontIds.includes(activeFontId) && store.get('windowsFont') !== false) {
+        const reArgs = supportsSkipFontPrompt ? `${activeTheme.slug} --font --skip-font-prompt` : `${activeTheme.slug} --font`;
+        await runCommandViaHost({ root, env, store, regMod, home, commandArgs: reArgs, skipFontPrompt: true }).catch(() => {});
+      }
+      const parts = [];
+      if (report.installed.length) parts.push(`installed ${report.installed.join(', ')}`);
+      if (report.skippedExisting.length) parts.push(`already present: ${report.skippedExisting.join(', ')}`);
+      if (report.failed.length) parts.push(`failed: ${report.failed.map((f) => `${f.id} (${f.error})`).join('; ')}`);
+      return {
+        ok: report.ok,
+        action: 'fonts',
+        subcommand: 'install',
+        ...report,
+        ...(report.ok ? {} : { error: report.failed.map((f) => `${f.id}: ${f.error}`).join('; ') || 'Font install failed.' }),
+        message: parts.length ? `Fonts: ${parts.join(' · ')}` : 'Fonts: nothing to install.',
+        json,
+      };
+    }
+
+    if (fontSub === 'uninstall') {
+      const report = await fontsMod.uninstallFonts(host.$, home);
+      const activeTheme = themeMod.findTheme(activeSlug);
+      if (activeTheme && themeMod.isOsTheme(activeTheme) && store.get('windowsFont') !== false) {
+        const reArgs = supportsSkipFontPrompt ? `${activeTheme.slug} --font --skip-font-prompt` : `${activeTheme.slug} --font`;
+        await runCommandViaHost({ root, env, store, regMod, home, commandArgs: reArgs, skipFontPrompt: true }).catch(() => {});
+      }
+      const parts = [];
+      if (report.removed.length) parts.push(`removed ${report.removed.join(', ')}`);
+      if (report.retained.length) parts.push(`retained ${report.retained.map((r) => `${r.id} (${r.reason})`).join('; ')}`);
+      if (!parts.length) parts.push('no Themmey-managed fonts installed');
+      return {
+        ok: report.ok,
+        action: 'fonts',
+        subcommand: 'uninstall',
+        ...report,
+        ...(report.ok ? {} : { error: report.retained.map((r) => `${r.id}: ${r.reason}`).join('; ') }),
+        message: `Fonts uninstall: ${parts.join(' · ')}`,
+        json,
+      };
+    }
+
+    if (fontSub === 'reset') {
+      if (!setStoreKey(store, 'fontPromptDontAsk', false) || !setStoreKey(store, 'windowsFont', true)) {
+        return { ok: false, action: 'fonts', subcommand: 'reset', error: 'Could not update font settings (concurrent write contention).', json };
+      }
+      return {
+        ok: true,
+        action: 'fonts',
+        subcommand: 'reset',
+        windowsFont: true,
+        fontPromptDontAsk: false,
+        message: 'Retro fonts reset to ON and font prompt re-enabled.',
+        json,
+      };
+    }
+
+    if (fontSub === 'dont-ask') {
+      if (!setStoreKey(store, 'fontPromptDontAsk', true)) {
+        return { ok: false, action: 'fonts', subcommand: 'dont-ask', error: 'Could not update fontPromptDontAsk (concurrent write contention).', json };
+      }
+      return {
+        ok: true,
+        action: 'fonts',
+        subcommand: 'dont-ask',
+        fontPromptDontAsk: true,
+        message: 'Retro font prompt suppressed (run /themmey fonts reset to re-enable).',
+        json,
+      };
+    }
+
+    if (fontSub === 'ack-prompt') {
+      const promptId = (rest[2] || '').trim();
+      if (!promptId) {
+        return { ok: false, action: 'fonts', subcommand: 'ack-prompt', error: 'Missing prompt id.', json };
+      }
+      const res = removePendingFontPrompt(home, promptId);
+      return {
+        ok: res.ok,
+        action: 'fonts',
+        subcommand: 'ack-prompt',
+        id: promptId,
+        removed: res.removed,
+        nextPrompt: res.nextPrompt,
+        remainingCount: res.remainingCount,
+        message: `Acknowledged font prompt ${promptId}.`,
+        json,
+      };
+    }
+
+    return {
+      ok: false,
+      action: 'fonts',
+      subcommand: fontSub,
+      error: `Unknown fonts subcommand "${fontSub}". Try status, install [slug|all], uninstall, or reset.`,
+      json,
+    };
+  }
+
   if (sub === 'list') {
     const favorites = readFavorites(store);
+    const windowsFont = store.get('windowsFont') !== false;
     const arg = rest.slice(1).join(' ').trim();
     const low = arg.toLowerCase();
     let matches;
     let section = 'all';
-    if (low === 'dark' || low === 'light' || low === 'windows' || low === 'favorites' || low === 'fav') {
+    if (low === 'dark' || low === 'light' || low === 'os' || low === 'favorites' || low === 'fav') {
       section = low === 'fav' ? 'favorites' : low;
       matches = galleryMod.themesIn(listAll, section, favorites);
+    } else if (low === 'windows' || low === 'mac' || low === 'linux') {
+      section = low;
+      matches = listAll
+        .filter((t) => themeMod.themeOs(t) === low)
+        .sort((a, b) => a.name.localeCompare(b.name));
     } else if (arg) {
       const needle = arg.toLowerCase();
       matches = listAll.filter((t) => t.name.toLowerCase().includes(needle) || t.slug.toLowerCase().includes(needle) || t.label.toLowerCase().includes(needle));
@@ -740,11 +1190,18 @@ export async function runThemmeyCli(argv, opts = {}) {
       ok: true,
       action: 'list',
       section,
-      query: arg,
+      query: section === 'all' ? arg : '',
       current: activeSlug || themeMod.DEFAULT_THEME.slug,
-      windowsFont: store.get('windowsFont') === true,
+      retroFont: windowsFont,
+      windowsFont,
       favorites,
-      themes: matches.map((t) => ({ slug: t.slug, label: t.label, dark: t.dark, windows: Boolean(t.windows) })),
+      themes: matches.map((t) => ({
+        slug: t.slug,
+        label: t.label,
+        dark: t.dark,
+        os: themeMod.themeOs(t) ?? null,
+        windows: Boolean(t.windows),
+      })),
       json,
     };
   }
@@ -786,9 +1243,14 @@ export async function runThemmeyCli(argv, opts = {}) {
   if (sub === 'random') {
     const favorites = readFavorites(store);
     const secArg = (rest[1] || '').toLowerCase();
-    const pool = secArg === 'dark' || secArg === 'light' || secArg === 'windows' || secArg === 'favorites' || secArg === 'fav'
-      ? galleryMod.themesIn(listAll, secArg === 'fav' ? 'favorites' : secArg, favorites)
-      : listAll;
+    let pool;
+    if (secArg === 'dark' || secArg === 'light' || secArg === 'os' || secArg === 'favorites' || secArg === 'fav') {
+      pool = galleryMod.themesIn(listAll, secArg === 'fav' ? 'favorites' : secArg, favorites);
+    } else if (secArg === 'windows' || secArg === 'mac' || secArg === 'linux') {
+      pool = listAll.filter((t) => themeMod.themeOs(t) === secArg);
+    } else {
+      pool = listAll;
+    }
     if (!pool.length) {
       return { ok: false, action: 'random', error: `No themes in "${secArg}" yet.`, json };
     }
@@ -797,7 +1259,7 @@ export async function runThemmeyCli(argv, opts = {}) {
     commandArgs = resolvedTheme.slug;
   } else if (sub === 'font') {
     const mode = (rest[1] || '').toLowerCase();
-    const curFont = store.get('windowsFont') === true;
+    const curFont = store.get('windowsFont') !== false;
     const nextFont = mode === 'on' || mode === 'true' ? true : mode === 'off' || mode === 'false' ? false : !curFont;
     commandArgs = nextFont ? '--font' : '--no-font';
   } else if (sub === 'apply') {
@@ -825,35 +1287,39 @@ export async function runThemmeyCli(argv, opts = {}) {
   if (!commandArgs) {
     return { ok: false, action: 'apply', error: 'Nothing to apply.', json };
   }
-
-  const host = createHost({ root, env, store, pickerSessionId: pickerSession, tryOn });
-  regMod.register(host.on);
-
-  for (const h of host.handlers.get('session.start') || []) {
-    await h.fn(host.$, { cwd: home, surface: 'terminal', isInteractive: true }, async () => ({ cwd: home }));
+  const effectiveSkipFontPrompt = tryOn || skipFontPrompt;
+  if (effectiveSkipFontPrompt && supportsSkipFontPrompt) {
+    commandArgs = `${commandArgs} --skip-font-prompt`;
   }
 
-  const cmdHandler = (host.handlers.get('command.run') || []).find((h) => h.filter?.command === 'themmey');
-  if (!cmdHandler) throw new Error('command.run handler missing');
-  const cmdRes = await cmdHandler.fn(host.$, {
-    command: 'themmey',
-    args: commandArgs,
-    origin: { kind: 'composer' },
-    presentation: { isFullscreen: true, columns: 160 },
+  const { host, cmdRes } = await runCommandViaHost({
+    root,
+    env,
+    store,
+    regMod,
+    home,
+    commandArgs,
+    pickerSession,
+    tryOn,
+    skipFontPrompt: effectiveSkipFontPrompt,
   });
 
   const finalSlug = await detectActiveSlug(home, themeMod);
   const finalTheme = resolvedTheme || themeMod.findTheme(finalSlug) || themeMod.DEFAULT_THEME;
+  const windowsFont = store.get('windowsFont') !== false;
   return {
     ok: !(cmdRes?.exitCode && cmdRes.exitCode !== 0),
     action: sub === 'font' ? 'font' : 'apply',
     slug: finalTheme.slug,
     label: finalTheme.label,
     dark: finalTheme.dark,
+    os: themeMod.themeOs(finalTheme) ?? null,
     windows: Boolean(finalTheme.windows),
-    windowsFont: store.get('windowsFont') === true,
+    retroFont: windowsFont,
+    windowsFont,
     favorites: readFavorites(store),
     tryOn,
+    skipFontPrompt: effectiveSkipFontPrompt,
     message: String(cmdRes?.text || ''),
     toast: host.toasts.at(-1) || '',
     json,
