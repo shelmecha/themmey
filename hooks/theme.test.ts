@@ -1131,23 +1131,28 @@ test('Windows themes configure WT window chrome/cursor and optional non-clobberi
   expect(wtRestoredJson.profiles.list[0].intenseTextStyle).toBeUndefined()
   expect(wtRestoredJson.profiles.list[0].antialiasingMode).toBeUndefined()
 
-  // Herdr & Warp fonts snapshot & restore cleanly and preserve `ui_font` (plus migrate any legacy `ui_font` snapshot back).
+  // Herdr syncs both font slots and keeps their original values across theme switches.
   const herdrInit = JSON.stringify({ font: 'Geist Mono', ui_font: 'Geist', font_ligatures: true }, null, 2) + '\n'
   const herdrApplied = updateHerdrFonts(herdrInit, 'Lucida Console')
-  expect(JSON.parse(herdrApplied.text)).toMatchObject({ font: 'Lucida Console', ui_font: 'Geist', font_ligatures: false })
-  expect(herdrApplied.state.ui_font).toBeUndefined()
-  const herdrRestored = updateHerdrFonts(herdrApplied.text, undefined, herdrApplied.state)
-  expect(JSON.parse(herdrRestored.text)).toMatchObject({ font: 'Geist Mono', ui_font: 'Geist', font_ligatures: true })
-  // Legacy state with clobbered ui_font auto-restores original ui_font even when retro terminal font remains active.
-  const legacyHerdr = JSON.stringify({ font: 'Lucida Console', ui_font: 'Lucida Console', font_ligatures: false }, null, 2) + '\n'
-  const legacyState = {
-    font: { hadKey: true, original: 'BitstromWera Nerd Font', applied: 'Lucida Console' },
-    ui_font: { hadKey: true, original: 'BitstromWera Nerd Font Mono', applied: 'Lucida Console' },
-    font_ligatures: { hadKey: true, original: false, applied: false },
-  }
-  const migratedHerdr = updateHerdrFonts(legacyHerdr, 'Lucida Console', legacyState)
-  expect(JSON.parse(migratedHerdr.text)).toMatchObject({ font: 'Lucida Console', ui_font: 'BitstromWera Nerd Font Mono', font_ligatures: false })
-  expect(migratedHerdr.state.ui_font).toBeUndefined()
+  expect(JSON.parse(herdrApplied.text)).toMatchObject({ font: 'Lucida Console', ui_font: 'Lucida Console', font_ligatures: false })
+  expect(herdrApplied.state.ui_font).toMatchObject({ hadKey: true, original: 'Geist', applied: 'Lucida Console' })
+  const herdrSwitched = updateHerdrFonts(herdrApplied.text, 'Consolas', herdrApplied.state)
+  expect(JSON.parse(herdrSwitched.text)).toMatchObject({ font: 'Consolas', ui_font: 'Consolas' })
+  const herdrRestored = updateHerdrFonts(herdrSwitched.text, undefined, herdrSwitched.state)
+  expect(JSON.parse(herdrRestored.text)).toEqual(JSON.parse(herdrInit))
+
+  const herdrManual = JSON.stringify({ ...JSON.parse(herdrSwitched.text), ui_font: 'Inter' })
+  const herdrAfterEdit = updateHerdrFonts(herdrManual, 'Courier New', herdrSwitched.state)
+  expect(herdrAfterEdit.state.ui_font?.userOwned).toBe(true)
+  expect(JSON.parse(herdrAfterEdit.text)).toMatchObject({ font: 'Courier New', ui_font: 'Inter' })
+  const herdrAfterEditRestored = updateHerdrFonts(herdrAfterEdit.text, undefined, herdrAfterEdit.state)
+  expect(JSON.parse(herdrAfterEditRestored.text)).toEqual({ font: 'Geist Mono', ui_font: 'Inter', font_ligatures: true })
+
+  const herdrWithoutUi = updateHerdrFonts('{"font":"Geist Mono"}', 'Lucida Console')
+  expect(JSON.parse(herdrWithoutUi.text).ui_font).toBe('Lucida Console')
+  expect(herdrWithoutUi.state.ui_font).toMatchObject({ hadKey: false, applied: 'Lucida Console' })
+  const herdrWithoutUiRestored = updateHerdrFonts(herdrWithoutUi.text, undefined, herdrWithoutUi.state)
+  expect(JSON.parse(herdrWithoutUiRestored.text)).toEqual({ font: 'Geist Mono' })
 
   const warpInit = '[appearance.themes]\ntheme = "Dark"\n\n[appearance.text]\nfont_size = 12.0\nfont_name = "Fira Code"\n'
   const warpApplied = updateWarpFont(warpInit, 'Lucida Console')

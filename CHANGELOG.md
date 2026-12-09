@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.2
+
+- Herdr whole-app retro font sync (`hooks/theme.ts`): OS themes now sync Herdr's `ui_font` alongside `font` so Linear views, Markdown prose, and Herdr chrome match the terminal's retro font, while still snapshotting the original `ui_font` (or its absence), respecting manual edits, and restoring cleanly on non-OS themes or `--no-font`.
+- Windows bundled retro font installer (`hooks/fonts.ts`): wrapped the PowerShell registration script in `& { ... }` so `powershell -Command` passes the base64 payload to `$args[0]` instead of failing with `CommandNotFoundException` during `/themmey fonts install` and `uninstall`, backed by a real Windows PowerShell regression test in `agy-plugin/themmey.test.mjs`.
+
 ## 0.8.1
 
 - Antigravity CLI (`agy`) status line ownership (`hooks/theme.ts`): Themmey now treats an `agy` status line as its own only when the command runs `node` on `.claude/themmey/agy-statusline.mjs`, so a custom wrapper that merely names Themmey's script as an argument is never overwritten.

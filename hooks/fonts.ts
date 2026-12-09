@@ -1277,6 +1277,7 @@ async function withFontManifestLock<T>(
 }
 
 const WINDOWS_FONT_PS_SCRIPT = [
+  '& {',
   "$ErrorActionPreference = 'Stop'",
   '$raw = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($args[0]))',
   '$req = $raw | ConvertFrom-Json',
@@ -1340,6 +1341,7 @@ const WINDOWS_FONT_PS_SCRIPT = [
   '  [void][ThemmeyFontNative]::SendMessageTimeoutW([IntPtr]0xFFFF, 0x001D, [IntPtr]::Zero, [IntPtr]::Zero, 2, 1000, [ref]$res)',
   '  @{ ok = $true; remainingLoadedCount = $rem; regRemoved = $regRemoved } | ConvertTo-Json -Compress',
   '  exit 0',
+  '}',
   '}',
 ].join('\n')
 

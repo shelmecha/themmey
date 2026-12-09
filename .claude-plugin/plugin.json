@@ -1,7 +1,7 @@
 {
   "name": "themmey",
   "displayName": "Themmey",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "/themmey: preview and apply 190 dark, light, and vintage OS (Windows, Mac, Linux) terminal color themes with era-matched retro styling to Claude Code, VS Code-family IDEs, and terminals.",
   "author": {
     "name": "shelmecha",

@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { extractThemmeyCommand, handlePreInvocation, unwrapAgyUserPrompt } from './agy-hook.mjs';
 import { buildCatalogModule, installAgyAndHerdr, statusAgyAndHerdr, uninstallAgyAndHerdr } from './install.mjs';
 import {
@@ -24,6 +25,20 @@ import {
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, '..');
+
+test('Windows font PowerShell script parses its positional payload', { skip: process.platform !== 'win32' }, () => {
+  const source = readFileSync(join(REPO_ROOT, 'hooks', 'fonts.ts'), 'utf8');
+  const scriptExpression = source.match(/^const WINDOWS_FONT_PS_SCRIPT = (\[\r?\n[\s\S]*?^\]\.join\('\\n'\))$/m);
+  assert.ok(scriptExpression, 'Expected the Windows font script in hooks/fonts.ts');
+  const script = runInNewContext(scriptExpression[1]);
+  // Argument decoding errors are terminating. Only install and uninstall reach registry or GDI calls.
+  const payload = Buffer.from(JSON.stringify({ action: 'noop' }), 'utf8').toString('base64');
+  const result = spawnSync('powershell.exe', [
+    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script, payload,
+  ], { stdio: ['ignore', 'ignore', 'inherit'], timeout: 15_000, windowsHide: true });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0);
+});
 
 function collectBackups(dir, out = []) {
   if (!existsSync(dir)) return out;
