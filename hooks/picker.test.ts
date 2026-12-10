@@ -4147,6 +4147,12 @@ function mockFontInstallerWorld(
       const b64 = argv[argv.length - 1]!
       const req = JSON.parse(atob(b64)) as {
         action: string
+        items?: Array<{
+          id?: string
+          registryName?: string
+          existingOwnedRegistry?: boolean
+          skipAddFontResource?: boolean
+        }>
         registryName?: string
         existingOwnedRegistry?: boolean
         ownedRegistry?: boolean
@@ -4154,6 +4160,31 @@ function mockFontInstallerWorld(
         loadedCount?: number
       }
       const regName = String(req.registryName ?? '')
+      if (req.action === 'install-batch') {
+        const results = (req.items ?? []).map(item => {
+          const itemReg = String(item.registryName ?? '')
+          let ownedRegistry = Boolean(item.existingOwnedRegistry)
+          if (!preExistingHkcu.has(itemReg) && !createdHkcu.has(itemReg)) {
+            createdHkcu.add(itemReg)
+            ownedRegistry = true
+          }
+          return {
+            id: String(item.id ?? ''),
+            ok: true,
+            ownedRegistry,
+            added: item.skipAddFontResource ? 0 : 1,
+          }
+        })
+        return {
+          value: {
+            exitCode: 0,
+            stdout: JSON.stringify({ ok: true, results }),
+            stderr: '',
+            isStdoutTruncated: false,
+            isStderrTruncated: false,
+          },
+        }
+      }
       if (req.action === 'install') {
         let ownedRegistry = Boolean(req.existingOwnedRegistry)
         if (!preExistingHkcu.has(regName) && !createdHkcu.has(regName)) {

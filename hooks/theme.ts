@@ -391,7 +391,13 @@ export type RetroState = {
 }
 
 const sameSlotValue = (a: unknown, b: unknown): boolean =>
-  a === b || (typeof a === 'object' && typeof b === 'object' && a !== null && b !== null && JSON.stringify(a) === JSON.stringify(b))
+  a === b ||
+  (typeof a === 'number' &&
+    typeof b === 'number' &&
+    Number.isFinite(a) &&
+    Number.isFinite(b) &&
+    Math.fround(a) === Math.fround(b)) ||
+  (typeof a === 'object' && typeof b === 'object' && a !== null && b !== null && JSON.stringify(a) === JSON.stringify(b))
 
 const STAGED_DISK = Symbol('stagedDisk')
 type StagedDisk = { hasKey: boolean; current: unknown }

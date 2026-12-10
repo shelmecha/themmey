@@ -2658,6 +2658,32 @@ test('hooks/fonts installFonts and uninstallFonts enforce Windows HKCU, GDI ref-
         const payload = decodeBase64Json(argv[argv.length - 1]!)
         psPayloads.push(payload)
         const regName = String(payload.registryName ?? '')
+        if (payload.action === 'install-batch') {
+          const items = Array.isArray(payload.items) ? (payload.items as Array<Record<string, unknown>>) : []
+          const results = items.map(item => {
+            const itemReg = String(item.registryName ?? '')
+            events.push(`ps-install:${itemReg}:skip=${String(item.skipAddFontResource)}`)
+            let ownedRegistry = Boolean(item.existingOwnedRegistry)
+            let createdHere = false
+            if (!preExistingHkcu.has(itemReg) && !createdHkcu.has(itemReg)) {
+              createdHkcu.add(itemReg)
+              ownedRegistry = true
+              createdHere = true
+            }
+            if (!item.skipAddFontResource && nextAddResult <= 0) {
+              if (createdHere) createdHkcu.delete(itemReg)
+              return { id: String(item.id ?? ''), ok: false, ownedRegistry: false, added: 0, error: 'AddFontResourceW returned 0' }
+            }
+            return { id: String(item.id ?? ''), ok: true, ownedRegistry, added: item.skipAddFontResource ? 0 : nextAddResult }
+          })
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({ ok: true, results }),
+            stderr: '',
+            isStdoutTruncated: false,
+            isStderrTruncated: false,
+          }
+        }
         if (payload.action === 'install') {
           events.push(`ps-install:${regName}:skip=${String(payload.skipAddFontResource)}`)
           let ownedRegistry = Boolean(payload.existingOwnedRegistry)
@@ -2715,9 +2741,11 @@ test('hooks/fonts installFonts and uninstallFonts enforce Windows HKCU, GDI ref-
     },
   })
 
-  // 1. Install VGA8 (fresh) + MDA (pre-existing file & HKCU entry)
+  // 1. Install VGA8 (fresh) + MDA (pre-existing file & HKCU entry) in a single batched PowerShell call
   const r1 = await installFonts(host.$, 'C:/home', ['pxplus-ibm-vga8', 'pxplus-ibm-mda'], { platform: 'windows' })
   expect(r1.ok).toBe(true)
+  expect(psPayloads).toHaveLength(1)
+  expect(psPayloads[0]?.action).toBe('install-batch')
   expect(r1.installed).toEqual(['pxplus-ibm-vga8', 'pxplus-ibm-mda'])
   expect(host.files.get('C:/local/Microsoft/Windows/Fonts/PxPlus_IBM_VGA8.ttf')?.data).toEqual({ base64: btoa('VGA8_TTF') })
   // Pre-existing user file was NOT overwritten
@@ -3109,4 +3137,47 @@ test('Orca uses the shared cursor shape for every OS theme, including with fonts
     expect(patch.settings.terminalFontFamily).toBeUndefined()
     expect(updateOrcaSettings({}, { theme }).settings.terminalFontFamily).toBe(retroFontOf(theme).face)
   }
+})
+
+test('updateHerdrFonts tolerates Rust f32 serialization without falsely marking font_size or line_height userOwned', () => {
+  const initial = JSON.stringify({
+    font: 'BitstromWera Nerd Font',
+    ui_font: 'Inter',
+    font_size: 14,
+    font_weight: 400,
+    font_weight_bold: 700,
+    terminal_line_height: 1.05,
+    terminal_cell_width: 1,
+  })
+  const vista = findTheme('windows-vista')!
+  const dos = findTheme('ms-dos')!
+  const fallback = findTheme('dracula')!
+
+  const step1 = updateHerdrFonts(initial, { face: 'Consolas', antialiasingMode: 'cleartype' }, {}, { wtPointSize: 10, themeSlug: vista.slug })
+  expect(step1.state.font_size?.applied).toBe(13.3333)
+  expect(step1.state.font_size?.userOwned).toBeUndefined()
+
+  // Simulate Herdr (Rust/GPUI) re-serializing float fields as f32.
+  const f32Disk = JSON.parse(step1.text) as Record<string, unknown>
+  f32Disk.font_size = Math.fround(Number(f32Disk.font_size))
+  f32Disk.terminal_line_height = Math.fround(Number(f32Disk.terminal_line_height))
+
+  // Switching to MS-DOS must update font_size to 16px (not freeze at 13.3333 as userOwned).
+  const step2 = updateHerdrFonts(JSON.stringify(f32Disk), { face: 'PxPlus IBM VGA 9x16', antialiasingMode: 'aliased' }, step1.state, { wtPointSize: 10, themeSlug: dos.slug })
+  const parsed2 = JSON.parse(step2.text) as Record<string, unknown>
+  expect(step2.state.font_size?.userOwned).toBeUndefined()
+  expect(step2.state.terminal_line_height?.userOwned).toBeUndefined()
+  expect(parsed2.font_size).toBe(16)
+
+  // Genuine user edit (e.g. 16 -> 18) still sets userOwned and is preserved.
+  const manualDisk = { ...parsed2, font_size: 18 }
+  const step3 = updateHerdrFonts(JSON.stringify(manualDisk), { face: 'Consolas', antialiasingMode: 'cleartype' }, step2.state, { wtPointSize: 10, themeSlug: vista.slug })
+  expect(step3.state.font_size?.userOwned).toBe(true)
+  expect((JSON.parse(step3.text) as Record<string, unknown>).font_size).toBe(18)
+
+  // Restoring to non-OS theme restores f32-matched line height cleanly while keeping manual font_size.
+  const restored = updateHerdrFonts(step3.text, undefined, step3.state, { themeSlug: fallback.slug })
+  const parsedRestored = JSON.parse(restored.text) as Record<string, unknown>
+  expect(parsedRestored.font_size).toBe(18)
+  expect(parsedRestored.terminal_line_height).toBe(1.05)
 })

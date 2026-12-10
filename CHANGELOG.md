@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.4
+
+- Instant OS font preview & row font labels in Herdr picker (`herdr-mod/main.js`, `agy-plugin/install.mjs`, `agy-plugin/themmey-cli.mjs`): embedded every OS theme's era font directly in Herdr's generated `catalog.js` so `#thm-preview` renders in the theme's exact font immediately (0ms, fixed height to prevent vertical shift), added right-aligned font names on the far right of OS theme rows (and inline on OS rows in mixed tabs), and added a fast `--herdr-preview` try-on path plus pre-compiled `.mjs` runtime modules and async `spawn` (~7x faster live Herdr previews).
+- Herdr `f32` float ownership fix (`hooks/theme.ts`): `sameSlotValue` now compares finite numbers via `Math.fround` equality so Herdr's Rust `f32` serialization (`13.3333` -> `13.33329963684082`, `1.02` -> `1.0199999809265137`) no longer marks `font_size` or `terminal_line_height` as `userOwned` and freeze bitmap OS font sizing.
+- Faster DirectWrite proxy, batched Windows font installs, and local gallery fonts (`herdr-render/src/lib.rs`, `hooks/fonts.ts`, `docs/styles.css`): replaced per-glyph `Mutex` + config cloning with `RwLock` + `Arc<RenderConfig>` + 50ms atomic poll, added a thread-local `IDWriteFontFace` match/bitmap cache and reusable texture scratch buffer, batched multi-font Windows installs into one PowerShell `Add-Type` + `WM_FONTCHANGE` broadcast, and added `local(...)` ahead of `./fonts/*.ttf` in all 13 `@font-face` rules.
+
 ## 0.8.3
 
 - Historically accurate OS theme fonts (`docs/fonts/`, `hooks/fonts.ts`, `hooks/theme.ts`, `herdr-render/src/lib.rs`, `docs/styles.css`, `CREDITS.md`): updated the bundled retro font pack to 13 unmodified upstream TrueType fonts (`PxPlus IBM VGA 9x16` for `MS-DOS` and `QBasic`, `PxPlus IBM VGA8` for `Linux TTY`, X11 `misc-fixed` `Fixed 6x13` with 13px DirectWrite grid support for `XTerm`, `Inconsolata` for `Windows Vista`/`7`/`PowerShell` non-Windows fallback, `Anonymous Pro` for `Mac OS X Aqua` non-macOS fallback, and `DejaVu Sans Mono` for `Ubuntu Human` and `Command Prompt`/`Command Silver`/`Windows XP` non-Windows fallback), retiring `TerminusTTF.ttf`, `gohufont-14.ttf`, and `UbuntuMono-R.ttf`.

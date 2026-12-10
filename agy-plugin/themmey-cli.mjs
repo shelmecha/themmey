@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { homedir } from 'node:os';
@@ -79,23 +79,65 @@ export const update = async ($, a, fn) => {
   });
 }
 
+function hasFreshCompiledRuntime(root) {
+  const compiledDir = join(root, 'compiled');
+  const pairs = [
+    ['claude-code.mjs', null],
+    ['themes.mjs', join(root, 'hooks', 'themes.ts')],
+    ['theme.mjs', join(root, 'hooks', 'theme.ts')],
+    ['fonts.mjs', join(root, 'hooks', 'fonts.ts')],
+    ['gallery.mjs', join(root, 'hooks', 'gallery.ts')],
+    ['labels.mjs', join(root, 'hooks', 'labels.ts')],
+    ['register.mjs', join(root, 'hooks', 'register.tsx')],
+  ];
+  for (const [compiledName, srcPath] of pairs) {
+    const outPath = join(compiledDir, compiledName);
+    if (!existsSync(outPath)) return false;
+    if (srcPath && existsSync(srcPath)) {
+      try {
+        if (statSync(outPath).mtimeMs < statSync(srcPath).mtimeMs) return false;
+      } catch {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 async function loadThemmeyModules(root) {
   let cached = moduleCache.get(root);
   if (!cached) {
-    ensureTsHooks();
     const regRaw = readFileSync(join(root, 'hooks', 'register.tsx'), 'utf8');
-    cached = Promise.all([
-      import(pathToFileURL(join(root, 'hooks', 'theme.ts')).href),
-      import(pathToFileURL(join(root, 'hooks', 'fonts.ts')).href),
-      import(pathToFileURL(join(root, 'hooks', 'gallery.ts')).href),
-      import(pathToFileURL(join(root, 'hooks', 'register.tsx')).href),
-    ]).then(([theme, fonts, gallery, reg]) => ({
-      theme,
-      fonts,
-      gallery,
-      reg,
-      supportsSkipFontPrompt: regRaw.includes('--skip-font-prompt'),
-    }));
+    const supportsSkipFontPrompt = regRaw.includes('--skip-font-prompt');
+    if (hasFreshCompiledRuntime(root)) {
+      const cdir = join(root, 'compiled');
+      cached = Promise.all([
+        import(pathToFileURL(join(cdir, 'theme.mjs')).href),
+        import(pathToFileURL(join(cdir, 'fonts.mjs')).href),
+        import(pathToFileURL(join(cdir, 'gallery.mjs')).href),
+        import(pathToFileURL(join(cdir, 'register.mjs')).href),
+      ]).then(([theme, fonts, gallery, reg]) => ({
+        theme,
+        fonts,
+        gallery,
+        reg,
+        supportsSkipFontPrompt,
+      }));
+    } else {
+      ensureTsHooks();
+      cached = Promise.all([
+        import(pathToFileURL(join(root, 'hooks', 'theme.ts')).href),
+        import(pathToFileURL(join(root, 'hooks', 'fonts.ts')).href),
+        import(pathToFileURL(join(root, 'hooks', 'gallery.ts')).href),
+        import(pathToFileURL(join(root, 'hooks', 'register.tsx')).href),
+      ]).then(([theme, fonts, gallery, reg]) => ({
+        theme,
+        fonts,
+        gallery,
+        reg,
+        supportsSkipFontPrompt,
+      }));
+    }
     moduleCache.set(root, cached);
   }
   return cached;
@@ -780,22 +822,65 @@ function createHost({ root, env, store, pickerSessionId, tryOn, skipFontPrompt }
       async run(argv, opts) {
         const cmd = argv?.[0];
         if (!cmd) return { exitCode: 1, stdout: '', stderr: 'Missing command', isStdoutTruncated: false, isStderrTruncated: false };
-        if (tryOn && (cmd === 'orca' || /[/\\]orca(?:\.exe)?$/i.test(cmd))) {
+        if (
+          tryOn &&
+          (cmd === 'orca' ||
+            /[/\\]orca(?:\.exe)?$/i.test(cmd) ||
+            (cmd === 'node' && argv.slice(1).some((a) => /(?:^|[/\\])sync-orca\.mjs$/i.test(String(a)))))
+        ) {
           return { exitCode: 1, stdout: '', stderr: 'Skipped Orca during try-on', isStdoutTruncated: false, isStderrTruncated: false };
         }
-        const res = spawnSync(cmd, argv.slice(1), {
-          encoding: 'utf8',
-          env,
-          windowsHide: true,
-          timeout: opts?.timeoutMs ?? 5_000,
+        return await new Promise((resolveRun) => {
+          let stdout = '';
+          let stderr = '';
+          let settled = false;
+          let timedOut = false;
+          const finish = (exitCode, extraErr = '') => {
+            if (settled) return;
+            settled = true;
+            if (timer) clearTimeout(timer);
+            resolveRun({
+              exitCode,
+              stdout,
+              stderr: stderr || extraErr,
+              isStdoutTruncated: false,
+              isStderrTruncated: false,
+            });
+          };
+          let child;
+          try {
+            child = spawn(cmd, argv.slice(1), {
+              env,
+              windowsHide: true,
+              stdio: ['ignore', 'pipe', 'pipe'],
+            });
+          } catch (err) {
+            finish(1, String(err?.message || err));
+            return;
+          }
+          const timeoutMs = opts?.timeoutMs ?? 5_000;
+          const timer = timeoutMs > 0
+            ? setTimeout(() => {
+                timedOut = true;
+                try { child.kill(); } catch {}
+                finish(1, `Command timed out after ${timeoutMs}ms`);
+              }, timeoutMs)
+            : null;
+          if (child.stdout) {
+            child.stdout.setEncoding('utf8');
+            child.stdout.on('data', (chunk) => { stdout += chunk; });
+          }
+          if (child.stderr) {
+            child.stderr.setEncoding('utf8');
+            child.stderr.on('data', (chunk) => { stderr += chunk; });
+          }
+          child.on('error', (err) => {
+            finish(1, String(err?.message || err));
+          });
+          child.on('close', (code) => {
+            finish(timedOut ? 1 : (typeof code === 'number' ? code : 1));
+          });
         });
-        return {
-          exitCode: typeof res.status === 'number' ? res.status : 1,
-          stdout: res.stdout || '',
-          stderr: res.stderr || (res.error ? String(res.error.message || res.error) : ''),
-          isStdoutTruncated: false,
-          isStderrTruncated: false,
-        };
       },
     },
     clock: {
@@ -880,6 +965,7 @@ export function parseCliArgs(argv) {
   const rest = [];
   let fontFlag;
   let tryOn = false;
+  let herdrPreview = false;
   let skipFontPrompt = false;
   let pickerSession = '';
   let json = false;
@@ -887,6 +973,7 @@ export function parseCliArgs(argv) {
     const a = argv[i];
     if (a === '--json') json = true;
     else if (a === '--try-on') tryOn = true;
+    else if (a === '--herdr-preview') herdrPreview = true;
     else if (a === '--skip-font-prompt') skipFontPrompt = true;
     else if (a === '--font' && (argv[i + 1] === 'on' || argv[i + 1] === 'off')) {
       fontFlag = argv[++i] === 'on';
@@ -903,7 +990,7 @@ export function parseCliArgs(argv) {
       rest.push(a);
     }
   }
-  return { rest, fontFlag, tryOn, skipFontPrompt, pickerSession, json };
+  return { rest, fontFlag, tryOn, herdrPreview, skipFontPrompt, pickerSession, json };
 }
 
 export async function resolveThemeMatch(query, opts = {}) {
@@ -940,11 +1027,144 @@ async function runCommandViaHost({ root, env, store, regMod, home, commandArgs, 
   return { host, cmdRes };
 }
 
+async function applyHerdrPreviewFast({ root, env, home, theme, windowsFont, themeMod, fontsMod, store }) {
+  const norm = (p) => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '');
+  const local = norm(env.LOCALAPPDATA || '');
+  const appData = norm(env.APPDATA || '');
+  const xdgConfig = norm(env.XDG_CONFIG_HOME || `${home}/.config`);
+  const herdrAppHome = norm(env.HERDR_APP_HOME || '');
+  const userProfile = norm(env.USERPROFILE || '');
+  const homeEnv = norm(env.HOME || '');
+
+  let wantRetroFont;
+  if (themeMod.isOsTheme(theme) && windowsFont) {
+    const host = createHost({ root, env, store, tryOn: true, skipFontPrompt: true });
+    const dirs = await fontsMod.resolveFontDirs(host.$, home);
+    const inv = await fontsMod.detectFontInventory(host.$, dirs, false);
+    wantRetroFont = themeMod.retroFontOf(theme, inv);
+  }
+
+  let wtPointSize;
+  if (local) {
+    const wtCandidates = [
+      'Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json',
+      'Packages/Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe/LocalState/settings.json',
+      'Microsoft/Windows Terminal/settings.json',
+    ];
+    const wtProfileId = env.WT_PROFILE_ID;
+    const retroPathProbe = `${home}/.claude/themmey/retro-state.json`;
+    const retroProbe = existsSync(retroPathProbe) ? readJsonObj(retroPathProbe) : {};
+    for (const rel of wtCandidates) {
+      const wtPath = `${local}/${rel}`;
+      if (!existsSync(wtPath)) continue;
+      try {
+        const wtText = readFileSync(wtPath, 'utf8');
+        const sz = themeMod.extractWtActiveFontSize(wtText, wtProfileId, retroProbe.wt?.[wtPath]);
+        if (sz !== undefined) {
+          wtPointSize = sz;
+          break;
+        }
+      } catch {}
+    }
+  }
+
+  const herdrDirs = [...new Set([
+    ...(herdrAppHome ? [herdrAppHome] : []),
+    `${xdgConfig}/herdr-app`,
+    `${home}/.config/herdr-app`,
+    ...(userProfile ? [`${userProfile}/.config/herdr-app`] : []),
+    ...(homeEnv ? [`${homeEnv}/.config/herdr-app`] : []),
+  ])].filter((dir) => existsSync(dir));
+
+  let shimInstalled = Boolean(local && existsSync(`${local}/Programs/herdr-app/dwrite.dll`));
+  if (!shimInstalled && (local || appData)) {
+    const pathEnv = env.PATH || env.Path || '';
+    for (const rawDir of pathEnv.split(';')) {
+      const binDir = norm(rawDir.trim().replace(/^"|"$/g, ''));
+      if (binDir && existsSync(`${binDir}/herdr-app.exe`) && existsSync(`${binDir}/dwrite.dll`)) {
+        shimInstalled = true;
+        break;
+      }
+    }
+  }
+
+  const retroPath = `${home}/.claude/themmey/retro-state.json`;
+  const retroState = existsSync(retroPath) ? readJsonObj(retroPath) : {};
+  const nextHerdrSlots = { ...(retroState.herdr && typeof retroState.herdr === 'object' ? retroState.herdr : {}) };
+  let retroDirty = false;
+
+  for (const dir of herdrDirs) {
+    const settingsPath = `${dir}/settings.json`;
+    const renderPath = `${dir}/render.json`;
+    const themePath = `${dir}/themes/${themeMod.HERDR_THEME}.json`;
+
+    const oldSettings = existsSync(settingsPath) ? readFileSync(settingsPath, 'utf8') : undefined;
+    const oldRender = existsSync(renderPath) ? readFileSync(renderPath, 'utf8') : undefined;
+    const prevState = nextHerdrSlots[settingsPath];
+    const manageRender = shimInstalled || oldRender !== undefined || Boolean(prevState?.antialiasingMode || prevState?.renderFont);
+
+    const nextHerdrTheme = themeMod.toHerdrTheme(theme);
+    mkdirSync(dirname(themePath), { recursive: true });
+    if (!existsSync(themePath) || readFileSync(themePath, 'utf8') !== nextHerdrTheme) {
+      writeFileSync(themePath, nextHerdrTheme, 'utf8');
+    }
+
+    const baseNext = themeMod.updateHerdrSettings(oldSettings, theme);
+    const fontRes = wantRetroFont
+      ? themeMod.updateHerdrFonts(baseNext, wantRetroFont, prevState, { wtPointSize, themeSlug: theme.slug })
+      : prevState
+        ? themeMod.updateHerdrFonts(baseNext, undefined, prevState, { wtPointSize, themeSlug: theme.slug })
+        : { text: baseNext, state: {} };
+
+    const nextSlot = { ...fontRes.state };
+    if (manageRender) {
+      const renderWant = wantRetroFont
+        ? { antialiasingMode: wantRetroFont.antialiasingMode, font: wantRetroFont.face }
+        : undefined;
+      const renderRes = wantRetroFont || prevState?.antialiasingMode || prevState?.renderFont
+        ? themeMod.updateHerdrRender(oldRender, renderWant, prevState, Boolean(fontRes.state.font?.userOwned))
+        : { text: oldRender };
+      if (renderRes.antialiasingMode) nextSlot.antialiasingMode = renderRes.antialiasingMode;
+      if (renderRes.renderFont) nextSlot.renderFont = renderRes.renderFont;
+      if (renderRes.text !== undefined && renderRes.text !== oldRender) {
+        writeFileSync(renderPath, renderRes.text, 'utf8');
+      }
+    }
+
+    const hasSlotKeys = Object.keys(nextSlot).length > 0;
+    const prevJson = JSON.stringify(prevState ?? null);
+    const nextJson = JSON.stringify(hasSlotKeys ? nextSlot : null);
+    if (prevJson !== nextJson) {
+      if (hasSlotKeys) nextHerdrSlots[settingsPath] = nextSlot;
+      else delete nextHerdrSlots[settingsPath];
+      retroDirty = true;
+    }
+
+    if (retroDirty) {
+      const updatedRetro = { ...retroState };
+      if (Object.keys(nextHerdrSlots).length > 0) updatedRetro.herdr = nextHerdrSlots;
+      else delete updatedRetro.herdr;
+      writeAtomic(retroPath, JSON.stringify(updatedRetro, null, 2) + '\n');
+      retroDirty = false;
+    }
+
+    if (fontRes.text !== oldSettings) {
+      writeFileSync(settingsPath, fontRes.text, 'utf8');
+    }
+  }
+
+  const liveDir = `${home}/.claude/themes`;
+  if (existsSync(liveDir)) {
+    const livePath = `${liveDir}/${themeMod.LIVE_SLUG}.json`;
+    writeFileSync(livePath, JSON.stringify(themeMod.toLiveTheme(theme), null, 2) + '\n', 'utf8');
+  }
+}
+
 export async function runThemmeyCli(argv, opts = {}) {
   const env = opts.env ? { ...opts.env } : { ...process.env };
   const root = opts.root || resolveThemmeyRoot(env);
   const { theme: themeMod, fonts: fontsMod, gallery: galleryMod, reg: regMod, supportsSkipFontPrompt } = await loadThemmeyModules(root);
-  const { rest, fontFlag, tryOn, skipFontPrompt, pickerSession, json } = parseCliArgs(argv);
+  const { rest, fontFlag, tryOn, herdrPreview, skipFontPrompt, pickerSession, json } = parseCliArgs(argv);
   const home = (env.USERPROFILE || env.HOME || homedir()).replace(/\\/g, '/').replace(/\/+$/, '');
   const store = opts.store || createCliStore(home, opts.storePath);
 
@@ -1288,6 +1508,37 @@ export async function runThemmeyCli(argv, opts = {}) {
     return { ok: false, action: 'apply', error: 'Nothing to apply.', json };
   }
   const effectiveSkipFontPrompt = tryOn || skipFontPrompt;
+  if (tryOn && herdrPreview && resolvedTheme && sub === 'apply') {
+    const previewFont = fontFlag !== undefined ? fontFlag : (store.get('windowsFont') !== false);
+    await applyHerdrPreviewFast({
+      root,
+      env,
+      home,
+      theme: resolvedTheme,
+      windowsFont: previewFont,
+      themeMod,
+      fontsMod,
+      store,
+    });
+    return {
+      ok: true,
+      action: 'apply',
+      slug: resolvedTheme.slug,
+      label: resolvedTheme.label,
+      dark: resolvedTheme.dark,
+      os: themeMod.themeOs(resolvedTheme) ?? null,
+      windows: Boolean(resolvedTheme.windows),
+      retroFont: previewFont,
+      windowsFont: previewFont,
+      favorites: readFavorites(store),
+      tryOn: true,
+      herdrPreview: true,
+      skipFontPrompt: true,
+      message: `Preview: ${resolvedTheme.label}`,
+      toast: '',
+      json,
+    };
+  }
   if (effectiveSkipFontPrompt && supportsSkipFontPrompt) {
     commandArgs = `${commandArgs} --skip-font-prompt`;
   }
