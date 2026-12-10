@@ -89,8 +89,8 @@ fn bitmap_grid_base_px_lower(lower: &str) -> Option<f32> {
         Some(20.0)
     } else if lower == "print char 21" || lower == "pet me 64" || lower == "c64 pro mono" {
         Some(8.0)
-    } else if lower == "topaz unicode ks13" || lower.contains("ibm mda") {
-        // IBM MDA recreations draw 100-unit pixels on a 1600-unit em: a 9x14 cell at 16 ppem.
+    } else if lower == "topaz unicode ks13" || lower.contains("ibm mda") || lower == "atari st 8x16" {
+        // IBM MDA recreations and Atari ST 8x16 draw 100-unit pixels on a 1600-unit em: native at 16 ppem.
         Some(16.0)
     } else if lower.contains("ibm vga")
         || lower.contains("perfect dos vga")
@@ -1744,6 +1744,7 @@ mod tests {
         assert_eq!(bitmap_grid_base_px("ProFontWindows"), Some(12.0));
         assert_eq!(bitmap_grid_base_px("ProFont IIx NF"), Some(12.0));
         assert_eq!(bitmap_grid_base_px("PxPlus IBM MDA"), Some(16.0));
+        assert_eq!(bitmap_grid_base_px("Atari ST 8x16"), Some(16.0));
         assert_eq!(is_native_bitmap_size("PxPlus IBM MDA", 16.0), Some(true));
         assert_eq!(is_native_bitmap_size("PxPlus IBM MDA", 14.0), Some(false));
         assert_eq!(bitmap_grid_base_px("GohuFont"), Some(14.0));

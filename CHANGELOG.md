@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.7
+
+- Era fonts bundled (`docs/fonts`, `hooks/fonts.ts`, `hooks/theme.ts`, `herdr-render/src/lib.rs`, `docs/styles.css`, `CREDITS.md`): Commodore 64 installs Kreative's Pet Me 64, BBC Micro installs Ben Harris's Bedstead (SAA5050 teletext, 20 px so each teletext pixel is two screen pixels), and Atari ST installs Atari ST 8x16, built from ntwk's BSD-licensed `atarist-font` BDF by `scripts/fonts/atarist-bdf-to-ttf.py` and drawn on its native 16 px grid. Each ships with its licence text; existing font users get them on the next update.
+- Herdr's fixed-grid test now requires each size to sit on its DirectWrite grid (`scripts/build-site-data.test.mjs`).
+
 ## 0.9.6
 
 - IBM 3270 bright black uses the x3270 `grey` (#BEBEBE) (`hooks/themes.ts`).

@@ -84,6 +84,30 @@
 }
 
 @font-face {
+  font-family: "Pet Me 64";
+  src: local("Pet Me 64"), url("./fonts/PetMe64.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Bedstead";
+  src: local("Bedstead"), url("./fonts/bedstead.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Atari ST 8x16";
+  src: local("Atari ST 8x16"), url("./fonts/AtariST8x16.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
   font-family: "Print Char 21";
   src: local("Print Char 21"), url("./fonts/PrintChar21.ttf") format("truetype");
   font-weight: 400;
@@ -1947,13 +1971,13 @@ html[data-os-slug="commodore-64"][data-win-font="true"] .install-cmd {
 
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="bbc-micro"] .term-body,
 html[data-os-slug="bbc-micro"][data-win-font="true"] .install-cmd {
-  font-family: Bedstead, "PxPlus IBM VGA8", "PxPlus IBM VGA 8x16", "More Perfect DOS VGA", "VT323", var(--font-mono);
+  font-family: "Bedstead", "PxPlus IBM VGA8", "PxPlus IBM VGA 8x16", "More Perfect DOS VGA", "VT323", var(--font-mono);
   font-size: 0.74rem;
 }
 
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="atari-st"] .term-body,
 html[data-os-slug="atari-st"][data-win-font="true"] .install-cmd {
-  font-family: "PxPlus IBM VGA8", "PxPlus IBM VGA 8x16", "More Perfect DOS VGA", "VT323", var(--font-mono);
+  font-family: "Atari ST 8x16", "PxPlus IBM VGA8", "PxPlus IBM VGA 8x16", "More Perfect DOS VGA", "VT323", var(--font-mono);
   font-size: 0.74rem;
 }
 

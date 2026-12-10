@@ -77,14 +77,20 @@ const BUNDLED_FONT_FILES = [
   'Glass_TTY_VT220.ttf',
   '3270-Regular.ttf',
   'topaz_unicode_ks13_regular.ttf',
+  'PetMe64.ttf',
+  'bedstead.otf',
+  'AtariST8x16.ttf',
 ]
+
+// Licence texts that must ship beside the fonts they cover.
+const FONT_LICENSE_FILES = ['PrintChar21.LICENSE.txt', 'PetMe64.LICENSE.txt', 'Bedstead.LICENSE.txt', 'AtariST8x16.LICENSE.txt']
 
 function verifySfnt(buf, fileName) {
   assert.ok(buf.length > 12, `${fileName} must be larger than 12 bytes`)
   const sfntVersion = buf.readUInt32BE(0)
   assert.ok(
-    sfntVersion === 0x00010000 || sfntVersion === 0x74727565,
-    `${fileName} must have a valid TrueType SFNT header (got 0x${sfntVersion.toString(16)})`,
+    sfntVersion === 0x00010000 || sfntVersion === 0x74727565 || sfntVersion === 0x4f54544f,
+    `${fileName} must have a valid TrueType or OpenType SFNT header (got 0x${sfntVersion.toString(16)})`,
   )
   const numTables = buf.readUInt16BE(4)
   assert.ok(numTables > 0 && buf.length >= 12 + numTables * 16, `${fileName} has truncated SFNT directory`)
@@ -122,11 +128,11 @@ function verifySfnt(buf, fileName) {
   assert.equal(wholeSum, 0xB1B0AFBA, `${fileName} whole-file SFNT checksum adjustment invalid`)
 }
 
-test('docs/fonts/ holds all 16 valid TTFs + PrintChar21.LICENSE.txt within 1-5 MB and zero duplicates in git', () => {
+test('docs/fonts/ holds all 19 valid fonts + their licence texts within 1-5 MB and zero duplicates in git', () => {
   const entries = readdirSync(FONTS_DIR)
-  const ttfEntries = entries.filter((f) => f.toLowerCase().endsWith('.ttf')).sort()
-  assert.deepEqual(ttfEntries, [...BUNDLED_FONT_FILES].sort())
-  assert.equal(existsSync(join(FONTS_DIR, 'PrintChar21.LICENSE.txt')), true)
+  const fontEntries = entries.filter((f) => /\.(?:ttf|otf)$/i.test(f)).sort()
+  assert.deepEqual(fontEntries, [...BUNDLED_FONT_FILES].sort())
+  for (const lic of FONT_LICENSE_FILES) assert.equal(existsSync(join(FONTS_DIR, lic)), true, `docs/fonts/${lic} must ship`)
 
   let totalBytes = 0
   const hashes = new Set()
@@ -172,13 +178,16 @@ test('CREDITS.md, PrintChar21.LICENSE.txt, and docs/index.html document all bund
   assert.match(printCharLic, /Kreative Korporation|Kreative Software/)
   assert.match(credits, /KREATIVE SOFTWARE RELAY FONTS FREE USE LICENSE/)
   assert.match(credits, /version 1\.2f/)
+  assert.match(readFileSync(join(FONTS_DIR, 'PetMe64.LICENSE.txt'), 'utf8'), /KREATIVE SOFTWARE RELAY FONTS FREE USE LICENSE/)
+  assert.match(readFileSync(join(FONTS_DIR, 'Bedstead.LICENSE.txt'), 'utf8'), /CC0 1\.0 Universal/)
+  assert.match(readFileSync(join(FONTS_DIR, 'AtariST8x16.LICENSE.txt'), 'utf8'), /Copyright 2015 ntwk[\s\S]*Redistribution and use in source and binary forms/)
 
   const html = readFileSync(join(ROOT, 'docs', 'index.html'), 'utf8')
   assert.match(html, /href="[^"]*\/blob\/main\/CREDITS\.md"/)
   assert.match(html, /href="\.\/fonts\/PrintChar21\.LICENSE\.txt"/)
 })
 
-test('docs/styles.css defines all 16 @font-face rules and era-specific OS stacks, and docs/app.js defaults retro fonts ON', () => {
+test('docs/styles.css defines all 19 @font-face rules and era-specific OS stacks, and docs/app.js defaults retro fonts ON', () => {
   const css = readFileSync(join(ROOT, 'docs', 'styles.css'), 'utf8')
   for (const file of BUNDLED_FONT_FILES) {
     const escaped = file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -205,6 +214,9 @@ test('docs/styles.css defines all 16 @font-face rules and era-specific OS stacks
   assert.match(css, /\[data-os-slug="dec-vt220"\]\s*\.term-body[^{]*\{[^}]*font-family:\s*"Glass TTY VT220"/)
   assert.match(css, /\[data-os-slug="amiga-workbench"\]\s*\.term-body[^{]*\{[^}]*font-family:\s*"Topaz Unicode KS13"/)
   assert.match(css, /\[data-win-slug="phosphor-green"\]\s*\.term-body[^{]*\{[^}]*font-family:\s*"PxPlus IBM MDA"/)
+  assert.match(css, /\[data-os-slug="commodore-64"\]\s*\.term-body[^{]*\{[^}]*font-family:\s*"Pet Me 64"/)
+  assert.match(css, /\[data-os-slug="bbc-micro"\]\s*\.term-body[^{]*\{[^}]*font-family:\s*"Bedstead"/)
+  assert.match(css, /\[data-os-slug="atari-st"\]\s*\.term-body[^{]*\{[^}]*font-family:\s*"Atari ST 8x16"/)
 
   const appJs = readFileSync(join(ROOT, 'docs', 'app.js'), 'utf8')
   assert.match(appJs, /localStorage\.getItem\(WIN_FONT_STORAGE_KEY\)\s*!==\s*"0"/)
@@ -260,6 +272,7 @@ test('OS theme contract: every OS theme has THEME_FONT_TARGETS, retroFontOf case
         (face.startsWith('profont') && rsBody.includes('"profont"')) ||
         ((face === 'fixed 6x13' || face.startsWith('fixed6x13')) && rsBody.includes('"fixed 6x13"')) ||
         (face.includes('ibm mda') && rsBody.includes('"ibm mda"')) ||
+        (face === 'atari st 8x16' && rsBody.includes('"atari st 8x16"')) ||
         (face.startsWith('gohufont') && rsBody.includes('"gohufont"')) ||
         (face === 'glass tty vt220' && rsBody.includes('"glass tty vt220"')) ||
         (face === 'print char 21' && rsBody.includes('"print char 21"')) ||
