@@ -181,8 +181,8 @@ test('docs/styles.css defines all 13 @font-face rules and era-specific OS stacks
     const escaped = file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     assert.match(
       css,
-      new RegExp(`@font-face\\s*\\{[^}]*url\\("\\.\/fonts\/${escaped}"\\)[^}]*font-display:\\s*swap`),
-      `docs/styles.css must declare @font-face for ./fonts/${file} with font-display: swap`,
+      new RegExp(`@font-face\\s*\\{[^}]*local\\([^)]+\\)[^;]*url\\("\\.\/fonts\/${escaped}"\\)[^}]*font-display:\\s*swap`),
+      `docs/styles.css must declare @font-face for ./fonts/${file} with local(...) first and font-display: swap`,
     )
   }
 
@@ -201,4 +201,69 @@ test('docs/styles.css defines all 13 @font-face rules and era-specific OS stacks
 
   const appJs = readFileSync(join(ROOT, 'docs', 'app.js'), 'utf8')
   assert.match(appJs, /localStorage\.getItem\(WIN_FONT_STORAGE_KEY\)\s*!==\s*"0"/)
+})
+
+test('OS theme contract: every OS theme has THEME_FONT_TARGETS, retroFontOf case, docs/styles.css era font rule, and DirectWrite bitmap grid sync', () => {
+  const themes = readThemes()
+  const osThemes = themes.filter((t) => t.os || t.windows)
+  const themeTs = readFileSync(join(ROOT, 'hooks', 'theme.ts'), 'utf8')
+  const fontsTs = readFileSync(join(ROOT, 'hooks', 'fonts.ts'), 'utf8')
+  const css = readFileSync(join(ROOT, 'docs', 'styles.css'), 'utf8')
+  const libRs = readFileSync(join(ROOT, 'herdr-render', 'src', 'lib.rs'), 'utf8')
+
+  for (const t of osThemes) {
+    const os = t.os ?? (t.windows ? 'windows' : undefined)
+    assert.ok(os === 'windows' || os === 'mac' || os === 'linux', `${t.slug} must declare valid os`)
+    assert.equal(Boolean(t.windows), os === 'windows', `${t.slug} windows flag must match os === 'windows'`)
+    assert.match(
+      fontsTs,
+      new RegExp(`'${t.slug}':\\s*\\{`),
+      `hooks/fonts.ts THEME_FONT_TARGETS missing '${t.slug}'`,
+    )
+    assert.match(
+      themeTs,
+      new RegExp(`case\\s+'${t.slug}':`),
+      `hooks/theme.ts missing explicit case '${t.slug}': in retroFontOf / probes`,
+    )
+    assert.match(
+      css,
+      new RegExp(`\\[data-(?:win|os)-slug="${t.slug}"\\][^\\{]*\\.term-body`),
+      `docs/styles.css missing era .term-body font rule for '${t.slug}'`,
+    )
+  }
+
+  // Every fixed-grid bitmap font in hooks/theme.ts HERDR_*PX_FACES must be handled by herdr-render/src/lib.rs.
+  const bitmapSetRe = /const\s+HERDR_(\d+)PX_FACES\s*=\s*new\s+Set\(\[([\s\S]*?)\]\)/g
+  const rsBodyMatch = libRs.match(/fn\s+bitmap_grid_base_px_lower[\s\S]*?^\}/m)
+  assert.ok(rsBodyMatch, 'herdr-render/src/lib.rs missing bitmap_grid_base_px_lower')
+  const rsBody = rsBodyMatch[0].toLowerCase()
+  let m
+  while ((m = bitmapSetRe.exec(themeTs)) !== null) {
+    const px = m[1]
+    const faces = [...m[2].matchAll(/'([^']+)'/g)].map((x) => x[1].toLowerCase())
+    for (const face of faces) {
+      // Vector grayscale CRT faces (not 1-bit pixel grids) intentionally omit DirectWrite bitmap grid snapping.
+      if (face === '3270 nerd font mono' || face === 'ibm 3270') continue
+      if (face.startsWith('terminus')) {
+        assert.match(libRs, /lower\.starts_with\("terminus"\)/, `lib.rs missing Terminus strike rule for ${face}`)
+        continue
+      }
+      const covered =
+        (face.startsWith('bigblueterm') && rsBody.includes('"bigblueterm"')) ||
+        (face.startsWith('profont') && rsBody.includes('"profont"')) ||
+        ((face === 'fixed 6x13' || face.startsWith('fixed6x13')) && rsBody.includes('"fixed 6x13"')) ||
+        (face.includes('ibm mda') && rsBody.includes('"ibm mda"')) ||
+        (face.startsWith('gohufont') && rsBody.includes('"gohufont"')) ||
+        (face === 'glass tty vt220' && rsBody.includes('"glass tty vt220"')) ||
+        (face === 'print char 21' && rsBody.includes('"print char 21"')) ||
+        (face.includes('ibm vga') && rsBody.includes('"ibm vga"')) ||
+        (face.includes('perfect dos vga') && rsBody.includes('"perfect dos vga"')) ||
+        (face.startsWith('fixedsys excelsior') && rsBody.includes('"fixedsys excelsior"')) ||
+        (face === 'vt323' && rsBody.includes('"vt323"'))
+      assert.ok(
+        covered,
+        `Fixed-grid ${px}px face "${face}" in hooks/theme.ts must have a matching grid rule in herdr-render/src/lib.rs`,
+      )
+    }
+  }
 })
