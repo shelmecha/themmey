@@ -39,7 +39,7 @@ Terminal palettes for all of these except Cyberdream, Moonlight and the OS-era p
 
 ## Bundled Retro OS Font Pack (`docs/fonts/`)
 
-Themmey bundles 16 period-accurate monospace TrueType fonts in `docs/fonts/` to power both offline user-level OS font installation and live `@font-face` rendering on the web showcase. All 16 files are unmodified upstream `.ttf` releases. In particular, `PrintChar21.ttf` is distributed strictly **byte-for-byte unmodified** alongside its verbatim license notice in [`docs/fonts/PrintChar21.LICENSE.txt`](./docs/fonts/PrintChar21.LICENSE.txt).
+Themmey bundles 19 period-accurate monospace TrueType and OpenType fonts in `docs/fonts/` to power both offline user-level OS font installation and live `@font-face` rendering on the web showcase. 18 files are unmodified upstream releases; `AtariST8x16.ttf` is built by Themmey from an upstream BDF bitmap (see section 14). In particular, `PrintChar21.ttf` is distributed strictly **byte-for-byte unmodified** alongside its verbatim license notice in [`docs/fonts/PrintChar21.LICENSE.txt`](./docs/fonts/PrintChar21.LICENSE.txt).
 
 | File (`docs/fonts/`) | Font Family (SFNT Name ID 1) | PostScript (ID 6) | Size (bytes) | SHA-256 | Upstream Source | License |
 |---|---|---|---|---|---|---|
@@ -59,6 +59,9 @@ Themmey bundles 16 period-accurate monospace TrueType fonts in `docs/fonts/` to 
 | `Glass_TTY_VT220.ttf` | `Glass TTY VT220` | `Glass_TTY_VT220` | 88,404 | `cc4d515abd736808f429f2df2fe950b6c13468c7a889a7032d074aa05f246958` | https://github.com/svofski/glasstty/blob/2bed112c6844db70fbd857ab138d3fc283439102/Glass_TTY_VT220.ttf | Public Domain (Unlicense) |
 | `3270-Regular.ttf` | `IBM 3270` | `3270-Regular` | 255,248 | `81aa369c1f580253d3bc082de725039d0d95c5b7ccdc98107f3dabd0c76c561f` | https://github.com/rbanffy/3270font/releases/tag/v3.0.1 (`3270_fonts_d916271.zip`) | BSD 3-Clause |
 | `topaz_unicode_ks13_regular.ttf` | `Topaz Unicode KS13` | `TopazUnicodeKS13` | 123,660 | `c343fe1acc4abfc19bcfcc4eb473edae6fa9f02f81c5c57af6121a65058633d9` | https://gitlab.com/Screwtapello/topaz-unicode (CI `build` artifact at `cd250227581720b52233292763ef5d7379196e11`) | ISC License |
+| `PetMe64.ttf` | `Pet Me 64` | `PetMe64` | 389,392 | `1a5a4bf4af2076345480b1a99490a16503f0f5c167e200c8e7644fd40b72d9fd` | https://www.kreativekorp.com/software/fonts/c64/ (`petme.zip`) | Kreative Software Relay Fonts Free Use License v1.2f |
+| `bedstead.otf` | `Bedstead` | `Bedstead` | 218,300 | `9473c5671c703d26e728a8187f8d30ca7a19497ee17cc5b076bd0fb6e2986007` | https://bjh21.me.uk/bedstead/ (`bedstead-3.261.zip`) | CC0 1.0 Universal |
+| `AtariST8x16.ttf` | `Atari ST 8x16` | `AtariST8x16` | 40,428 | `ef0de38d3a3990cbb00179d12a6f2b076500a692ac2323a0b202746c02140649` | Built from https://github.com/ntwk/atarist-font (`atarist-normal.bdf`) by `scripts/fonts/atarist-bdf-to-ttf.py` | BSD 3-Clause |
 
 ### Font Attributions & Full License Notices
 
@@ -626,4 +629,49 @@ INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
 OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
 TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
+```
+
+#### 12. Pet Me 64 (`PetMe64.ttf`)
+- **Author & Attribution**: Rebecca Bettencourt / Kreative Software (Kreative Korporation).
+- **Source**: https://www.kreativekorp.com/software/fonts/c64/ (`petme.zip`, sha256 `5479b901ef7b5f87bbd1a24ca13afe116f56450f97025ac6e28776f5a77edf6e`). TrueType recreation of the Commodore 64 character ROM, bundled byte-for-byte unmodified alongside [`docs/fonts/PetMe64.LICENSE.txt`](./docs/fonts/PetMe64.LICENSE.txt), the verbatim `FreeLicense.txt` from the archive.
+- **License**: Kreative Software Relay Fonts Free Use License v1.2f (verbatim text in section 3 and in `docs/fonts/PetMe64.LICENSE.txt`). Themmey gives the font away free of charge and does not modify it.
+
+#### 13. Bedstead (`bedstead.otf`, v3.261)
+- **Author**: Ben Harris, https://bjh21.me.uk/bedstead/ . An outline font of the Mullard SAA5050 teletext character generator used by the BBC Micro's Mode 7, including its character-rounding diagonals.
+- **License**: CC0 1.0 Universal; the full text ships as [`docs/fonts/Bedstead.LICENSE.txt`](./docs/fonts/Bedstead.LICENSE.txt) (`COPYING` from the archive). The author: "The program that generates Bedstead and all of the newly-designed glyphs have been released into the public domain."
+
+#### 14. Atari ST 8x16 (`AtariST8x16.ttf`)
+- **Author**: ntwk, *Atarist* bitmap font: https://github.com/ntwk/atarist-font , a rebranding of the Atari ST high-resolution 8x16 system font, itself based on a font from http://www.modelb.bbcmicro.com/retro-fonts.html .
+- **Build**: `python -I scripts/fonts/atarist-bdf-to-ttf.py atarist-normal.bdf docs/fonts/AtariST8x16.ttf` turns each bitmap pixel into a 100-unit square on a 1600-unit em, so the font draws its native 8x16 cell at 16 px. The output is deterministic and matches the SHA-256 above.
+- **License**: BSD 3-Clause; the full text ships as [`docs/fonts/AtariST8x16.LICENSE.txt`](./docs/fonts/AtariST8x16.LICENSE.txt):
+
+```text
+Copyright 2015 ntwk
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+1. Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in the
+documentation and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+“AS IS” AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```

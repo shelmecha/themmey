@@ -590,6 +590,7 @@ export const RETRO_FONT_FILES: Readonly<Record<string, readonly string[]>> = {
   'Pet Me 64': ['PetMe64.ttf'],
   'C64 Pro Mono': ['C64_Pro_Mono-STYLE.ttf'],
   'Bedstead': ['bedstead.otf'],
+  'Atari ST 8x16': ['AtariST8x16.ttf'],
   'Andale Mono': ['Andale Mono.ttf', 'andalemo.ttf', 'AndaleMono.ttf'],
   'Hack': ['Hack-Regular.ttf'],
   'Noto Sans Mono': ['NotoSansMono-Regular.ttf'],
@@ -738,6 +739,8 @@ const C64_FACES = ['Pet Me 64', 'C64 Pro Mono', ...RETRO_VGA8_FACES] as const
 
 const BBC_FACES = ['Bedstead', ...RETRO_VGA8_FACES] as const
 
+const ATARI_FACES = ['Atari ST 8x16', ...RETRO_VGA8_FACES] as const
+
 const HOMEBREW_FACES = ['Andale Mono', 'Monaco', ...MESLO_FACES] as const
 
 const BREEZE_FACES = ['Hack', ...DEJAVU_FACES] as const
@@ -805,7 +808,7 @@ export function retroFontProbesFor(slug: string, platform: RetroPlatform): reado
     case 'bbc-micro':
       return BBC_FACES
     case 'atari-st':
-      return RETRO_VGA8_FACES
+      return ATARI_FACES
     case 'kde-breeze':
       return BREEZE_FACES
     case 'haiku':
@@ -950,7 +953,7 @@ export function retroFontOf(theme: Theme, options: RetroFontOptions = {}): Retro
     case 'bbc-micro':
       return { face: pick(BBC_FACES) ?? stockFallback, antialiasingMode: 'aliased' }
     case 'atari-st':
-      return { face: pick(RETRO_VGA8_FACES) ?? stockFallback, antialiasingMode: 'aliased' }
+      return { face: pick(ATARI_FACES) ?? stockFallback, antialiasingMode: 'aliased' }
     case 'kde-breeze':
       return {
         face: pick([...BREEZE_FACES, 'Liberation Mono'])
@@ -1640,6 +1643,7 @@ const HERDR_16PX_FACES = new Set([
   'Print Char 21',
   'Topaz Unicode KS13',
   'Pet Me 64',
+  'Atari ST 8x16',
   'C64 Pro Mono',
   'Terminus (TTF)',
   'Terminus',
@@ -1650,6 +1654,8 @@ const HERDR_16PX_FACES = new Set([
 const HERDR_MODERN_16PX_FALLBACK_FACES = new Set(['Cascadia Mono', 'Cascadia Mono PL', 'Consolas', 'Menlo'])
 // IBM 3270 is an outline font off any pixel grid (2000-unit em, free outline steps): it keeps 16 px but scales with zoom.
 const HERDR_SCALABLE_16PX_FACES = new Set(['3270 Nerd Font Mono', 'IBM 3270'])
+// Bedstead draws the SAA5050's 6x10 cell on a 1000-unit em with smoothed diagonals: 20 px gives two screen pixels per teletext pixel.
+const HERDR_SCALABLE_20PX_FACES = new Set(['Bedstead'])
 
 export type RetroFontMetrics = {
   fixedSize: boolean
@@ -1672,6 +1678,7 @@ export function retroHerdrFontSizeOf(face: string, wtPointSize?: number): number
   if (HERDR_14PX_FACES.has(face)) return 14
   if (HERDR_20PX_FACES.has(face)) return 20
   if (HERDR_16PX_FACES.has(face) || HERDR_SCALABLE_16PX_FACES.has(face)) return 16
+  if (HERDR_SCALABLE_20PX_FACES.has(face)) return 20
   if (typeof wtPointSize === 'number' && Number.isFinite(wtPointSize) && wtPointSize >= 6 && wtPointSize <= 54) {
     return Math.round(((wtPointSize * 96) / 72) * 10000) / 10000
   }
@@ -1690,7 +1697,7 @@ export function retroMetricsOf(
     HERDR_20PX_FACES.has(spec.face) ||
     HERDR_16PX_FACES.has(spec.face)
   const herdrFontSize = retroHerdrFontSizeOf(spec.face, options.wtPointSize)
-  const wtFontSize = fixedSize || HERDR_SCALABLE_16PX_FACES.has(spec.face) ? Math.round(((herdrFontSize * 72) / 96) * 10000) / 10000 : undefined
+  const wtFontSize = fixedSize || HERDR_SCALABLE_16PX_FACES.has(spec.face) || HERDR_SCALABLE_20PX_FACES.has(spec.face) ? Math.round(((herdrFontSize * 72) / 96) * 10000) / 10000 : undefined
   const isModernWt =
     options.themeSlug === 'campbell' ||
     (!options.themeSlug && (spec.face === 'Cascadia Mono' || spec.face === 'Cascadia Mono PL'))
@@ -2714,6 +2721,8 @@ const ITERM_POSTSCRIPT_NAMES: Record<string, string> = {
   'BigBlueTerm437 Nerd Font Mono': 'BigBlueTerm437NFM',
   'BigBlueTermPlus Nerd Font Mono': 'BigBlueTermPlusNFM',
   'Glass TTY VT220': 'Glass_TTY_VT220',
+  'Pet Me 64': 'PetMe64',
+  'Atari ST 8x16': 'AtariST8x16',
   'IBM 3270': '3270-Regular',
   'VT323': 'VT323-Regular',
 }

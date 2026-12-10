@@ -4476,13 +4476,13 @@ test('session start after an update installs new bundled fonts and refreshes cha
   expect(again.text).not.toContain('installed')
 
   expect(files.get(vga8)).toBe('TTF_BYTES:PxPlus_IBM_VGA8.ttf')
-  for (const name of ['Glass_TTY_VT220.ttf', '3270-Regular.ttf', 'topaz_unicode_ks13_regular.ttf']) {
+  for (const name of ['Glass_TTY_VT220.ttf', '3270-Regular.ttf', 'topaz_unicode_ks13_regular.ttf', 'PetMe64.ttf', 'bedstead.otf', 'AtariST8x16.ttf']) {
     expect(files.get(`${fontsDir}/${name}`)).toBe(`TTF_BYTES:${name}`)
   }
   // Fonts the user skipped before the update stay skipped.
   expect(files.has(`${fontsDir}/FSEX302.ttf`)).toBe(false)
   const manifest = JSON.parse(files.get(fontManifestPath(HOME))!) as { fonts: Record<string, unknown> }
-  expect(Object.keys(manifest.fonts).sort()).toEqual(['glass-tty-vt220', 'ibm-3270', 'pxplus-ibm-vga8', 'topaz-unicode-ks13'])
+  expect(Object.keys(manifest.fonts).sort()).toEqual(['atari-st-8x16', 'bedstead', 'glass-tty-vt220', 'ibm-3270', 'pet-me-64', 'pxplus-ibm-vga8', 'topaz-unicode-ks13'])
 })
 
 test('font sync leaves users with no Themmey fonts on the install prompt', async ($, on) => {

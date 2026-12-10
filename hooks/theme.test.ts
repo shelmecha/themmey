@@ -2494,7 +2494,7 @@ test('hooks/fonts resolves all 33 OS themes: native preference, bundled twins, e
   const osThemes = THEMES.filter(isOsTheme)
   expect(osThemes).toHaveLength(33)
   expect(Object.keys(THEME_FONT_TARGETS)).toHaveLength(33)
-  expect(BUNDLED_FONTS).toHaveLength(16)
+  expect(BUNDLED_FONTS).toHaveLength(19)
 
   // Every OS theme has a valid target in THEME_FONT_TARGETS & BUNDLED_FONTS
   for (const theme of osThemes) {

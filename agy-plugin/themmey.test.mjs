@@ -889,14 +889,15 @@ test('Milestone 4: offline font bundle, CLI fonts/queue, agy-hook Herdr prompt/r
     writeFileSync(claudeSettings, JSON.stringify({ theme: 'dark' }, null, 2));
     writeFileSync(join(herdrHome, 'settings.json'), JSON.stringify({ font: 'JetBrains Mono', font_size: 14 }, null, 2));
 
-    // 1. install.mjs copies hooks/fonts.ts, CREDITS.md, and docs/fonts/ (16 .ttf + PrintChar21.LICENSE.txt) for 100% offline use.
+    // 1. install.mjs copies hooks/fonts.ts, CREDITS.md, and docs/fonts/ (19 fonts + licence texts) for 100% offline use.
     const installed = installAgyAndHerdr({ action: 'install', agyConfigDir: agyCfg, herdrHome, herdrExplicit: true, skipHerdr: false });
     const runtimeFontsDir = join(installed.pluginDir, 'runtime', 'docs', 'fonts');
     assert.equal(existsSync(join(installed.pluginDir, 'runtime', 'hooks', 'fonts.ts')), true);
     assert.equal(existsSync(join(installed.pluginDir, 'runtime', 'CREDITS.md')), true);
     assert.equal(existsSync(join(runtimeFontsDir, 'PrintChar21.LICENSE.txt')), true);
     const copiedFonts = readdirSync(runtimeFontsDir);
-    assert.equal(copiedFonts.filter((f) => f.endsWith('.ttf')).length, 16);
+    assert.equal(copiedFonts.filter((f) => /\.(?:ttf|otf)$/.test(f)).length, 19);
+    for (const lic of ['PetMe64.LICENSE.txt', 'Bedstead.LICENSE.txt', 'AtariST8x16.LICENSE.txt']) assert.equal(copiedFonts.includes(lic), true);
 
     const stagedEnv = {
       ...process.env,
@@ -974,9 +975,10 @@ test('Milestone 4: offline font bundle, CLI fonts/queue, agy-hook Herdr prompt/r
     const sync1 = await runThemmeyCli(['fonts', 'sync', '--json'], { env: linuxEnv, root: join(installed.pluginDir, 'runtime') });
     assert.equal(sync1.ok, true);
     assert.equal(sync1.optedIn, true);
-    assert.deepEqual([...sync1.installed].sort(), ['glass-tty-vt220', 'ibm-3270', 'topaz-unicode-ks13']);
+    assert.deepEqual([...sync1.installed].sort(), ['atari-st-8x16', 'bedstead', 'glass-tty-vt220', 'ibm-3270', 'pet-me-64', 'topaz-unicode-ks13']);
     assert.deepEqual(sync1.updated, []);
     assert.equal(existsSync(join(xdgData, 'fonts', 'themmey', 'Glass_TTY_VT220.ttf')), true);
+    assert.equal(existsSync(join(xdgData, 'fonts', 'themmey', 'bedstead.otf')), true);
     assert.equal(existsSync(join(xdgData, 'fonts', 'themmey', 'FSEX302.ttf')), false);
     const sync2 = await runThemmeyCli(['fonts', 'sync', '--json'], { env: linuxEnv, root: join(installed.pluginDir, 'runtime') });
     assert.deepEqual(sync2.installed, []);
