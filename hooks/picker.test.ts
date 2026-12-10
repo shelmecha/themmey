@@ -5209,7 +5209,7 @@ test('Orca offline SQLite sync, running deferral, DirectWrite render.json, and n
     terminalFontWeightBold: 400,
     terminalLineHeight: 1,
     terminalLigatures: 'off',
-    terminalCursorStyle: 'block',
+    terminalCursorStyle: 'underline',
     codeFontSmoothing: 'native',
   })
   expect(JSON.parse(orcaAppearance!).dark).toBeDefined()

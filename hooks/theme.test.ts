@@ -1088,7 +1088,7 @@ test('Windows themes configure WT window chrome/cursor and optional non-clobberi
   expect(retroFontProbesFor('phosphor-amber', 'windows')).toContain('3270 Nerd Font Mono')
   expect(retroFontProbesFor('powershell', 'windows')).toEqual([])
   expect(retroFontProbesFor('powershell', 'linux')).toEqual(['Consolas', 'Inconsolata'])
-  expect(retroCursorOf(msdos)).toBe('filledBox')
+  expect(retroCursorOf(msdos)).toBe('vintage')
   expect(retroCursorOf(cmdPrompt)).toBe('vintage')
   expect(toWtWindowTheme(cmdPrompt).window.useMica).toBe(false)
   expect(toWtWindowTheme(cmdPrompt).tabRow.background).toBe('#000080')
@@ -1310,7 +1310,7 @@ test('Herdr & WT era metrics, spacing sync, WT point-size recovery, and render.j
   expect(retroHerdrFontSizeOf('BigBlueTermPlus Nerd Font Mono', 10)).toBe(12)
   expect(retroHerdrFontSizeOf('PxPlus IBM VGA8', 10)).toBe(16)
   expect(retroHerdrFontSizeOf('PxPlus IBM VGA 8x16', 10)).toBe(16)
-  expect(retroHerdrFontSizeOf('Ac437 IBM MDA', 10)).toBe(14)
+  expect(retroHerdrFontSizeOf('Ac437 IBM MDA', 10)).toBe(16)
   expect(retroHerdrFontSizeOf('Glass TTY VT220', 10)).toBe(20)
 
   // retroMetricsOf across all 8 Windows themes + VileR v2.2 pixel faces
@@ -1322,7 +1322,7 @@ test('Herdr & WT era metrics, spacing sync, WT point-size recovery, and render.j
     fixedSize: true, herdrFontSize: 16, wtFontSize: 12, fontWeight: 400, herdrBoldWeight: 400, wtFontWeight: 'normal',
     herdrLineHeight: 1, herdrCellWidth: 1, wtCellHeight: '1.0', wtCellWidth: '1.0ch', wtIntenseTextStyle: 'bright',
   })
-  expect(retroMetricsOf({ face: 'Ac437 IBM MDA', antialiasingMode: 'aliased' }, { themeSlug: 'phosphor-amber', wtPointSize: 10 }).wtFontSize).toBe(10.5)
+  expect(retroMetricsOf({ face: 'Ac437 IBM MDA', antialiasingMode: 'aliased' }, { themeSlug: 'phosphor-amber', wtPointSize: 10 }).wtFontSize).toBe(12)
   expect(retroMetricsOf({ face: '3270 Nerd Font Mono', antialiasingMode: 'grayscale' }, { themeSlug: 'phosphor-amber', wtPointSize: 10 })).toEqual({
     fixedSize: true, herdrFontSize: 16, wtFontSize: 12, fontWeight: 400, herdrBoldWeight: 400, wtFontWeight: 'normal',
     herdrLineHeight: 1, herdrCellWidth: 1, wtCellHeight: '1.09', wtCellWidth: '1.0ch', wtIntenseTextStyle: 'bright',
@@ -1872,10 +1872,10 @@ test('all 33 OS themes resolve era fonts, cursor specs, bold weights, WT window 
 
   // Cursor specs across all 23 OS themes.
   const cursorExpectations: Array<[string, 'block' | 'bar' | 'underline', string, boolean]> = [
-    ['ms-dos', 'block', 'filledBox', true],
-    ['qbasic', 'block', 'filledBox', true],
+    ['ms-dos', 'underline', 'vintage', true],
+    ['qbasic', 'underline', 'vintage', true],
     ['phosphor-amber', 'block', 'filledBox', false],
-    ['campbell', 'underline', 'vintage', true],
+    ['campbell', 'bar', 'bar', true],
     ['windows-95', 'underline', 'vintage', true],
     ['windows-98', 'underline', 'vintage', true],
     ['windows-xp', 'underline', 'vintage', true],
@@ -1888,9 +1888,9 @@ test('all 33 OS themes resolve era fonts, cursor specs, bold weights, WT window 
     ['mac-os-x-pro', 'block', 'filledBox', false],
     ['linux-tty', 'underline', 'vintage', true],
     ['xterm', 'block', 'filledBox', false],
-    ['cde', 'bar', 'bar', true],
+    ['cde', 'block', 'filledBox', true],
     ['ubuntu-human', 'block', 'filledBox', true],
-    ['gnome-tango', 'bar', 'bar', true],
+    ['gnome-tango', 'block', 'filledBox', true],
     ['phosphor-green', 'underline', 'vintage', true],
     ['ibm-3270', 'underline', 'vintage', false],
     ['dec-vt220', 'block', 'filledBox', true],
@@ -3068,7 +3068,7 @@ test('updateOrcaSettings syncs palette, typography, smoothing, and cursor with n
     terminalPluginPalettes: [{ id: 'other.plugin/dark', colors: { background: '#111111' } }],
   })
 
-  // 1) QBasic with dwrite shim installed: BigBlueTermPlus Nerd Font Mono 12px, block cursor, native smoothing.
+  // 1) QBasic with dwrite shim installed: BigBlueTermPlus Nerd Font Mono 12px, underline cursor, native smoothing.
   const qb = updateOrcaSettings(initial, {
     theme: qbasic,
     fontOptions: { platform: 'windows', installed },
@@ -3084,7 +3084,7 @@ test('updateOrcaSettings syncs palette, typography, smoothing, and cursor with n
   expect(qb.settings.terminalFontWeightBold).toBe(400)
   expect(qb.settings.terminalLineHeight).toBe(1)
   expect(qb.settings.terminalLigatures).toBe('off')
-  expect(qb.settings.terminalCursorStyle).toBe('block')
+  expect(qb.settings.terminalCursorStyle).toBe('underline')
   expect(qb.settings.codeFontSmoothing).toBe('native')
   expect(Array.isArray(qb.settings.terminalPluginPalettes)).toBe(true)
   expect((qb.settings.terminalPluginPalettes as { id: string }[]).map(p => p.id)).toEqual([
@@ -3109,7 +3109,7 @@ test('updateOrcaSettings syncs palette, typography, smoothing, and cursor with n
     shimInstalled: false,
     state: qbNoShim.state,
   })
-  expect(w11NoShim.settings.terminalCursorStyle).toBe('underline')
+  expect(w11NoShim.settings.terminalCursorStyle).toBe('bar')
   expect(w11NoShim.settings.terminalFontFamily).toBe('Cascadia Mono')
   expect(w11NoShim.settings.terminalFontWeightBold).toBe(400)
   expect(w11NoShim.settings.terminalLineHeight).toBe(1.03)
@@ -3173,7 +3173,7 @@ test('updateOrcaSettings syncs palette, typography, smoothing, and cursor with n
     shimInstalled: true,
     state: reapplied.state,
   })
-  expect(noFont.settings.terminalCursorStyle).toBe('underline')
+  expect(noFont.settings.terminalCursorStyle).toBe('bar')
   expect(noFont.settings.terminalFontFamily).toBe('JetBrains Mono NL')
   expect(noFont.settings.terminalFontSize).toBe(16)
 
