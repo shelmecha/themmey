@@ -1809,9 +1809,23 @@ export function retroMetricsOf(
 
 /**
  * Sets Herdr's retro font in `font` and `ui_font` so the terminal, Linear views, and Markdown prose share the same face.
+ * Fixed-grid bitmap faces stay out of `ui_font`: mods size their own text (about 13.5 px), which never lands on the
+ * face's pixel grid, so columns drop and letters break (`m` reads as `n`).
  * Also syncs terminal ligatures, sizing, weights, and cell spacing. Snapshots each setting's original value or absence,
  * preserves manual edits as `userOwned`, and restores managed settings on non-OS themes or `--no-font`.
  */
+/**
+ * Herdr multiplies `font_size` by its app-wide `zoom`, so a bitmap face at 16 px and zoom 0.9 lands on 14.4 screen
+ * pixels, off its pixel grid: rows drop and glyphs break. Fixed-grid faces get the size that lands on the nearest
+ * whole multiple of their native strike after zoom.
+ */
+export function herdrZoomedGridSize(metrics: Pick<RetroFontMetrics, 'fixedSize' | 'herdrFontSize'>, zoom: unknown): number {
+  const z = typeof zoom === 'number' && Number.isFinite(zoom) && zoom > 0 ? zoom : 1
+  if (!metrics.fixedSize || Math.abs(z - 1) < 1e-6) return metrics.herdrFontSize
+  const multiple = Math.max(1, Math.round(z))
+  return Math.round(((metrics.herdrFontSize * multiple) / z) * 10000) / 10000
+}
+
 export function updateHerdrFonts(
   text: string,
   want: string | RetroFontSpec | undefined,
@@ -1822,7 +1836,8 @@ export function updateHerdrFonts(
   const spec = typeof want === 'object' && want !== null ? want : undefined
   const wantFace = typeof want === 'string' ? want : spec?.face
   const fontSync = syncSlot(Object.hasOwn(settings, 'font'), settings.font, wantFace, state.font)
-  const uiSync = syncSlot(Object.hasOwn(settings, 'ui_font'), settings.ui_font, wantFace, state.ui_font)
+  const uiWant = spec && retroMetricsOf(spec, options).fixedSize ? undefined : wantFace
+  const uiSync = syncSlot(Object.hasOwn(settings, 'ui_font'), settings.ui_font, uiWant, state.ui_font)
   const ligSync = syncSlot(Object.hasOwn(settings, 'font_ligatures'), settings.font_ligatures, wantFace ? false : undefined, state.font_ligatures)
   const nextState: HerdrRetroState = {}
   if (fontSync.slot) nextState.font = fontSync.slot
@@ -1848,7 +1863,7 @@ export function updateHerdrFonts(
     const sizeSync = syncSlot(
       Object.hasOwn(settings, 'font_size'),
       settings.font_size,
-      metrics?.herdrFontSize,
+      metrics ? herdrZoomedGridSize(metrics, settings.zoom) : undefined,
       state.font_size,
       keepMetricOwnership,
     )

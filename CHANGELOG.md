@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.3
+
+- Pixel fonts render on their grid at any Herdr zoom (`hooks/theme.ts`): Herdr multiplies `font_size` by its app `zoom`, so at zoom 0.9 a 16 px bitmap face landed on 14.4 screen pixels and dropped rows (`:` read as `!`, `.` as `,`). Fixed-grid faces now get the size that lands on a whole multiple of their native strike (16 px at zoom 0.9 is written as 17.7778).
+- Herdr sidebar stays readable on bitmap themes (`hooks/theme.ts`): fixed-grid faces no longer go into `ui_font`, because mods size their own text off the pixel grid (`command` read as `connand`); your own UI font is kept.
+
 ## 0.9.2
 
 - Herdr renders new bundled fonts without a restart (`agy-plugin/install.mjs`, `hooks/fonts.ts`): Herdr reads system fonts only at launch, so Topaz Unicode KS13, Glass TTY VT220 and IBM 3270 installed afterwards fell back to JetBrains Mono in terminals while the sidebar used the real face. Bundled fonts are now copied into Herdr's live-loaded `mods/themmey/fonts/` (and `herdr-app/fonts/` on font install, tracked in the manifest and removed on uninstall, never overwriting a user's own file).
