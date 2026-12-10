@@ -80,8 +80,8 @@ In Herdr, OS themes sync both `font` and `ui_font`, so the terminal, Linear view
 
 Manage the bundled offline retro font pack at the user level (tracked in `~/.claude/themmey/font-manifest.json` so pre-existing user fonts are never touched) with `/themmey fonts`:
 
-- `/themmey fonts` or `/themmey fonts status` — show native, bundled, Nerd Font twin, or missing status across the 23 OS themes and 12 bundled fonts
-- `/themmey fonts install [slug|all]` — install a single OS theme's font (by theme slug or font id) or `all` 12 bundled fonts to your user fonts folder
+- `/themmey fonts` or `/themmey fonts status` — show native, bundled, Nerd Font twin, or missing status across the 23 OS themes and 13 bundled fonts
+- `/themmey fonts install [slug|all]` — install a single OS theme's font (by theme slug or font id) or `all` 13 bundled fonts to your user fonts folder
 - `/themmey fonts uninstall` — remove only Themmey-installed font files and user registry entries, restoring fallback fonts on the active OS theme
 - `/themmey fonts reset` — reset `"Don't ask again"` and restore retro fonts to default **on**
 

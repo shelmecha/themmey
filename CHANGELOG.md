@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.3
+
+- Historically accurate OS theme fonts (`docs/fonts/`, `hooks/fonts.ts`, `hooks/theme.ts`, `herdr-render/src/lib.rs`, `docs/styles.css`, `CREDITS.md`): updated the bundled retro font pack to 13 unmodified upstream TrueType fonts (`PxPlus IBM VGA 9x16` for `MS-DOS` and `QBasic`, `PxPlus IBM VGA8` for `Linux TTY`, X11 `misc-fixed` `Fixed 6x13` with 13px DirectWrite grid support for `XTerm`, `Inconsolata` for `Windows Vista`/`7`/`PowerShell` non-Windows fallback, `Anonymous Pro` for `Mac OS X Aqua` non-macOS fallback, and `DejaVu Sans Mono` for `Ubuntu Human` and `Command Prompt`/`Command Silver`/`Windows XP` non-Windows fallback), retiring `TerminusTTF.ttf`, `gohufont-14.ttf`, and `UbuntuMono-R.ttf`.
+- Era-accurate antialiasing, bold weights, and Windows Terminal intensity (`hooks/theme.ts`, `docs/styles.css`): switched `Windows XP` to `aliased` (XP default), `Campbell` to Windows Terminal's default `grayscale` and `400` weight, single-weight/conhost eras (`System 7`, `Linux TTY`, `Windows Vista`, `Windows 7`) to `400`, bold-capable Unix/macOS eras to `700`, and `wtIntenseTextStyle` to `'bright'` for 16-color VGA/VT/conhost eras versus `'none'` for 1-bit monochrome `Apple II`/`Classic Mac OS`/`System 7`.
+
 ## 0.8.2
 
 - Herdr whole-app retro font sync (`hooks/theme.ts`): OS themes now sync Herdr's `ui_font` alongside `font` so Linear views, Markdown prose, and Herdr chrome match the terminal's retro font, while still snapshotting the original `ui_font` (or its absence), respecting manual edits, and restoring cleanly on non-OS themes or `--no-font`.

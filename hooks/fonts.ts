@@ -142,10 +142,24 @@ export const BUNDLED_FONTS: readonly BundledFontSpec[] = [
     themeSlugs: ['windows-3-1', 'windows-95', 'windows-98'],
   },
   {
+    id: 'pxplus-ibm-vga9',
+    family: 'PxPlus IBM VGA 9x16',
+    displayName: 'PxPlus IBM VGA 9x16',
+    aliases: ['PxPlus IBM VGA 9x16', 'PxPlus IBM VGA9'],
+    fileName: 'PxPlus_IBM_VGA_9x16.ttf',
+    postScriptName: 'PxPlus_IBM_VGA_9x16',
+    registryName: 'PxPlus IBM VGA 9x16 (TrueType)',
+    license: 'CC BY-SA 4.0',
+    sourceUrl: 'https://int10h.org/oldschool-pc-fonts/',
+    bytesApprox: 71144,
+    nfTwins: [],
+    themeSlugs: ['ms-dos', 'qbasic'],
+  },
+  {
     id: 'pxplus-ibm-vga8',
     family: 'PxPlus IBM VGA8',
     displayName: 'PxPlus IBM VGA8',
-    aliases: ['PxPlus IBM VGA8'],
+    aliases: ['PxPlus IBM VGA8', 'PxPlus IBM VGA 8x16'],
     fileName: 'PxPlus_IBM_VGA8.ttf',
     postScriptName: 'PxPlus_IBM_VGA8',
     registryName: 'PxPlus IBM VGA8 (TrueType)',
@@ -153,7 +167,7 @@ export const BUNDLED_FONTS: readonly BundledFontSpec[] = [
     sourceUrl: 'https://int10h.org/oldschool-pc-fonts/',
     bytesApprox: 70956,
     nfTwins: [],
-    themeSlugs: ['ms-dos', 'qbasic'],
+    themeSlugs: ['linux-tty'],
   },
   {
     id: 'pxplus-ibm-mda',
@@ -181,7 +195,21 @@ export const BUNDLED_FONTS: readonly BundledFontSpec[] = [
     sourceUrl: 'https://github.com/liberationfonts/liberation-fonts/releases/tag/2.1.5',
     bytesApprox: 319508,
     nfTwins: [],
-    themeSlugs: ['command-prompt', 'command-silver', 'windows-xp', 'cde'],
+    themeSlugs: ['cde'],
+  },
+  {
+    id: 'inconsolata',
+    family: 'Inconsolata',
+    displayName: 'Inconsolata',
+    aliases: ['Inconsolata'],
+    fileName: 'Inconsolata-Regular.ttf',
+    postScriptName: 'Inconsolata-Regular',
+    registryName: 'Inconsolata (TrueType)',
+    license: 'SIL OFL 1.1',
+    sourceUrl: 'https://github.com/googlefonts/Inconsolata',
+    bytesApprox: 105284,
+    nfTwins: ['Inconsolata NF', 'Inconsolata Nerd Font', 'Inconsolata Nerd Font Mono'],
+    themeSlugs: ['powershell', 'windows-vista', 'windows-7'],
   },
   {
     id: 'cascadia-mono',
@@ -195,7 +223,7 @@ export const BUNDLED_FONTS: readonly BundledFontSpec[] = [
     sourceUrl: 'https://github.com/microsoft/cascadia-code/releases/tag/v2407.24',
     bytesApprox: 714804,
     nfTwins: ['CaskaydiaMono NF', 'CaskaydiaMono Nerd Font', 'CaskaydiaMono Nerd Font Mono', 'Cascadia Mono PL'],
-    themeSlugs: ['powershell', 'windows-vista', 'windows-7', 'campbell'],
+    themeSlugs: ['campbell'],
   },
   {
     id: 'print-char-21',
@@ -230,7 +258,21 @@ export const BUNDLED_FONTS: readonly BundledFontSpec[] = [
       'ProFontIIx Nerd Font',
       'ProFontIIx Nerd Font Mono',
     ],
-    themeSlugs: ['classic-mac-os', 'system-7', 'mac-os-x-aqua'],
+    themeSlugs: ['classic-mac-os', 'system-7'],
+  },
+  {
+    id: 'anonymous-pro',
+    family: 'Anonymous Pro',
+    displayName: 'Anonymous Pro',
+    aliases: ['Anonymous Pro'],
+    fileName: 'AnonymousPro-Regular.ttf',
+    postScriptName: 'AnonymousPro-Regular',
+    registryName: 'Anonymous Pro (TrueType)',
+    license: 'SIL OFL 1.1',
+    sourceUrl: 'https://github.com/google/fonts/tree/main/ofl/anonymouspro',
+    bytesApprox: 158100,
+    nfTwins: ['AnonymicePro NF', 'AnonymicePro Nerd Font', 'AnonymicePro Nerd Font Mono'],
+    themeSlugs: ['mac-os-x-aqua'],
   },
   {
     id: 'meslo-lg-s',
@@ -247,41 +289,17 @@ export const BUNDLED_FONTS: readonly BundledFontSpec[] = [
     themeSlugs: ['mac-os-x-pro'],
   },
   {
-    id: 'terminus-ttf',
-    family: 'Terminus (TTF)',
-    displayName: 'Terminus TTF',
-    aliases: ['Terminus (TTF)', 'Terminus', 'Terminus TTF'],
-    fileName: 'TerminusTTF.ttf',
-    postScriptName: 'TerminusTTF',
-    registryName: 'Terminus (TTF) (TrueType)',
-    license: 'SIL OFL 1.1',
-    sourceUrl: 'https://files.ax86.net/terminus-ttf/',
-    bytesApprox: 500668,
+    id: 'fixed-6x13',
+    family: 'Fixed 6x13',
+    displayName: 'Fixed 6x13',
+    aliases: ['Fixed 6x13', 'Fixed6x13'],
+    fileName: 'Fixed6x13-Regular.ttf',
+    postScriptName: 'Fixed6x13-Regular',
+    registryName: 'Fixed 6x13 (TrueType)',
+    license: 'Public Domain / CC0-1.0',
+    sourceUrl: 'https://github.com/jeebuscrossaint/misc-fixed-ttf/tree/89bdc83898eaac21d5c162c36348e7be78bb6903',
+    bytesApprox: 385988,
     nfTwins: [],
-    themeSlugs: ['linux-tty'],
-  },
-  {
-    id: 'gohufont-14',
-    family: 'GohuFont',
-    displayName: 'GohuFont 14',
-    aliases: ['GohuFont', 'GohuFont 14'],
-    fileName: 'gohufont-14.ttf',
-    postScriptName: 'GohuFont-14',
-    registryName: 'GohuFont (TrueType)',
-    license: 'WTFPL v2',
-    sourceUrl: 'https://github.com/koemaeda/gohufont-ttf',
-    bytesApprox: 31264,
-    nfTwins: [
-      'GohuFont 14 NF',
-      'GohuFont 14 Nerd Font',
-      'GohuFont 14 Nerd Font Mono',
-      'GohuFont14 NF',
-      'GohuFont14 Nerd Font',
-      'GohuFont14 Nerd Font Mono',
-      'GohuFont uni14 NF',
-      'GohuFont uni14 Nerd Font',
-      'GohuFont uni14 Nerd Font Mono',
-    ],
     themeSlugs: ['xterm'],
   },
   {
@@ -296,21 +314,7 @@ export const BUNDLED_FONTS: readonly BundledFontSpec[] = [
     sourceUrl: 'https://github.com/dejavu-fonts/dejavu-fonts/releases/tag/version_2_37',
     bytesApprox: 340712,
     nfTwins: ['DejaVuSansM NF', 'DejaVuSansM Nerd Font', 'DejaVuSansM Nerd Font Mono'],
-    themeSlugs: ['gnome-tango'],
-  },
-  {
-    id: 'ubuntu-mono',
-    family: 'Ubuntu Mono',
-    displayName: 'Ubuntu Mono',
-    aliases: ['Ubuntu Mono'],
-    fileName: 'UbuntuMono-R.ttf',
-    postScriptName: 'UbuntuMono-Regular',
-    registryName: 'Ubuntu Mono (TrueType)',
-    license: 'Ubuntu Font Licence 1.0',
-    sourceUrl: 'https://design.ubuntu.com/font',
-    bytesApprox: 205748,
-    nfTwins: ['UbuntuMono NF', 'UbuntuMono Nerd Font', 'UbuntuMono Nerd Font Mono'],
-    themeSlugs: ['ubuntu-human'],
+    themeSlugs: ['command-prompt', 'command-silver', 'windows-xp', 'gnome-tango', 'ubuntu-human'],
   },
 ] as const
 
@@ -325,6 +329,18 @@ const CASCADIA_TWINS = [
   'Cascadia Mono PL',
 ] as const
 
+const INCONSOLATA_TWINS = [
+  'Inconsolata NF',
+  'Inconsolata Nerd Font',
+  'Inconsolata Nerd Font Mono',
+] as const
+
+const ANONYMOUS_PRO_TWINS = [
+  'AnonymicePro NF',
+  'AnonymicePro Nerd Font',
+  'AnonymicePro Nerd Font Mono',
+] as const
+
 const PROFONT_TWINS = [
   'ProFont IIx NF',
   'ProFont IIx Nerd Font',
@@ -336,21 +352,7 @@ const PROFONT_TWINS = [
 
 const MESLO_TWINS = ['MesloLGS NF', 'MesloLGS Nerd Font', 'MesloLGS Nerd Font Mono'] as const
 
-const GOHU_TWINS = [
-  'GohuFont 14 NF',
-  'GohuFont 14 Nerd Font',
-  'GohuFont 14 Nerd Font Mono',
-  'GohuFont14 NF',
-  'GohuFont14 Nerd Font',
-  'GohuFont14 Nerd Font Mono',
-  'GohuFont uni14 NF',
-  'GohuFont uni14 Nerd Font',
-  'GohuFont uni14 Nerd Font Mono',
-] as const
-
 const DEJAVU_TWINS = ['DejaVuSansM NF', 'DejaVuSansM Nerd Font', 'DejaVuSansM Nerd Font Mono'] as const
-
-const UBUNTU_TWINS = ['UbuntuMono NF', 'UbuntuMono Nerd Font', 'UbuntuMono Nerd Font Mono'] as const
 
 const VGA_LOOSE_LOOKALIKES = [
   'BigBlueTerm NF',
@@ -389,16 +391,16 @@ export const THEME_FONT_TARGETS: Readonly<Record<string, ThemeFontRequirement>> 
   'ms-dos': {
     slug: 'ms-dos',
     os: 'windows',
-    bundledId: 'pxplus-ibm-vga8',
+    bundledId: 'pxplus-ibm-vga9',
     exactNfTwins: [],
-    looseLookalikes: VGA_LOOSE_LOOKALIKES,
+    looseLookalikes: ['PxPlus IBM VGA8', ...VGA_LOOSE_LOOKALIKES],
   },
   'qbasic': {
     slug: 'qbasic',
     os: 'windows',
-    bundledId: 'pxplus-ibm-vga8',
+    bundledId: 'pxplus-ibm-vga9',
     exactNfTwins: [],
-    looseLookalikes: VGA_LOOSE_LOOKALIKES,
+    looseLookalikes: ['PxPlus IBM VGA8', ...VGA_LOOSE_LOOKALIKES],
   },
   'phosphor-amber': {
     slug: 'phosphor-amber',
@@ -411,43 +413,49 @@ export const THEME_FONT_TARGETS: Readonly<Record<string, ThemeFontRequirement>> 
     slug: 'command-prompt',
     os: 'windows',
     nativeFaces: ['Lucida Console'],
-    bundledId: 'liberation-mono',
-    exactNfTwins: [],
+    bundledId: 'dejavu-sans-mono',
+    exactNfTwins: DEJAVU_TWINS,
+    looseLookalikes: ['Liberation Mono'],
   },
   'command-silver': {
     slug: 'command-silver',
     os: 'windows',
     nativeFaces: ['Lucida Console'],
-    bundledId: 'liberation-mono',
-    exactNfTwins: [],
+    bundledId: 'dejavu-sans-mono',
+    exactNfTwins: DEJAVU_TWINS,
+    looseLookalikes: ['Liberation Mono'],
   },
   'windows-xp': {
     slug: 'windows-xp',
     os: 'windows',
     nativeFaces: ['Lucida Console'],
-    bundledId: 'liberation-mono',
-    exactNfTwins: [],
+    bundledId: 'dejavu-sans-mono',
+    exactNfTwins: DEJAVU_TWINS,
+    looseLookalikes: ['Liberation Mono'],
   },
   'powershell': {
     slug: 'powershell',
     os: 'windows',
     nativeFaces: ['Consolas'],
-    bundledId: 'cascadia-mono',
-    exactNfTwins: CASCADIA_TWINS,
+    bundledId: 'inconsolata',
+    exactNfTwins: INCONSOLATA_TWINS,
+    looseLookalikes: ['Cascadia Mono', ...CASCADIA_TWINS],
   },
   'windows-vista': {
     slug: 'windows-vista',
     os: 'windows',
     nativeFaces: ['Consolas'],
-    bundledId: 'cascadia-mono',
-    exactNfTwins: CASCADIA_TWINS,
+    bundledId: 'inconsolata',
+    exactNfTwins: INCONSOLATA_TWINS,
+    looseLookalikes: ['Cascadia Mono', ...CASCADIA_TWINS],
   },
   'windows-7': {
     slug: 'windows-7',
     os: 'windows',
     nativeFaces: ['Consolas'],
-    bundledId: 'cascadia-mono',
-    exactNfTwins: CASCADIA_TWINS,
+    bundledId: 'inconsolata',
+    exactNfTwins: INCONSOLATA_TWINS,
+    looseLookalikes: ['Cascadia Mono', ...CASCADIA_TWINS],
   },
   'campbell': {
     slug: 'campbell',
@@ -461,7 +469,7 @@ export const THEME_FONT_TARGETS: Readonly<Record<string, ThemeFontRequirement>> 
     os: 'mac',
     bundledId: 'print-char-21',
     exactNfTwins: [],
-    looseLookalikes: ['PxPlus IBM VGA8', ...VGA_LOOSE_LOOKALIKES],
+    looseLookalikes: ['PxPlus IBM VGA8', 'PxPlus IBM VGA 9x16', ...VGA_LOOSE_LOOKALIKES],
   },
   'classic-mac-os': {
     slug: 'classic-mac-os',
@@ -483,9 +491,9 @@ export const THEME_FONT_TARGETS: Readonly<Record<string, ThemeFontRequirement>> 
     slug: 'mac-os-x-aqua',
     os: 'mac',
     nativeFaces: ['Monaco'],
-    bundledId: 'profont',
-    exactNfTwins: PROFONT_TWINS,
-    looseLookalikes: ['Menlo', 'Liberation Mono'],
+    bundledId: 'anonymous-pro',
+    exactNfTwins: ANONYMOUS_PRO_TWINS,
+    looseLookalikes: ['Menlo', 'Meslo LG S', 'DejaVu Sans Mono'],
   },
   'mac-os-x-pro': {
     slug: 'mac-os-x-pro',
@@ -498,16 +506,16 @@ export const THEME_FONT_TARGETS: Readonly<Record<string, ThemeFontRequirement>> 
   'linux-tty': {
     slug: 'linux-tty',
     os: 'linux',
-    bundledId: 'terminus-ttf',
+    bundledId: 'pxplus-ibm-vga8',
     exactNfTwins: [],
-    looseLookalikes: ['PxPlus IBM VGA8', ...VGA_LOOSE_LOOKALIKES],
+    looseLookalikes: ['Terminus (TTF)', 'Terminus', 'Terminus TTF', 'PxPlus IBM VGA 9x16', ...VGA_LOOSE_LOOKALIKES],
   },
   'xterm': {
     slug: 'xterm',
     os: 'linux',
-    bundledId: 'gohufont-14',
-    exactNfTwins: GOHU_TWINS,
-    looseLookalikes: ['DejaVu Sans Mono', 'Liberation Mono'],
+    bundledId: 'fixed-6x13',
+    exactNfTwins: [],
+    looseLookalikes: ['GohuFont', 'GohuFont 14', 'DejaVu Sans Mono', 'Liberation Mono'],
   },
   'cde': {
     slug: 'cde',
@@ -527,9 +535,9 @@ export const THEME_FONT_TARGETS: Readonly<Record<string, ThemeFontRequirement>> 
   'ubuntu-human': {
     slug: 'ubuntu-human',
     os: 'linux',
-    bundledId: 'ubuntu-mono',
-    exactNfTwins: UBUNTU_TWINS,
-    looseLookalikes: ['Ubuntu Sans Mono', 'DejaVu Sans Mono'],
+    bundledId: 'dejavu-sans-mono',
+    exactNfTwins: DEJAVU_TWINS,
+    looseLookalikes: ['Ubuntu Mono', 'Ubuntu Sans Mono', 'Liberation Mono'],
   },
 }
 
@@ -804,6 +812,8 @@ export async function detectFontInventory(
       '/usr/share/fonts/truetype/dejavu',
       '/usr/share/fonts/truetype/ubuntu',
       '/usr/share/fonts/truetype/terminus',
+      '/usr/share/fonts/truetype/inconsolata',
+      '/usr/share/fonts/truetype/anonymous-pro',
     ]
   }
 
@@ -853,6 +863,8 @@ export async function detectFontInventory(
         ['/usr/share/fonts/truetype/dejavu', ['DejaVuSansMono.ttf']],
         ['/usr/share/fonts/truetype/ubuntu', ['UbuntuMono-R.ttf', 'UbuntuMono-Regular.ttf', 'UbuntuSansMono-Regular.ttf', 'UbuntuSansMono[wght].ttf']],
         ['/usr/share/fonts/truetype/terminus', ['Terminus.ttf', 'TerminusTTF.ttf']],
+        ['/usr/share/fonts/truetype/inconsolata', ['Inconsolata-Regular.ttf', 'Inconsolata.otf']],
+        ['/usr/share/fonts/truetype/anonymous-pro', ['AnonymousPro-Regular.ttf']],
       ]
       const specificDirs = new Set(specificDirFiles.map(([d]) => d))
       const generalDirs = fallbackDirs.filter(d => !specificDirs.has(d))

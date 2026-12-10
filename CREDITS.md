@@ -37,22 +37,23 @@ Terminal palettes for all of these except Cyberdream and Moonlight are read from
 
 ## Bundled Retro OS Font Pack (`docs/fonts/`)
 
-Themmey bundles 12 period-accurate monospace TrueType fonts in `docs/fonts/` to power both offline user-level OS font installation and live `@font-face` rendering on the web showcase. All 12 files are unmodified upstream `.ttf` releases (except filename normalization for `TerminusTTF.ttf` from `TerminusTTF-4.49.3.ttf`). In particular, `PrintChar21.ttf` is distributed strictly **byte-for-byte unmodified** alongside its verbatim license notice in [`docs/fonts/PrintChar21.LICENSE.txt`](./docs/fonts/PrintChar21.LICENSE.txt).
+Themmey bundles 13 period-accurate monospace TrueType fonts in `docs/fonts/` to power both offline user-level OS font installation and live `@font-face` rendering on the web showcase. All 13 files are unmodified upstream `.ttf` releases. In particular, `PrintChar21.ttf` is distributed strictly **byte-for-byte unmodified** alongside its verbatim license notice in [`docs/fonts/PrintChar21.LICENSE.txt`](./docs/fonts/PrintChar21.LICENSE.txt).
 
 | File (`docs/fonts/`) | Font Family (SFNT Name ID 1) | PostScript (ID 6) | Size (bytes) | SHA-256 | Upstream Source | License |
 |---|---|---|---|---|---|---|
 | `FSEX302.ttf` | `Fixedsys Excelsior` | `FixedsysExcelsiorIIIb` | 580,724 | `842f8fbf80f57d867aeb1d2988140d3ea8b4718e5f687035b0a3b66756df3899` | https://github.com/kika/fixedsys/releases/tag/v3.09.10 | Public Domain / CC0-1.0 |
+| `PxPlus_IBM_VGA_9x16.ttf` | `PxPlus IBM VGA 9x16` | `PxPlus_IBM_VGA_9x16` | 71,144 | `632f4409b32af37e5bbd5adc683c0f4a53d4a7b4707943c9f52a1eb3bfab14e3` | https://int10h.org/oldschool-pc-fonts/ (`oldschool_pc_font_pack_v2.2_win.zip`) | CC BY-SA 4.0 |
 | `PxPlus_IBM_VGA8.ttf` | `PxPlus IBM VGA8` | `PxPlus_IBM_VGA8` | 70,956 | `4498eff500552b092bf08fc31633fbe5fe92d690c89cd12847ecffee1dc79307` | https://int10h.org/oldschool-pc-fonts/ (`oldschool_pc_font_pack_v1.01.zip`) | CC BY-SA 4.0 |
 | `PxPlus_IBM_MDA.ttf` | `PxPlus IBM MDA` | `PxPlus_IBM_MDA` | 71,896 | `a4cb67dc08ecae8984dc9fde089c36be9654b1a44f53ef795688c292f8f71787` | https://int10h.org/oldschool-pc-fonts/ (`oldschool_pc_font_pack_v2.2_win.zip`) | CC BY-SA 4.0 |
 | `LiberationMono-Regular.ttf` | `Liberation Mono` | `LiberationMono` | 319,508 | `f2b83c763e8afd21709333370bed4774337fae82267937e2b5aea7e2fbd922c1` | https://github.com/liberationfonts/liberation-fonts/releases/tag/2.1.5 | SIL OFL 1.1 |
+| `Inconsolata-Regular.ttf` | `Inconsolata` | `Inconsolata-Regular` | 105,284 | `ab56ea18c5c24d2b909261f0c63a14f9576dfabaf2e9ebd353062aa4149cefc7` | https://github.com/googlefonts/Inconsolata (`v3.100`) | SIL OFL 1.1 |
 | `CascadiaMono.ttf` | `Cascadia Mono` | `CascadiaMono-Regular` | 714,804 | `08026f617eea315caca59898784e999f6cdb2d0c34d2040deeb042bcdc359fa2` | https://github.com/microsoft/cascadia-code/releases/tag/v2407.24 | SIL OFL 1.1 |
 | `PrintChar21.ttf` | `Print Char 21` | `PrintChar21` | 501,992 | `c199b39eeae2a817c4f44bd1bdbcbead974e87dc4c7401193db831be2f2470e1` | https://www.kreativekorp.com/software/fonts/apple2/ (`pr.zip`) | Kreative Software Relay Fonts Free Use License v1.2f |
 | `ProFontWindows.ttf` | `ProFontWindows` | `ProFontWindows` | 56,376 | `41e6896ec873f3ecacee8482c01bf7f8a365860588a7d855a65c748458a5f21d` | https://tobiasjung.name/profont/ (`ProFontWinTweaked.zip`) | MIT License |
+| `AnonymousPro-Regular.ttf` | `Anonymous Pro` | `AnonymousPro-Regular` | 158,100 | `46d8b9a5f4b38fc9d30f3cdd676d4c6f78a9bef949bb1a8304216cc731eb87f8` | https://github.com/google/fonts/tree/main/ofl/anonymouspro (`v1.003`) | SIL OFL 1.1 |
 | `MesloLGS-Regular.ttf` | `Meslo LG S` | `MesloLGS-Regular` | 636,152 | `9f142c57ab4fd32f0af16b750e42fe3421013ac83d384439aff9eed0f89b884a` | https://github.com/andreberg/Meslo-Font (`v1.2.1`) | Apache License 2.0 |
-| `TerminusTTF.ttf` | `Terminus (TTF)` | `TerminusTTF` | 500,668 | `f668ad7884635e112bcfa2ced6ccb9550128f643bf539cb049bd90bd8afbf4b3` | https://files.ax86.net/terminus-ttf/ (`4.49.3`) | SIL OFL 1.1 |
-| `gohufont-14.ttf` | `GohuFont` | `GohuFont-14` | 31,264 | `57f08a671de5bf90ceafcd8f8a7d76fdc23b513e6de1537e8a589f47ddee4568` | https://github.com/koemaeda/gohufont-ttf / https://font.gohu.org/ | WTFPL v2 |
+| `Fixed6x13-Regular.ttf` | `Fixed 6x13` | `Fixed6x13-Regular` | 385,988 | `aeaaddb8b058e2fad0dff134aaa724c4068bfad116036aaaad4f91a7753eec66` | https://github.com/jeebuscrossaint/misc-fixed-ttf/blob/89bdc83898eaac21d5c162c36348e7be78bb6903/ttf/Fixed6x13-Regular.ttf (from Markus Kuhn's X11 `ucs-fonts`) | Public Domain / CC0-1.0 |
 | `DejaVuSansMono.ttf` | `DejaVu Sans Mono` | `DejaVuSansMono` | 340,712 | `b4a6c3e4faab8773f4ff761d56451646409f29abedd68f05d38c2df667d3c582` | https://github.com/dejavu-fonts/dejavu-fonts/releases/tag/version_2_37 | Bitstream Vera / Arev / Public Domain |
-| `UbuntuMono-R.ttf` | `Ubuntu Mono` | `UbuntuMono-Regular` | 205,748 | `b35dd9d2131d5d83a9b87fe9ad22c6288fa3d17688d43302c14da29812417d63` | https://design.ubuntu.com/font (`ubuntu-font-family-0.83.zip`) | Ubuntu Font Licence 1.0 |
 
 ### Font Attributions & Full License Notices
 
@@ -60,7 +61,7 @@ Themmey bundles 12 period-accurate monospace TrueType fonts in `docs/fonts/` to 
 - **Author & Maintainer**: Originally authored by Darien Gavin Valentine (`@bathos`, fixedsysexcelsior.com); ligature release v3.09.10 maintained by Kirill Pertsev at https://github.com/kika/fixedsys.
 - **License**: Public Domain / Creative Commons Zero Dedication (CC0-1.0): *"The creator(s) of this content have released it to the public domain. For jurisdictions where this is not permitted, it is released under the terms of the Creative Commons Zero Dedication."*
 
-#### 2. The Ultimate Oldschool PC Font Pack (`PxPlus_IBM_VGA8.ttf`, `PxPlus_IBM_MDA.ttf`)
+#### 2. The Ultimate Oldschool PC Font Pack (`PxPlus_IBM_VGA_9x16.ttf`, `PxPlus_IBM_VGA8.ttf`, `PxPlus_IBM_MDA.ttf`)
 - **Author**: VileR (`int10h.org`), *The Ultimate Oldschool PC Font Pack* (v1.01 and v2.2, `(c) 2015-2020 VileR`).
 - **Source**: https://int10h.org/oldschool-pc-fonts/
 - **License**: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0) — https://creativecommons.org/licenses/by-sa/4.0/
@@ -129,46 +130,223 @@ THE SOFTWARE.
 ```text
 Copyright 2009, 2010, 2013 André Berg
 
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
+                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
 
-http://www.apache.org/licenses/LICENSE-2.0
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim) alleging that the Work or a Contribution
+      incorporated within the Work constitutes direct or contributory
+      patent infringement, then any patent licenses granted to You under
+      this License for that Work shall terminate as of the date such
+      litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices appear. The contents of the
+          NOTICE file are for informational purposes only and do not
+          modify the License. You may add Your own attribution notices
+          within Derivative Works that You distribute, alongside or as an
+          additional element to the Derivative Works, provided that such
+          additional attribution notices cannot be construed as modifying
+          the License.
+
+      You may add Your own copyright notice to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided that Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including without limitation any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercising permissions granted by this
+      License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for any damages, including any direct, indirect,
+      special, incidental, or consequential damages of any character arising
+      as a result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Liability. While redistributing the Work or
+      Derivative Works thereof, You may choose to accept in support of,
+      and/or offer warranty, indemnity, or liability obligations and/or
+      rights consistent with this License. However, in accepting such
+      obligations, You may act only on Your own behalf and on Your own
+      responsibility, and not on behalf of any other Contributor, and only
+      if You agree to indemnify, defend, and hold each Contributor
+      harmless for any liability incurred by, or claims asserted against,
+      such Contributor by reason of your accepting any such warranty
+      or liability.
+
+   END OF TERMS AND CONDITIONS
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "[]"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright [yyyy] [name of copyright owner]
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
 ```
 
-#### 6. GohuFont 14 (`gohufont-14.ttf`)
-- **Authors**: Hugo Chargois (https://font.gohu.org/, https://github.com/hchargois/gohufont); TrueType conversion by Guilherme Maeda (https://github.com/koemaeda/gohufont-ttf).
-- **License**: WTFPL Version 2:
+#### 6. Fixed 6x13 (`Fixed6x13-Regular.ttf`)
+- **Authors**: Original X11 `misc-fixed` 6×13 bitmap font (MIT/DEC) with Unicode extensions by Markus Kuhn (`ucs-fonts`, https://www.cl.cam.ac.uk/~mgk25/ucs-fonts.html); pixel-exact TrueType outline conversion from https://github.com/jeebuscrossaint/misc-fixed-ttf/tree/89bdc83898eaac21d5c162c36348e7be78bb6903.
+- **License**: Public Domain / Creative Commons Zero Dedication (CC0-1.0): *"Public domain font. Share and enjoy. The converted fonts in ttf/ and the scripts in this repository are released into the public domain as well. Where that is not possible, they are licensed under CC0 1.0 Universal."*
 
-```text
-            DO WHAT THE FUCK YOU WANT TO PUBLIC LICENSE
-                    Version 2, December 2004
-
- Copyright (C) 2004 Sam Hocevar
-  14 rue de Plaisance, 75014 Paris, France
- Everyone is permitted to copy and distribute verbatim or modified
- copies of this license document, and changing it is allowed as long
- as the name is changed.
-
-            DO WHAT THE FUCK YOU WANT TO PUBLIC LICENSE
-   TERMS AND CONDITIONS FOR COPYING, DISTRIBUTION AND MODIFICATION
-
-  0. You just DO WHAT THE FUCK YOU WANT TO.
-```
-
-#### 7. SIL Open Font License 1.1 Fonts (`LiberationMono-Regular.ttf`, `CascadiaMono.ttf`, `TerminusTTF.ttf`)
+#### 7. SIL Open Font License 1.1 Fonts (`LiberationMono-Regular.ttf`, `Inconsolata-Regular.ttf`, `CascadiaMono.ttf`, `AnonymousPro-Regular.ttf`)
 - **Liberation Mono** (`LiberationMono-Regular.ttf`, v2.1.5):
   `Digitized data copyright (c) 2010 Google Corporation with Reserved Font Arimo, Tinos and Cousine. Copyright (c) 2012 Red Hat, Inc. with Reserved Font Name Liberation.`
+- **Inconsolata** (`Inconsolata-Regular.ttf`, v3.100):
+  `Copyright 2006 The Inconsolata Project Authors (https://github.com/cyrealtype/Inconsolata)`
 - **Cascadia Mono** (`CascadiaMono.ttf`, v2407.24):
   `Copyright (c) 2019 - Present, Microsoft Corporation, with Reserved Font Name Cascadia Code.`
-- **Terminus (TTF)** (`TerminusTTF.ttf`, v4.49.3):
-  `Copyright (c) 2010 Dimitar Toshkov Zhekov, with Reserved Font Name "Terminus Font". Copyright (c) 2011-2023 Tilman Blumenbach, with Reserved Font Name "Terminus (TTF)".`
+- **Anonymous Pro** (`AnonymousPro-Regular.ttf`, v1.003):
+  `Copyright (c) 2009, Mark Simonson (http://www.ms-studio.com, mark@marksimonson.com), with Reserved Font Name Anonymous Pro.`
 
 ```text
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
@@ -358,106 +536,4 @@ be used in advertising or otherwise to promote the sale, use or other
 dealings in this Font Software without prior written authorization
 from Tavmjong Bah. For further information, contact: tavmjong @ free
 . fr.
-```
-
-#### 9. Ubuntu Mono (`UbuntuMono-R.ttf`, v0.83)
-- **Author**: Canonical Ltd. (`Copyright 2010, 2011 Canonical Ltd.`), https://design.ubuntu.com/font.
-- **License**: Ubuntu Font Licence Version 1.0 (https://launchpad.net/ubuntu-font-licence):
-
-```text
--------------------------------
-UBUNTU FONT LICENCE Version 1.0
--------------------------------
-
-PREAMBLE
-This licence allows the licensed fonts to be used, studied, modified and
-redistributed freely. The fonts, including any derivative works, can be
-bundled, embedded, and redistributed provided the terms of this licence
-are met. The fonts and derivatives, however, cannot be released under
-any other licence. The requirement for fonts to remain under this
-licence does not require any document created using the fonts or their
-derivatives to be published under this licence, as long as the primary
-purpose of the document is not to be a vehicle for the distribution of
-the fonts.
-
-DEFINITIONS
-"Font Software" refers to the set of files released by the Copyright
-Holder(s) under this licence and clearly marked as such. This may
-include source files, build scripts and documentation.
-
-"Original Version" refers to the collection of Font Software components
-as received under this licence.
-
-"Modified Version" refers to any derivative made by adding to, deleting,
-or substituting -- in part or in whole -- any of the components of the
-Original Version, by changing formats or by porting the Font Software to
-a new environment.
-
-"Copyright Holder(s)" refers to all individuals and companies who have a
-copyright ownership of the Font Software.
-
-"Substantially Changed" refers to Modified Versions which can be easily
-identified as dissimilar to the Font Software by users of the Font
-Software comparing the Original Version with the Modified Version.
-
-To "Propagate" a work means to do anything with it that, without
-permission, would make you directly or secondarily liable for
-infringement under applicable copyright law, except executing it on a
-computer or modifying a private copy. Propagation includes copying,
-distribution (with or without modification and with or without charging
-a redistribution fee), making available to the public, and in some
-countries other activities as well.
-
-PERMISSION & CONDITIONS
-This licence does not grant any rights under trademark law and all such
-rights are reserved.
-
-Permission is hereby granted, free of charge, to any person obtaining a
-copy of the Font Software, to propagate the Font Software, subject to
-the below conditions:
-
-1) Each copy of the Font Software must contain the above copyright
-notice and this licence. These can be included either as stand-alone
-text files, human-readable headers or in the appropriate machine-
-readable metadata fields within text or binary files as long as those
-fields can be easily viewed by the user.
-
-2) The font name complies with the following:
-(a) The Original Version must retain its name, unmodified.
-(b) Modified Versions which are Substantially Changed must be renamed to
-avoid use of the name of the Original Version or similar names entirely.
-(c) Modified Versions which are not Substantially Changed must be
-renamed to both (i) retain the name of the Original Version and (ii) add
-additional naming elements to distinguish the Modified Version from the
-Original Version. The name of such Modified Versions must be the name of
-the Original Version, with "derivative X" where X represents the name of
-the new work, appended to that name.
-
-3) The name(s) of the Copyright Holder(s) and any contributor to the
-Font Software shall not be used to promote, endorse or advertise any
-Modified Version, except (i) as required by this licence, (ii) to
-acknowledge the contribution(s) of the Copyright Holder(s) or (iii) with
-their explicit written permission.
-
-4) The Font Software, modified or unmodified, in part or in whole, must
-be distributed entirely under this licence, and must not be distributed
-under any other licence. The requirement for fonts to remain under this
-licence does not affect any document created using the fonts or their
-derivatives, except any version of the Font Software extracted from a document
-created using the Font Software may only be distributed under this
-licence.
-
-TERMINATION
-This licence becomes null and void if any of the above conditions are not met.
-
-DISCLAIMER
-THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
-OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
-COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
-INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
-DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
-FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM OTHER
-DEALINGS IN THE FONT SOFTWARE.
 ```

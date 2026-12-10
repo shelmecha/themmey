@@ -62,17 +62,18 @@ const FONTS_DIR = join(ROOT, 'docs', 'fonts')
 
 const BUNDLED_FONT_FILES = [
   'FSEX302.ttf',
+  'PxPlus_IBM_VGA_9x16.ttf',
   'PxPlus_IBM_VGA8.ttf',
   'PxPlus_IBM_MDA.ttf',
   'LiberationMono-Regular.ttf',
+  'Inconsolata-Regular.ttf',
   'CascadiaMono.ttf',
   'PrintChar21.ttf',
   'ProFontWindows.ttf',
+  'AnonymousPro-Regular.ttf',
   'MesloLGS-Regular.ttf',
-  'TerminusTTF.ttf',
-  'gohufont-14.ttf',
+  'Fixed6x13-Regular.ttf',
   'DejaVuSansMono.ttf',
-  'UbuntuMono-R.ttf',
 ]
 
 function verifySfnt(buf, fileName) {
@@ -118,7 +119,7 @@ function verifySfnt(buf, fileName) {
   assert.equal(wholeSum, 0xB1B0AFBA, `${fileName} whole-file SFNT checksum adjustment invalid`)
 }
 
-test('docs/fonts/ holds all 12 valid TTFs + PrintChar21.LICENSE.txt within 1-5 MB and zero duplicates in git', () => {
+test('docs/fonts/ holds all 13 valid TTFs + PrintChar21.LICENSE.txt within 1-5 MB and zero duplicates in git', () => {
   const entries = readdirSync(FONTS_DIR)
   const ttfEntries = entries.filter((f) => f.toLowerCase().endsWith('.ttf')).sort()
   assert.deepEqual(ttfEntries, [...BUNDLED_FONT_FILES].sort())
@@ -174,7 +175,7 @@ test('CREDITS.md, PrintChar21.LICENSE.txt, and docs/index.html document all bund
   assert.match(html, /href="\.\/fonts\/PrintChar21\.LICENSE\.txt"/)
 })
 
-test('docs/styles.css defines all 12 @font-face rules and era-specific OS stacks, and docs/app.js defaults retro fonts ON', () => {
+test('docs/styles.css defines all 13 @font-face rules and era-specific OS stacks, and docs/app.js defaults retro fonts ON', () => {
   const css = readFileSync(join(ROOT, 'docs', 'styles.css'), 'utf8')
   for (const file of BUNDLED_FONT_FILES) {
     const escaped = file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -185,14 +186,17 @@ test('docs/styles.css defines all 12 @font-face rules and era-specific OS stacks
     )
   }
 
+  assert.match(css, /\[data-win-slug="ms-dos"\]\s*\.term-body[^{]*\{[^}]*font-family:\s*"PxPlus IBM VGA 9x16"/)
   assert.match(css, /\[data-os-slug="apple-ii"\]\s*\.term-body\s*\{[^}]*font-family:\s*"Print Char 21"/)
-  assert.match(css, /\[data-os-slug="xterm"\]\s*\.term-body[^{]*\{[^}]*font-family:\s*"GohuFont 14"/)
+  assert.match(css, /\[data-os-slug="linux-tty"\]\s*\.term-body[^{]*\{[^}]*font-family:\s*"PxPlus IBM VGA8"/)
+  assert.match(css, /\[data-os-slug="xterm"\]\s*\.term-body[^{]*\{[^}]*font-family:\s*"Fixed 6x13"/)
   assert.match(css, /\[data-os-slug="cde"\]\s*\.term-body[^{]*\{[^}]*font-family:\s*"Lucida Sans Typewriter",\s*"Liberation Mono"/)
   assert.match(css, /\[data-os-slug="classic-mac-os"\]\s*\.term-body[^}]*\{[^}]*font-family:\s*Monaco,\s*"ProFont"/)
-  assert.match(css, /\[data-os-slug="mac-os-x-aqua"\]\s*\.term-body[^}]*\{[^}]*font-family:\s*Monaco,\s*"ProFont"/)
+  assert.match(css, /\[data-os-slug="mac-os-x-aqua"\]\s*\.term-body[^}]*\{[^}]*font-family:\s*Monaco,\s*"Anonymous Pro"/)
   assert.match(css, /\[data-os-slug="mac-os-x-pro"\]\s*\.term-body[^}]*\{[^}]*font-family:\s*Menlo,\s*"Meslo LG S"/)
-  assert.match(css, /\[data-win-slug="command-prompt"\]\s*\.term-body[^}]*\{[^}]*font-family:\s*"Lucida Console",\s*"Liberation Mono"/)
-  assert.match(css, /\[data-win-slug="powershell"\]\s*\.term-body[^}]*\{[^}]*font-family:\s*Consolas,\s*"Cascadia Mono"/)
+  assert.match(css, /\[data-win-slug="command-prompt"\]\s*\.term-body[^}]*\{[^}]*font-family:\s*"Lucida Console",\s*"DejaVu Sans Mono"/)
+  assert.match(css, /\[data-win-slug="powershell"\]\s*\.term-body[^}]*\{[^}]*font-family:\s*Consolas,\s*"Inconsolata"/)
+  assert.match(css, /\[data-os-slug="ubuntu-human"\]\s*\.term-body[^{]*\{[^}]*font-family:\s*"DejaVu Sans Mono"/)
   assert.match(css, /\[data-win-slug="phosphor-amber"\]\s*\.term-body\s*\{[^}]*font-family:[^;]*?"PxPlus IBM MDA"[^;]*?"VT323"/)
 
   const appJs = readFileSync(join(ROOT, 'docs', 'app.js'), 'utf8')

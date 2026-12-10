@@ -1022,21 +1022,21 @@ test('Windows themes configure WT window chrome/cursor and optional non-clobberi
   const qbasic = winThemes.find(t => t.slug === 'qbasic')!
   const amber = winThemes.find(t => t.slug === 'phosphor-amber')!
 
-  expect(retroFontOf(campbell)).toEqual({ face: 'Cascadia Mono', antialiasingMode: 'cleartype' })
+  expect(retroFontOf(campbell)).toEqual({ face: 'Cascadia Mono', antialiasingMode: 'grayscale' })
   expect(retroFontOf(campbell, { platform: 'windows', hasSystemCascadia: false })).toEqual({
     face: 'Consolas',
     wtFace: 'Cascadia Mono',
-    antialiasingMode: 'cleartype',
+    antialiasingMode: 'grayscale',
   })
   expect(retroFontOf(campbell, { platform: 'windows', hasSystemCascadia: false, installed: new Set(['Cascadia Mono PL']) })).toEqual({
     face: 'Cascadia Mono PL',
     wtFace: 'Cascadia Mono',
-    antialiasingMode: 'cleartype',
+    antialiasingMode: 'grayscale',
   })
   expect(retroFontOf(campbell, { platform: 'windows', installed: new Set(['Cascadia Mono PL']) })).toEqual({
     face: 'Cascadia Mono PL',
     wtFace: 'Cascadia Mono',
-    antialiasingMode: 'cleartype',
+    antialiasingMode: 'grayscale',
   })
   expect(retroFontProbesFor('campbell', 'windows')).toEqual(['Cascadia Mono', 'Cascadia Mono PL'])
   expect(retroFontOf(powershell)).toEqual({ face: 'Consolas', antialiasingMode: 'cleartype' })
@@ -1070,8 +1070,8 @@ test('Windows themes configure WT window chrome/cursor and optional non-clobberi
   })
 
   // macOS & Linux platform counterparts and installed probes.
-  expect(retroFontOf(campbell, { platform: 'macos' })).toEqual({ face: 'Menlo', antialiasingMode: 'cleartype' })
-  expect(retroFontOf(campbell, { platform: 'linux' })).toEqual({ face: 'DejaVu Sans Mono', antialiasingMode: 'cleartype' })
+  expect(retroFontOf(campbell, { platform: 'macos' })).toEqual({ face: 'Menlo', antialiasingMode: 'grayscale' })
+  expect(retroFontOf(campbell, { platform: 'linux' })).toEqual({ face: 'DejaVu Sans Mono', antialiasingMode: 'grayscale' })
   expect(retroFontOf(powershell, { platform: 'macos' })).toEqual({ face: 'Menlo', antialiasingMode: 'cleartype' })
   expect(retroFontOf(powershell, { platform: 'linux' })).toEqual({ face: 'DejaVu Sans Mono', antialiasingMode: 'cleartype' })
   expect(retroFontOf(win31, { platform: 'macos' })).toEqual({ face: 'Courier New', antialiasingMode: 'aliased' })
@@ -1085,7 +1085,7 @@ test('Windows themes configure WT window chrome/cursor and optional non-clobberi
   expect(retroFontProbesFor('ms-dos', 'windows')).toContain('BigBlueTermPlus Nerd Font Mono')
   expect(retroFontProbesFor('phosphor-amber', 'windows')).toContain('3270 Nerd Font Mono')
   expect(retroFontProbesFor('powershell', 'windows')).toEqual([])
-  expect(retroFontProbesFor('powershell', 'linux')).toEqual(['Consolas'])
+  expect(retroFontProbesFor('powershell', 'linux')).toEqual(['Consolas', 'Inconsolata'])
   expect(retroCursorOf(msdos)).toBe('filledBox')
   expect(retroCursorOf(cmdPrompt)).toBe('vintage')
   expect(toWtWindowTheme(cmdPrompt).window.useMica).toBe(false)
@@ -1114,7 +1114,7 @@ test('Windows themes configure WT window chrome/cursor and optional non-clobberi
     cellHeight: '1.05',
     cellWidth: '1.0ch',
   })
-  expect(wtWithFontJson.profiles.list[0].intenseTextStyle).toBe('none')
+  expect(wtWithFontJson.profiles.list[0].intenseTextStyle).toBe('bright')
   expect(wtWithFontJson.profiles.list[0].antialiasingMode).toBe('aliased')
 
   // User manually switches font in WT to 'Cascadia Mono' -> restoring does not overwrite it, and releases spacing/weights!
@@ -1314,36 +1314,36 @@ test('Herdr & WT era metrics, spacing sync, WT point-size recovery, and render.j
   // retroMetricsOf across all 8 Windows themes + VileR v2.2 pixel faces
   expect(retroMetricsOf({ face: 'BigBlueTermPlus Nerd Font Mono', antialiasingMode: 'aliased' }, { themeSlug: 'qbasic', wtPointSize: 10 })).toEqual({
     fixedSize: true, herdrFontSize: 12, wtFontSize: 9, fontWeight: 400, herdrBoldWeight: 400, wtFontWeight: 'normal',
-    herdrLineHeight: 1, herdrCellWidth: 1, wtCellHeight: '1.0', wtCellWidth: '1.0ch', wtIntenseTextStyle: 'none',
+    herdrLineHeight: 1, herdrCellWidth: 1, wtCellHeight: '1.0', wtCellWidth: '1.0ch', wtIntenseTextStyle: 'bright',
   })
   expect(retroMetricsOf({ face: 'PxPlus IBM VGA 8x16', antialiasingMode: 'aliased' }, { themeSlug: 'ms-dos', wtPointSize: 10 })).toEqual({
     fixedSize: true, herdrFontSize: 16, wtFontSize: 12, fontWeight: 400, herdrBoldWeight: 400, wtFontWeight: 'normal',
-    herdrLineHeight: 1, herdrCellWidth: 1, wtCellHeight: '1.0', wtCellWidth: '1.0ch', wtIntenseTextStyle: 'none',
+    herdrLineHeight: 1, herdrCellWidth: 1, wtCellHeight: '1.0', wtCellWidth: '1.0ch', wtIntenseTextStyle: 'bright',
   })
   expect(retroMetricsOf({ face: 'Ac437 IBM MDA', antialiasingMode: 'aliased' }, { themeSlug: 'phosphor-amber', wtPointSize: 10 }).wtFontSize).toBe(10.5)
   expect(retroMetricsOf({ face: '3270 Nerd Font Mono', antialiasingMode: 'grayscale' }, { themeSlug: 'phosphor-amber', wtPointSize: 10 })).toEqual({
     fixedSize: true, herdrFontSize: 16, wtFontSize: 12, fontWeight: 400, herdrBoldWeight: 400, wtFontWeight: 'normal',
-    herdrLineHeight: 1, herdrCellWidth: 1, wtCellHeight: '1.09', wtCellWidth: '1.0ch', wtIntenseTextStyle: 'none',
+    herdrLineHeight: 1, herdrCellWidth: 1, wtCellHeight: '1.09', wtCellWidth: '1.0ch', wtIntenseTextStyle: 'bright',
   })
   expect(retroMetricsOf({ face: 'Courier New', antialiasingMode: 'aliased' }, { themeSlug: 'windows-3-1', wtPointSize: 10 })).toEqual({
     fixedSize: false, herdrFontSize: 13.3333, fontWeight: 400, herdrBoldWeight: 400, wtFontWeight: 'normal',
-    herdrLineHeight: 1, herdrCellWidth: 1, wtCellHeight: '1.13', wtCellWidth: '1.0ch', wtIntenseTextStyle: 'none',
+    herdrLineHeight: 1, herdrCellWidth: 1, wtCellHeight: '1.13', wtCellWidth: '1.0ch', wtIntenseTextStyle: 'bright',
   })
   expect(retroMetricsOf({ face: 'Fixedsys Excelsior 3.01', antialiasingMode: 'aliased' }, { themeSlug: 'windows-3-1', wtPointSize: 10 })).toEqual({
     fixedSize: true, herdrFontSize: 16, wtFontSize: 12, fontWeight: 400, herdrBoldWeight: 400, wtFontWeight: 'normal',
-    herdrLineHeight: 1, herdrCellWidth: 1, wtCellHeight: '1.0', wtCellWidth: '1.0ch', wtIntenseTextStyle: 'none',
+    herdrLineHeight: 1, herdrCellWidth: 1, wtCellHeight: '1.0', wtCellWidth: '1.0ch', wtIntenseTextStyle: 'bright',
   })
   expect(retroMetricsOf({ face: 'Lucida Console', antialiasingMode: 'aliased' }, { themeSlug: 'command-prompt', wtPointSize: 10 })).toEqual({
     fixedSize: false, herdrFontSize: 13.3333, fontWeight: 400, herdrBoldWeight: 400, wtFontWeight: 'normal',
-    herdrLineHeight: 1.05, herdrCellWidth: 1, wtCellHeight: '1.05', wtCellWidth: '1.0ch', wtIntenseTextStyle: 'none',
+    herdrLineHeight: 1.05, herdrCellWidth: 1, wtCellHeight: '1.05', wtCellWidth: '1.0ch', wtIntenseTextStyle: 'bright',
   })
   expect(retroMetricsOf({ face: 'Lucida Console', antialiasingMode: 'aliased' }, { themeSlug: 'command-silver', wtPointSize: 10 }).wtCellHeight).toBe('1.05')
   expect(retroMetricsOf({ face: 'Consolas', antialiasingMode: 'cleartype' }, { themeSlug: 'powershell', wtPointSize: 10 })).toEqual({
     fixedSize: false, herdrFontSize: 13.3333, fontWeight: 400, herdrBoldWeight: 400, wtFontWeight: 'normal',
-    herdrLineHeight: 1, herdrCellWidth: 1, wtCellHeight: '1.17', wtCellWidth: '1.0ch', wtIntenseTextStyle: 'none',
+    herdrLineHeight: 1, herdrCellWidth: 1, wtCellHeight: '1.17', wtCellWidth: '1.0ch', wtIntenseTextStyle: 'bright',
   })
-  expect(retroMetricsOf({ face: 'Cascadia Mono', antialiasingMode: 'cleartype' }, { themeSlug: 'campbell', wtPointSize: 10 })).toEqual({
-    fixedSize: false, herdrFontSize: 13.3333, fontWeight: 400, herdrBoldWeight: 600, wtFontWeight: 'normal',
+  expect(retroMetricsOf({ face: 'Cascadia Mono', antialiasingMode: 'grayscale' }, { themeSlug: 'campbell', wtPointSize: 10 })).toEqual({
+    fixedSize: false, herdrFontSize: 13.3333, fontWeight: 400, herdrBoldWeight: 400, wtFontWeight: 'normal',
     herdrLineHeight: 1.03, herdrCellWidth: 1, wtCellHeight: '1.2', wtCellWidth: '1.0ch',
   })
 
@@ -1430,7 +1430,7 @@ test('Herdr & WT era metrics, spacing sync, WT point-size recovery, and render.j
     terminal_line_height: 1,
     terminal_cell_width: 1,
   })
-  const campbellApplied = updateHerdrFonts(psApplied.text, { face: 'Cascadia Mono', antialiasingMode: 'cleartype' }, psApplied.state, {
+  const campbellApplied = updateHerdrFonts(psApplied.text, { face: 'Cascadia Mono', antialiasingMode: 'grayscale' }, psApplied.state, {
     wtPointSize: 10,
     themeSlug: 'campbell',
   })
@@ -1438,7 +1438,7 @@ test('Herdr & WT era metrics, spacing sync, WT point-size recovery, and render.j
     font: 'Cascadia Mono',
     font_size: 13.3333,
     font_weight: 400,
-    font_weight_bold: 600,
+    font_weight_bold: 400,
     terminal_line_height: 1.03,
     terminal_cell_width: 1,
   })
@@ -1503,7 +1503,7 @@ test('Herdr & WT era metrics, spacing sync, WT point-size recovery, and render.j
   })
   expect(JSON.parse(w1.text).profiles.list[0]).toMatchObject({
     font: { face: 'BigBlueTermPlus Nerd Font Mono', size: 9, weight: 'normal', cellHeight: '1.0', cellWidth: '1.0ch' },
-    intenseTextStyle: 'none',
+    intenseTextStyle: 'bright',
     antialiasingMode: 'aliased',
   })
   const w2 = updateWtSettingsWithState(w1.text, toWtScheme(tCmdPrompt), '{11111111-1111-1111-1111-111111111111}', {
@@ -1551,7 +1551,7 @@ test('Herdr & WT era metrics, spacing sync, WT point-size recovery, and render.j
   })
   expect(JSON.parse(wRestored.text).profiles.list[0].font).toEqual({ face: 'JetBrains Mono', size: 10, weight: 'medium', cellHeight: '1.45' })
 
-  // Manual font.size = 17 and intenseTextStyle = "bright" edited on QBasic survive hops through Command Prompt & Campbell and stay protected back on QBasic!
+  // Manual font.size = 17 and intenseTextStyle = "bold" edited on QBasic survive hops through Command Prompt & Campbell and stay protected back on QBasic!
   const qInit = JSON.stringify({
     theme: 'dark',
     profiles: { list: [{ guid: '{11111111-1111-1111-1111-111111111111}', font: { face: 'JetBrains Mono', size: 10 } }] },
@@ -1563,7 +1563,7 @@ test('Herdr & WT era metrics, spacing sync, WT point-size recovery, and render.j
   })
   const q1Json = JSON.parse(q1.text)
   q1Json.profiles.list[0].font.size = 17
-  q1Json.profiles.list[0].intenseTextStyle = 'bright'
+  q1Json.profiles.list[0].intenseTextStyle = 'bold'
   const qToCmd = updateWtSettingsWithState(JSON.stringify(q1Json), toWtScheme(tCmdPrompt), '{11111111-1111-1111-1111-111111111111}', {
     theme: tCmdPrompt,
     windowsFont: true,
@@ -1582,7 +1582,7 @@ test('Herdr & WT era metrics, spacing sync, WT point-size recovery, and render.j
   })
   const qBackJson = JSON.parse(qBack.text)
   expect(qBackJson.profiles.list[0].font.size).toBe(17)
-  expect(qBackJson.profiles.list[0].intenseTextStyle).toBe('bright')
+  expect(qBackJson.profiles.list[0].intenseTextStyle).toBe('bold')
   const qExit = updateWtSettingsWithState(qBack.text, toWtScheme(fallback), '{11111111-1111-1111-1111-111111111111}', {
     theme: fallback,
     windowsFont: false,
@@ -1590,7 +1590,7 @@ test('Herdr & WT era metrics, spacing sync, WT point-size recovery, and render.j
   })
   expect(qExit.state).toEqual({})
   expect(JSON.parse(qExit.text).profiles.list[0].font.size).toBe(17)
-  expect(JSON.parse(qExit.text).profiles.list[0].intenseTextStyle).toBe('bright')
+  expect(JSON.parse(qExit.text).profiles.list[0].intenseTextStyle).toBe('bold')
 
   // Original "font": {} and explicit null fields round-trip identically on restore
   for (const initFont of [{}, { cellHeight: null, weight: null }]) {
@@ -1818,7 +1818,7 @@ test('all 23 OS themes resolve era fonts, cursor specs, bold weights, WT window 
   const fontExpectations: Array<[string, string, string, string, string]> = [
     ['windows-95', 'Lucida Console', 'Monaco', 'DejaVu Sans Mono', 'aliased'],
     ['windows-98', 'Lucida Console', 'Monaco', 'DejaVu Sans Mono', 'aliased'],
-    ['windows-xp', 'Lucida Console', 'Monaco', 'DejaVu Sans Mono', 'cleartype'],
+    ['windows-xp', 'Lucida Console', 'Monaco', 'DejaVu Sans Mono', 'aliased'],
     ['windows-vista', 'Consolas', 'Menlo', 'DejaVu Sans Mono', 'cleartype'],
     ['windows-7', 'Consolas', 'Menlo', 'DejaVu Sans Mono', 'cleartype'],
     ['apple-ii', 'Lucida Console', 'Monaco', 'DejaVu Sans Mono', 'aliased'],
@@ -1843,14 +1843,20 @@ test('all 23 OS themes resolve era fonts, cursor specs, bold weights, WT window 
   expect(toOrcaRequest(fallback)).not.toHaveProperty('tokens')
 
   // Installed optional probes override fallbacks cleanly.
+  expect(retroFontOf(bySlug('linux-tty'), { platform: 'linux', installed: new Set(['PxPlus IBM VGA8', 'Terminus']) }).face).toBe('PxPlus IBM VGA8')
   expect(retroFontOf(bySlug('linux-tty'), { platform: 'linux', installed: new Set(['Terminus']) }).face).toBe('Terminus')
+  expect(retroFontOf(bySlug('ms-dos'), { platform: 'windows', installed: new Set(['PxPlus IBM VGA 9x16', 'PxPlus IBM VGA8']) }).face).toBe('PxPlus IBM VGA 9x16')
+  expect(retroFontOf(bySlug('xterm'), { platform: 'linux', installed: new Set(['Fixed 6x13', 'GohuFont']) }).face).toBe('Fixed 6x13')
+  expect(retroFontOf(bySlug('ubuntu-human'), { platform: 'linux', installed: new Set(['DejaVu Sans Mono', 'Ubuntu Mono']) }).face).toBe('DejaVu Sans Mono')
   expect(retroFontOf(bySlug('ubuntu-human'), { platform: 'linux', installed: new Set(['Ubuntu Mono']) }).face).toBe('Ubuntu Mono')
   expect(retroFontOf(bySlug('ubuntu-human'), { platform: 'linux', installed: new Set(['Ubuntu Sans Mono']) }).face).toBe('Ubuntu Sans Mono')
   expect(retroFontOf(bySlug('classic-mac-os'), { platform: 'windows', installed: new Set(['Monaco']) }).face).toBe('Monaco')
-  expect(retroFontProbesFor('linux-tty', 'linux')[0]).toBe('Terminus')
-  expect(retroFontProbesFor('ubuntu-human', 'linux')).toEqual(['Ubuntu Mono', 'Ubuntu Sans Mono', 'DejaVu Sans Mono'])
+  expect(retroFontOf(bySlug('mac-os-x-aqua'), { platform: 'windows', installed: new Set(['Anonymous Pro']) }).face).toBe('Anonymous Pro')
+  expect(retroFontOf(bySlug('windows-vista'), { platform: 'linux', installed: new Set(['Inconsolata']) }).face).toBe('Inconsolata')
+  expect(retroFontProbesFor('linux-tty', 'linux')[0]).toBe('PxPlus IBM VGA8')
+  expect(retroFontProbesFor('ubuntu-human', 'linux')).toEqual(['DejaVu Sans Mono', 'Ubuntu Mono', 'Ubuntu Sans Mono'])
   expect(retroFontProbesFor('windows-vista', 'windows')).toEqual([])
-  expect(retroFontProbesFor('windows-vista', 'linux')).toEqual(['Consolas'])
+  expect(retroFontProbesFor('windows-vista', 'linux')).toEqual(['Consolas', 'Inconsolata'])
 
   // Cursor specs across all 23 OS themes.
   const cursorExpectations: Array<[string, 'block' | 'bar' | 'underline', string, boolean]> = [
@@ -1880,17 +1886,27 @@ test('all 23 OS themes resolve era fonts, cursor specs, bold weights, WT window 
     expect(retroCursorOf(t), slug).toBe(wtShape)
   }
 
-  // wtIntenseTextStyle rule: omitted when herdrBoldWeight >= 600, 'none' when < 600.
-  for (const slug of ['campbell', 'windows-vista', 'windows-7', 'system-7', 'mac-os-x-aqua', 'mac-os-x-pro', 'linux-tty', 'xterm', 'cde', 'ubuntu-human', 'gnome-tango']) {
+  // wtIntenseTextStyle rule: omitted on Campbell (preserves WT default 'bright') and 700-bold Unix/macOS eras;
+  // 'bright' on 16-color VGA/VT/conhost eras (preserves SGR 1 intensity without faux bold); 'none' on 1-bit monochrome Mac/Apple II eras.
+  for (const slug of ['mac-os-x-aqua', 'mac-os-x-pro', 'xterm', 'cde', 'ubuntu-human', 'gnome-tango']) {
     const t = bySlug(slug)
     const m = retroMetricsOf(retroFontOf(t), { themeSlug: slug, wtPointSize: 10 })
-    expect(m.herdrBoldWeight, slug).toBeGreaterThanOrEqual(600)
+    expect(m.herdrBoldWeight, slug).toBe(700)
     expect(m.wtIntenseTextStyle, slug).toBeUndefined()
   }
-  for (const slug of ['powershell', 'windows-3-1', 'command-prompt', 'command-silver', 'ms-dos', 'qbasic', 'phosphor-amber', 'windows-95', 'windows-98', 'windows-xp', 'apple-ii', 'classic-mac-os']) {
+  const campbellMetrics = retroMetricsOf(retroFontOf(bySlug('campbell')), { themeSlug: 'campbell', wtPointSize: 10 })
+  expect(campbellMetrics.herdrBoldWeight).toBe(400)
+  expect(campbellMetrics.wtIntenseTextStyle).toBeUndefined()
+  for (const slug of ['powershell', 'windows-vista', 'windows-7', 'windows-3-1', 'command-prompt', 'command-silver', 'ms-dos', 'qbasic', 'phosphor-amber', 'windows-95', 'windows-98', 'windows-xp', 'linux-tty']) {
     const t = bySlug(slug)
     const m = retroMetricsOf(retroFontOf(t), { themeSlug: slug, wtPointSize: 10 })
-    expect(m.herdrBoldWeight, slug).toBeLessThan(600)
+    expect(m.herdrBoldWeight, slug).toBe(400)
+    expect(m.wtIntenseTextStyle, slug).toBe('bright')
+  }
+  for (const slug of ['apple-ii', 'classic-mac-os', 'system-7']) {
+    const t = bySlug(slug)
+    const m = retroMetricsOf(retroFontOf(t), { themeSlug: slug, wtPointSize: 10 })
+    expect(m.herdrBoldWeight, slug).toBe(400)
     expect(m.wtIntenseTextStyle, slug).toBe('none')
   }
 
@@ -2417,7 +2433,7 @@ test('hooks/fonts resolves all 23 OS themes: native preference, bundled twins, e
   const osThemes = THEMES.filter(isOsTheme)
   expect(osThemes).toHaveLength(23)
   expect(Object.keys(THEME_FONT_TARGETS)).toHaveLength(23)
-  expect(BUNDLED_FONTS).toHaveLength(12)
+  expect(BUNDLED_FONTS).toHaveLength(13)
 
   // Every OS theme has a valid target in THEME_FONT_TARGETS & BUNDLED_FONTS
   for (const theme of osThemes) {
@@ -2439,32 +2455,32 @@ test('hooks/fonts resolves all 23 OS themes: native preference, bundled twins, e
 
   // 1. Native OS font preference vs bundled twin
   const cmdPrompt = bySlug('command-prompt')
-  expect(resolveThemeFontStatus(cmdPrompt, { platform: 'windows', installed: new Set(['Lucida Console', 'Liberation Mono']) })).toMatchObject({
+  expect(resolveThemeFontStatus(cmdPrompt, { platform: 'windows', installed: new Set(['Lucida Console', 'DejaVu Sans Mono']) })).toMatchObject({
     status: 'native',
-    targetFontId: 'liberation-mono',
-    targetFont: 'Liberation Mono',
+    targetFontId: 'dejavu-sans-mono',
+    targetFont: 'DejaVu Sans Mono',
     installedFace: 'Lucida Console',
     activeFallback: { face: 'Lucida Console', antialiasingMode: 'aliased' },
   })
-  expect(resolveThemeFontStatus(cmdPrompt, { platform: 'linux', installed: new Set(['Liberation Mono']) })).toMatchObject({
+  expect(resolveThemeFontStatus(cmdPrompt, { platform: 'linux', installed: new Set(['DejaVu Sans Mono']) })).toMatchObject({
     status: 'bundled',
-    targetFontId: 'liberation-mono',
-    installedFace: 'Liberation Mono',
-    activeFallback: { face: 'Liberation Mono', antialiasingMode: 'aliased' },
+    targetFontId: 'dejavu-sans-mono',
+    installedFace: 'DejaVu Sans Mono',
+    activeFallback: { face: 'DejaVu Sans Mono', antialiasingMode: 'aliased' },
   })
 
   const win7 = bySlug('windows-7')
-  expect(resolveThemeFontStatus(win7, { platform: 'windows', installed: new Set(['Consolas', 'Cascadia Mono']) })).toMatchObject({
+  expect(resolveThemeFontStatus(win7, { platform: 'windows', installed: new Set(['Consolas', 'Inconsolata']) })).toMatchObject({
     status: 'native',
-    targetFontId: 'cascadia-mono',
+    targetFontId: 'inconsolata',
     installedFace: 'Consolas',
     activeFallback: { face: 'Consolas', antialiasingMode: 'cleartype' },
   })
-  expect(resolveThemeFontStatus(win7, { platform: 'linux', installed: new Set(['CaskaydiaMono NF']) })).toMatchObject({
+  expect(resolveThemeFontStatus(win7, { platform: 'linux', installed: new Set(['Inconsolata NF']) })).toMatchObject({
     status: 'nf-twin',
-    targetFontId: 'cascadia-mono',
-    installedFace: 'CaskaydiaMono NF',
-    activeFallback: { face: 'CaskaydiaMono NF', antialiasingMode: 'cleartype' },
+    targetFontId: 'inconsolata',
+    installedFace: 'Inconsolata NF',
+    activeFallback: { face: 'Inconsolata NF', antialiasingMode: 'cleartype' },
   })
 
   // Campbell: Consolas is a loose lookalike only -> status remains missing, while activeFallback uses Consolas
@@ -2473,22 +2489,22 @@ test('hooks/fonts resolves all 23 OS themes: native preference, bundled twins, e
     status: 'missing',
     targetFontId: 'cascadia-mono',
     targetFont: 'Cascadia Mono',
-    activeFallback: { face: 'Consolas', wtFace: 'Cascadia Mono', antialiasingMode: 'cleartype' },
+    activeFallback: { face: 'Consolas', wtFace: 'Cascadia Mono', antialiasingMode: 'grayscale' },
   })
   expect(resolveThemeFontStatus(campbell, { platform: 'windows', installed: new Set(['Consolas', 'Cascadia Mono']), hasSystemCascadia: true })).toMatchObject({
     status: 'bundled',
     targetFontId: 'cascadia-mono',
     installedFace: 'Cascadia Mono',
-    activeFallback: { face: 'Cascadia Mono', antialiasingMode: 'cleartype' },
+    activeFallback: { face: 'Cascadia Mono', antialiasingMode: 'grayscale' },
   })
 
-  // 2. Exact Nerd Font twin recognition across the 5 R3 NF pairs
+  // 2. Exact Nerd Font twin recognition across NF-paired OS themes
   const nfChecks: Array<[string, string, string]> = [
     ['classic-mac-os', 'ProFont IIx NF', 'profont'],
     ['system-7', 'ProFont IIx Nerd Font Mono', 'profont'],
-    ['mac-os-x-aqua', 'ProFontIIx NF', 'profont'],
-    ['ubuntu-human', 'UbuntuMono NF', 'ubuntu-mono'],
-    ['xterm', 'GohuFont 14 NF', 'gohufont-14'],
+    ['mac-os-x-aqua', 'AnonymicePro NF', 'anonymous-pro'],
+    ['ubuntu-human', 'DejaVuSansM NF', 'dejavu-sans-mono'],
+    ['windows-vista', 'Inconsolata Nerd Font Mono', 'inconsolata'],
     ['gnome-tango', 'DejaVuSansM NF', 'dejavu-sans-mono'],
     ['mac-os-x-pro', 'MesloLGS NF', 'meslo-lg-s'],
   ]
@@ -2500,7 +2516,7 @@ test('hooks/fonts resolves all 23 OS themes: native preference, bundled twins, e
     expect(res.activeFallback.face, `${slug} ${nfFace}`).toBe(nfFace)
   }
 
-  // Bundled M1 ID 1 names (ProFontWindows, Terminus (TTF), GohuFont, Print Char 21, Fixedsys Excelsior)
+  // Bundled M1 ID 1 names (ProFontWindows, PxPlus IBM VGA8, Fixed 6x13, Print Char 21, PxPlus IBM VGA 9x16)
   expect(resolveThemeFontStatus(bySlug('classic-mac-os'), { platform: 'windows', installed: new Set(['ProFontWindows']) })).toMatchObject({
     status: 'bundled',
     targetFontId: 'profont',
@@ -2508,19 +2524,19 @@ test('hooks/fonts resolves all 23 OS themes: native preference, bundled twins, e
     installedFace: 'ProFontWindows',
     activeFallback: { face: 'ProFontWindows', antialiasingMode: 'aliased' },
   })
-  expect(resolveThemeFontStatus(bySlug('linux-tty'), { platform: 'linux', installed: new Set(['Terminus (TTF)']) })).toMatchObject({
+  expect(resolveThemeFontStatus(bySlug('linux-tty'), { platform: 'linux', installed: new Set(['PxPlus IBM VGA8']) })).toMatchObject({
     status: 'bundled',
-    targetFontId: 'terminus-ttf',
-    targetFont: 'Terminus TTF',
-    installedFace: 'Terminus (TTF)',
-    activeFallback: { face: 'Terminus (TTF)', antialiasingMode: 'aliased' },
+    targetFontId: 'pxplus-ibm-vga8',
+    targetFont: 'PxPlus IBM VGA8',
+    installedFace: 'PxPlus IBM VGA8',
+    activeFallback: { face: 'PxPlus IBM VGA8', antialiasingMode: 'aliased' },
   })
-  expect(resolveThemeFontStatus(bySlug('xterm'), { platform: 'linux', installed: new Set(['GohuFont']) })).toMatchObject({
+  expect(resolveThemeFontStatus(bySlug('xterm'), { platform: 'linux', installed: new Set(['Fixed 6x13']) })).toMatchObject({
     status: 'bundled',
-    targetFontId: 'gohufont-14',
-    targetFont: 'GohuFont 14',
-    installedFace: 'GohuFont',
-    activeFallback: { face: 'GohuFont', antialiasingMode: 'aliased' },
+    targetFontId: 'fixed-6x13',
+    targetFont: 'Fixed 6x13',
+    installedFace: 'Fixed 6x13',
+    activeFallback: { face: 'Fixed 6x13', antialiasingMode: 'aliased' },
   })
   expect(resolveThemeFontStatus(bySlug('apple-ii'), { platform: 'macos', installed: new Set(['Print Char 21']) })).toMatchObject({
     status: 'bundled',
@@ -2534,13 +2550,15 @@ test('hooks/fonts resolves all 23 OS themes: native preference, bundled twins, e
   for (const bbtFace of ['BigBlueTerm NF', 'BigBlueTermPlus Nerd Font Mono']) {
     const dosRes = resolveThemeFontStatus(bySlug('ms-dos'), { platform: 'windows', installed: new Set([bbtFace]) })
     expect(dosRes.status, `ms-dos with ${bbtFace}`).toBe('missing')
-    expect(dosRes.targetFont, `ms-dos with ${bbtFace}`).toBe('PxPlus IBM VGA8')
-    expect(dosRes.targetFontId).toBe('pxplus-ibm-vga8')
+    expect(dosRes.targetFont, `ms-dos with ${bbtFace}`).toBe('PxPlus IBM VGA 9x16')
+    expect(dosRes.targetFontId).toBe('pxplus-ibm-vga9')
     expect(dosRes.installedFace).toBeUndefined()
     expect(dosRes.activeFallback).toEqual({ face: bbtFace, antialiasingMode: 'aliased' })
   }
 
-  expect(findBundledFont('ms-dos')?.id).toBe('pxplus-ibm-vga8')
+  expect(findBundledFont('ms-dos')?.id).toBe('pxplus-ibm-vga9')
+  expect(findBundledFont('linux-tty')?.id).toBe('pxplus-ibm-vga8')
+  expect(findBundledFont('xterm')?.id).toBe('fixed-6x13')
   expect(findBundledFont('ProFontWindows')?.id).toBe('profont')
 })
 
@@ -2797,7 +2815,7 @@ test('hooks/fonts macOS, Linux fc-cache, getFontStatusSummary, and stale-lock PI
     env: { XDG_DATA_HOME: '/home/u/.local/share' },
     initialStore: { fontPromptDontAsk: true },
     initialFiles: {
-      '/plugin/docs/fonts/gohufont-14.ttf': { base64: btoa('GOHU_TTF') },
+      '/plugin/docs/fonts/Fixed6x13-Regular.ttf': { base64: btoa('FIXED6X13_TTF') },
     },
     onProcessRun: argv => {
       if (argv[0] === 'fc-cache') {
@@ -2822,21 +2840,21 @@ test('hooks/fonts macOS, Linux fc-cache, getFontStatusSummary, and stale-lock PI
   })
   const linInst = await installFonts(linuxHost.$, '/home/u', ['xterm'], { platform: 'linux' })
   expect(linInst.ok).toBe(true)
-  expect(linInst.installed).toEqual(['gohufont-14'])
+  expect(linInst.installed).toEqual(['fixed-6x13'])
   expect(linInst.warnings.some(w => w.includes('fc-cache'))).toBe(true)
   expect(fcCalls).toEqual([['fc-cache', '-f', '/home/u/.local/share/fonts/themmey']])
-  expect(linuxHost.files.has('/home/u/.local/share/fonts/themmey/gohufont-14.ttf')).toBe(true)
+  expect(linuxHost.files.has('/home/u/.local/share/fonts/themmey/Fixed6x13-Regular.ttf')).toBe(true)
 
   const summary = await getFontStatusSummary(linuxHost.$, '/home/u', true)
   expect(summary.windowsFont).toBe(true)
   expect(summary.fontPromptDontAsk).toBe(true)
   expect(summary.manifestCount).toBe(1)
   expect(summary.themes.find(t => t.slug === 'xterm')?.status).toBe('bundled')
-  expect(summary.bundled.find(b => b.id === 'gohufont-14')?.themmeyManaged).toBe(true)
+  expect(summary.bundled.find(b => b.id === 'fixed-6x13')?.themmeyManaged).toBe(true)
 
   const linUninst = await uninstallFonts(linuxHost.$, '/home/u')
   expect(linUninst.ok).toBe(true)
-  expect(linuxHost.files.has('/home/u/.local/share/fonts/themmey/gohufont-14.ttf')).toBe(false)
+  expect(linuxHost.files.has('/home/u/.local/share/fonts/themmey/Fixed6x13-Regular.ttf')).toBe(false)
 
   // 3. Stale-lock PID safety: >120s lock owned by a DEAD PID is reclaimed; >120s lock with LIVE PID is NOT reclaimed
   invalidateFontInventoryCache()
@@ -2845,7 +2863,7 @@ test('hooks/fonts macOS, Linux fc-cache, getFontStatusSummary, and stale-lock PI
     pluginRoot: '/plugin',
     env: { XDG_DATA_HOME: '/home/u/.local/share' },
     initialFiles: {
-      '/plugin/docs/fonts/gohufont-14.ttf': { base64: btoa('GOHU_TTF') },
+      '/plugin/docs/fonts/Fixed6x13-Regular.ttf': { base64: btoa('FIXED6X13_TTF') },
       '/home/u/.claude/themmey/font-manifest.lock.d/owner.json': JSON.stringify({
         owner: 'dead-holder',
         at: Date.now() - 200_000,
@@ -2872,9 +2890,9 @@ test('hooks/fonts macOS, Linux fc-cache, getFontStatusSummary, and stale-lock PI
       return { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
     },
   })
-  const reclaimed = await installFonts(lockHost.$, '/home/u', ['gohufont-14'], { platform: 'linux' })
+  const reclaimed = await installFonts(lockHost.$, '/home/u', ['fixed-6x13'], { platform: 'linux' })
   expect(reclaimed.ok).toBe(true)
-  expect((await readFontManifest(lockHost.$, '/home/u')).fonts['gohufont-14']?.ownedFile).toBe(true)
+  expect((await readFontManifest(lockHost.$, '/home/u')).fonts['fixed-6x13']?.ownedFile).toBe(true)
 
   // Live PID holding stale-timestamp (>120s) lock MUST NOT be preempted while PID is alive; only succeeds once PID exits.
   pidAlive = true
@@ -2883,7 +2901,7 @@ test('hooks/fonts macOS, Linux fc-cache, getFontStatusSummary, and stale-lock PI
     pluginRoot: '/plugin',
     env: { XDG_DATA_HOME: '/home/u/.local/share' },
     initialFiles: {
-      '/plugin/docs/fonts/gohufont-14.ttf': { base64: btoa('GOHU_TTF') },
+      '/plugin/docs/fonts/Fixed6x13-Regular.ttf': { base64: btoa('FIXED6X13_TTF') },
       '/home/u/.claude/themmey/font-manifest.lock.d/owner.json': JSON.stringify({
         owner: 'paused-live-holder',
         at: Date.now() - 200_000,
@@ -2912,7 +2930,7 @@ test('hooks/fonts macOS, Linux fc-cache, getFontStatusSummary, and stale-lock PI
       return { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
     },
   })
-  const afterExit = await installFonts(livePidHost.$, '/home/u', ['gohufont-14'], { platform: 'linux' })
+  const afterExit = await installFonts(livePidHost.$, '/home/u', ['fixed-6x13'], { platform: 'linux' })
   expect(afterExit.ok).toBe(true)
   expect(killPolls).toBeGreaterThanOrEqual(3)
 
@@ -2931,13 +2949,13 @@ test('hooks/fonts macOS, Linux fc-cache, getFontStatusSummary, and stale-lock PI
     pluginRoot: '/plugin',
     env: { XDG_DATA_HOME: '/home/u/.local/share' },
     initialFiles: {
-      '/plugin/docs/fonts/gohufont-14.ttf': { base64: btoa('GOHU_TTF') },
+      '/plugin/docs/fonts/Fixed6x13-Regular.ttf': { base64: btoa('FIXED6X13_TTF') },
     },
   })
   delete (noProcHost.$ as unknown as { process?: unknown }).process
-  const fallbackRes = await installFonts(noProcHost.$, '/home/u', ['gohufont-14'], { platform: 'linux' })
+  const fallbackRes = await installFonts(noProcHost.$, '/home/u', ['fixed-6x13'], { platform: 'linux' })
   expect(fallbackRes.ok).toBe(true)
-  expect(fallbackRes.installed).toEqual(['gohufont-14'])
+  expect(fallbackRes.installed).toEqual(['fixed-6x13'])
 })
 
 test('updateOrcaSettings syncs palette, typography, smoothing, and cursor with non-clobbering rollback', () => {
@@ -3009,9 +3027,18 @@ test('updateOrcaSettings syncs palette, typography, smoothing, and cursor with n
   })
   expect(w11NoShim.settings.terminalCursorStyle).toBe('underline')
   expect(w11NoShim.settings.terminalFontFamily).toBe('Cascadia Mono')
-  expect(w11NoShim.settings.terminalFontWeightBold).toBe(600)
+  expect(w11NoShim.settings.terminalFontWeightBold).toBe(400)
   expect(w11NoShim.settings.terminalLineHeight).toBe(1.03)
-  expect(w11NoShim.settings.codeFontSmoothing).toBe('native')
+  expect(w11NoShim.settings.codeFontSmoothing).toBe('grayscale')
+
+  const win7NoShim = updateOrcaSettings(w11NoShim.text, {
+    theme: findTheme('windows-7')!,
+    fontOptions: { platform: 'windows', installed: new Set([...installed, 'Consolas']) },
+    wtPointSize: 10,
+    shimInstalled: false,
+    state: w11NoShim.state,
+  })
+  expect(win7NoShim.settings.codeFontSmoothing).toBe('native')
 
   // 3) Command Silver uses 1.05 lineHeight and light runtime id + orcaCursorOf === 'underline'.
   expect(orcaCursorOf(cmdSilver)).toBe('underline')
