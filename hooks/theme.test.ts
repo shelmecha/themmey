@@ -1940,6 +1940,11 @@ test('all 33 OS themes resolve era fonts, cursor specs, bold weights, WT window 
   expect(toWtWindowTheme(bySlug('windows-7')).tabRow.background).toBe('#B9D1EA')
   expect(toWtWindowTheme(bySlug('phosphor-green')).window.frame).toBe('#006C32')
   expect(toWtWindowTheme(bySlug('ibm-3270')).window.frame).toBe('#1F7A3A')
+  // Upstream palettes stay pinned where readable: x3270 3.3 3279 scheme, GNOME Tango, Terminal.app Pro.
+  expect(bySlug('ibm-3270').colors.bg).toBe('#000000')
+  expect(bySlug('ibm-3270').ansi).toMatchObject({ blue: '#00BFFF', purple: '#FFC0CB', cyan: '#40E0D0', white: '#FFFFFF', brightBlack: '#BEBEBE', brightRed: '#FFA500', brightPurple: '#A020F0', brightGreen: '#98FB98', brightCyan: '#AEEEEE' })
+  expect(bySlug('gnome-tango').colors.fg).toBe('#D3D7CF')
+  expect(bySlug('mac-os-x-pro').colors).toMatchObject({ bg: '#000000', fg: '#F2F2F2' })
   // Bundled era fonts win once installed: Topaz for the Amiga, Glass TTY for the VT220, IBM 3270 for the mainframe.
   expect(retroFontOf(bySlug('amiga-workbench'), { platform: 'windows', installed: new Set(['Topaz Unicode KS13', 'PxPlus IBM VGA8']) }).face).toBe('Topaz Unicode KS13')
   expect(retroFontOf(bySlug('dec-vt220'), { platform: 'linux', installed: new Set(['Glass TTY VT220', 'VT323']) }).face).toBe('Glass TTY VT220')
