@@ -326,7 +326,7 @@ function formatFontsMarkdown(res) {
       const managedNote = b.themmeyManaged ? ' · managed' : '';
       lines.push(`- **${b.displayName}** (\`${b.id}\`): \`${b.status}\`${faceNote}${managedNote} — ${b.themeSlugs.join(', ')}`);
     }
-    lines.push('', '- **Commands:** `/themmey fonts install [slug|all]` · `/themmey fonts uninstall` · `/themmey fonts reset`');
+    lines.push('', '- **Commands:** `/themmey fonts install [slug|all]` · `/themmey fonts sync` · `/themmey fonts uninstall` · `/themmey fonts reset`');
     return lines.join('\n');
   }
   const extra = Array.isArray(res.warnings) && res.warnings.length ? `\n\n_Warnings:_ ${res.warnings.join('; ')}` : '';

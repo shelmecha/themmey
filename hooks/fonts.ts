@@ -1888,6 +1888,82 @@ export async function installFonts(
   }
 }
 
+/** Bundled font ids shipped before font sync existed (0.8.4); the baseline for a store with no record. */
+export const FONT_IDS_BEFORE_SYNC: readonly string[] = [
+  'fixedsys-excelsior', 'pxplus-ibm-vga9', 'pxplus-ibm-vga8', 'pxplus-ibm-mda', 'liberation-mono',
+  'inconsolata', 'cascadia-mono', 'print-char-21', 'profont', 'anonymous-pro', 'meslo-lg-s',
+  'fixed-6x13', 'dejavu-sans-mono',
+]
+
+/** Store key that records which bundled font ids this install has already offered. */
+export const FONT_CATALOG_STORE_KEY = 'fontCatalogIds'
+
+export type FontSyncReport = {
+  ok: boolean
+  optedIn: boolean
+  installed: string[]
+  updated: string[]
+  failed: Array<{ id: string; error: string }>
+}
+
+/**
+ * Keeps Themmey's fonts in step with a Themmey update, for users who installed Themmey fonts before.
+ * Installs bundled fonts added since the last sync and rewrites owned font files whose size differs
+ * from the bundled file. Users with no Themmey-owned font keep the per-theme install prompt.
+ */
+export async function syncBundledFonts(
+  $: EngineInterface,
+  root: string,
+  opts?: { platform?: RetroPlatform },
+): Promise<FontSyncReport> {
+  const currentIds = BUNDLED_FONTS.map(f => f.id)
+  const stored = await $.store.get(FONT_CATALOG_STORE_KEY)
+  const known = new Set(Array.isArray(stored) ? stored.filter((id): id is string => typeof id === 'string') : FONT_IDS_BEFORE_SYNC)
+  const manifest = await readFontManifest($, root)
+  const owned = Object.values(manifest.fonts).filter(e => e.ownedFile)
+  const report: FontSyncReport = { ok: true, optedIn: owned.length > 0, installed: [], updated: [], failed: [] }
+
+  if (report.optedIn) {
+    for (const entry of owned) {
+      const font = BUNDLED_FONT_BY_ID[entry.id]
+      if (!font || entry.fileName !== font.fileName) continue
+      let size: unknown
+      try {
+        size = (await $.fs.stat(entry.dstPath) as { size?: unknown } | undefined)?.size
+      } catch {
+        continue
+      }
+      if (typeof size !== 'number' || size === font.bytesApprox) continue
+      try {
+        const base64 = await readFontBase64($, `${fsPath($.plugin.root)}/docs/fonts/${font.fileName}`)
+        await $.fs.write(entry.dstPath, { base64 })
+        report.updated.push(font.id)
+      } catch (err) {
+        report.failed.push({ id: font.id, error: String(err) })
+      }
+    }
+
+    const dirs = await resolveFontDirs($, root)
+    const inv = await detectFontInventory($, dirs, true)
+    const added = BUNDLED_FONTS.filter(f =>
+      !known.has(f.id) &&
+      !manifest.fonts[f.id] &&
+      !findMatchingFace([f.family, ...f.aliases], inv.installed))
+    if (added.length) {
+      const res = await installFonts($, root, added.map(f => f.id), opts)
+      report.installed.push(...res.installed)
+      report.failed.push(...res.failed)
+    }
+    if (report.updated.length) invalidateFontInventoryCache()
+  }
+
+  report.ok = report.failed.length === 0
+  // A font that failed to install stays unrecorded, so the next session retries it.
+  const failedIds = new Set(report.failed.map(f => f.id))
+  await $.store.set(FONT_CATALOG_STORE_KEY, currentIds.filter(id => !failedIds.has(id) || known.has(id)))
+  return report
+}
+
 export async function uninstallFonts(
   $: EngineInterface,
   root: string,
