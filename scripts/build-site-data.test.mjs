@@ -14,22 +14,22 @@ test('docs/data.js is in step with hooks/themes.ts', () => {
 
 test('the site data holds each theme one time and a dark and a light default that exist', () => {
   const themes = readThemes()
-  assert.equal(themes.length, 190)
+  assert.equal(themes.length, 200)
   assert.equal(new Set(themes.map((theme) => theme.slug)).size, themes.length)
   const osThemes = themes.filter((theme) => theme.os !== undefined)
-  assert.equal(osThemes.length, 23)
-  assert.equal(osThemes.filter((theme) => theme.os === 'windows').length, 13)
-  assert.equal(osThemes.filter((theme) => theme.os === 'mac').length, 5)
-  assert.equal(osThemes.filter((theme) => theme.os === 'linux').length, 5)
+  assert.equal(osThemes.length, 33)
+  assert.equal(osThemes.filter((theme) => theme.os === 'windows').length, 15)
+  assert.equal(osThemes.filter((theme) => theme.os === 'mac').length, 10)
+  assert.equal(osThemes.filter((theme) => theme.os === 'linux').length, 8)
   for (const theme of themes) {
     if (theme.windows) assert.equal(theme.os, 'windows')
     if (theme.os !== undefined) assert.ok(['windows', 'mac', 'linux'].includes(theme.os))
   }
   const data = JSON.parse(buildSiteData().split('window.CUTE = ')[1])
   assert.equal(data.themes.length, themes.length)
-  assert.equal(data.themes.filter((theme) => theme.os === 'windows').length, 13)
-  assert.equal(data.themes.filter((theme) => theme.os === 'mac').length, 5)
-  assert.equal(data.themes.filter((theme) => theme.os === 'linux').length, 5)
+  assert.equal(data.themes.filter((theme) => theme.os === 'windows').length, 15)
+  assert.equal(data.themes.filter((theme) => theme.os === 'mac').length, 10)
+  assert.equal(data.themes.filter((theme) => theme.os === 'linux').length, 8)
   assert.ok(themes.some((theme) => theme.slug === data.site.defaultDark && theme.dark))
   assert.ok(themes.some((theme) => theme.slug === data.site.defaultLight && !theme.dark))
   assert.match(data.site.tagline, new RegExp(`^${themes.length} `))
@@ -47,7 +47,7 @@ test('docs/styles.css lets retro-font era line-height apply to .term-line childr
 
   const themes = readThemes()
   const osSlugs = themes.filter((theme) => theme.os !== undefined).map((theme) => theme.slug)
-  assert.equal(osSlugs.length, 23)
+  assert.equal(osSlugs.length, 33)
   for (const slug of osSlugs) {
     assert.match(
       css,
@@ -74,6 +74,9 @@ const BUNDLED_FONT_FILES = [
   'MesloLGS-Regular.ttf',
   'Fixed6x13-Regular.ttf',
   'DejaVuSansMono.ttf',
+  'Glass_TTY_VT220.ttf',
+  '3270-Regular.ttf',
+  'topaz_unicode_ks13_regular.ttf',
 ]
 
 function verifySfnt(buf, fileName) {
@@ -119,7 +122,7 @@ function verifySfnt(buf, fileName) {
   assert.equal(wholeSum, 0xB1B0AFBA, `${fileName} whole-file SFNT checksum adjustment invalid`)
 }
 
-test('docs/fonts/ holds all 13 valid TTFs + PrintChar21.LICENSE.txt within 1-5 MB and zero duplicates in git', () => {
+test('docs/fonts/ holds all 16 valid TTFs + PrintChar21.LICENSE.txt within 1-5 MB and zero duplicates in git', () => {
   const entries = readdirSync(FONTS_DIR)
   const ttfEntries = entries.filter((f) => f.toLowerCase().endsWith('.ttf')).sort()
   assert.deepEqual(ttfEntries, [...BUNDLED_FONT_FILES].sort())
@@ -175,7 +178,7 @@ test('CREDITS.md, PrintChar21.LICENSE.txt, and docs/index.html document all bund
   assert.match(html, /href="\.\/fonts\/PrintChar21\.LICENSE\.txt"/)
 })
 
-test('docs/styles.css defines all 13 @font-face rules and era-specific OS stacks, and docs/app.js defaults retro fonts ON', () => {
+test('docs/styles.css defines all 16 @font-face rules and era-specific OS stacks, and docs/app.js defaults retro fonts ON', () => {
   const css = readFileSync(join(ROOT, 'docs', 'styles.css'), 'utf8')
   for (const file of BUNDLED_FONT_FILES) {
     const escaped = file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -198,6 +201,10 @@ test('docs/styles.css defines all 13 @font-face rules and era-specific OS stacks
   assert.match(css, /\[data-win-slug="powershell"\]\s*\.term-body[^}]*\{[^}]*font-family:\s*Consolas,\s*"Inconsolata"/)
   assert.match(css, /\[data-os-slug="ubuntu-human"\]\s*\.term-body[^{]*\{[^}]*font-family:\s*"DejaVu Sans Mono"/)
   assert.match(css, /\[data-win-slug="phosphor-amber"\]\s*\.term-body\s*\{[^}]*font-family:[^;]*?"PxPlus IBM MDA"[^;]*?"VT323"/)
+  assert.match(css, /\[data-win-slug="ibm-3270"\]\s*\.term-body[^{]*\{[^}]*font-family:\s*"IBM 3270"/)
+  assert.match(css, /\[data-os-slug="dec-vt220"\]\s*\.term-body[^{]*\{[^}]*font-family:\s*"Glass TTY VT220"/)
+  assert.match(css, /\[data-os-slug="amiga-workbench"\]\s*\.term-body[^{]*\{[^}]*font-family:\s*"Topaz Unicode KS13"/)
+  assert.match(css, /\[data-win-slug="phosphor-green"\]\s*\.term-body[^{]*\{[^}]*font-family:\s*"PxPlus IBM MDA"/)
 
   const appJs = readFileSync(join(ROOT, 'docs', 'app.js'), 'utf8')
   assert.match(appJs, /localStorage\.getItem\(WIN_FONT_STORAGE_KEY\)\s*!==\s*"0"/)
@@ -256,6 +263,9 @@ test('OS theme contract: every OS theme has THEME_FONT_TARGETS, retroFontOf case
         (face.startsWith('gohufont') && rsBody.includes('"gohufont"')) ||
         (face === 'glass tty vt220' && rsBody.includes('"glass tty vt220"')) ||
         (face === 'print char 21' && rsBody.includes('"print char 21"')) ||
+        (face === 'pet me 64' && rsBody.includes('"pet me 64"')) ||
+        (face === 'c64 pro mono' && rsBody.includes('"c64 pro mono"')) ||
+        (face === 'topaz unicode ks13' && rsBody.includes('"topaz unicode ks13"')) ||
         (face.includes('ibm vga') && rsBody.includes('"ibm vga"')) ||
         (face.includes('perfect dos vga') && rsBody.includes('"perfect dos vga"')) ||
         (face.startsWith('fixedsys excelsior') && rsBody.includes('"fixedsys excelsior"')) ||

@@ -59,7 +59,7 @@ export default class ThemmeyPicker extends View {
     this.finalCloseAfterDrain = false;
     this.statusNote = "";
     this.handle = cx.focus_handle();
-    this.input = InputState.new({ placeholder: "Search 190 themes by name or slug…" });
+    this.input = InputState.new({ placeholder: "Search 200 themes by name or slug…" });
 
     this.input.on("change", (_e, cx) => {
       if (this.confirmPrompt || this.closingAction) return;

@@ -17,15 +17,15 @@ test('tabs cycle both ways and search within each list by name or slug', () => {
   expect(nextTab('favorites', true)).toBe('os')
   expect(themesIn(themes, 'light', [])).toEqual(light)
   const osList = themesIn(themes, 'os', [])
-  expect(osList).toHaveLength(23)
-  expect(windows).toHaveLength(13)
-  expect(osThemes).toHaveLength(23)
+  expect(osList).toHaveLength(33)
+  expect(windows).toHaveLength(15)
+  expect(osThemes).toHaveLength(33)
   const winSection = osList.filter(t => themeOs(t) === 'windows')
   const macSection = osList.filter(t => themeOs(t) === 'mac')
   const linuxSection = osList.filter(t => themeOs(t) === 'linux')
-  expect(winSection).toHaveLength(13)
-  expect(macSection).toHaveLength(5)
-  expect(linuxSection).toHaveLength(5)
+  expect(winSection).toHaveLength(15)
+  expect(macSection).toHaveLength(10)
+  expect(linuxSection).toHaveLength(8)
   expect(osList).toEqual([
     ...[...winSection].sort((a, b) => a.name.localeCompare(b.name)),
     ...[...macSection].sort((a, b) => a.name.localeCompare(b.name)),
@@ -46,13 +46,13 @@ test('osDisplayRows groups by Windows, Mac, Linux, skips empty sections, and gua
   expect(osDisplayRows([], 0, 5)).toEqual([])
   expect(osDisplayRows(osList, 0, 0)).toEqual([])
 
-  // Full list in plenty of rows shows all 3 headers + 23 themes = 26 rows.
-  const allRows = osDisplayRows(osList, 0, 30)
-  expect(allRows).toHaveLength(26)
+  // Full list in plenty of rows shows all 3 headers + 33 themes = 36 rows.
+  const allRows = osDisplayRows(osList, 0, 40)
+  expect(allRows).toHaveLength(36)
   expect(allRows.filter(r => r.kind === 'header')).toEqual([
-    { kind: 'header', os: 'windows', title: 'Windows', count: 13 },
-    { kind: 'header', os: 'mac', title: 'Mac', count: 5 },
-    { kind: 'header', os: 'linux', title: 'Linux', count: 5 },
+    { kind: 'header', os: 'windows', title: 'Windows', count: 15 },
+    { kind: 'header', os: 'mac', title: 'Mac', count: 10 },
+    { kind: 'header', os: 'linux', title: 'Linux', count: 8 },
   ])
 
   // Filtered list skips empty sections.

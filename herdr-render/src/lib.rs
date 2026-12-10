@@ -87,8 +87,10 @@ fn bitmap_grid_base_px_lower(lower: &str) -> Option<f32> {
         Some(14.0)
     } else if lower == "glass tty vt220" {
         Some(20.0)
-    } else if lower == "print char 21" {
+    } else if lower == "print char 21" || lower == "pet me 64" || lower == "c64 pro mono" {
         Some(8.0)
+    } else if lower == "topaz unicode ks13" {
+        Some(16.0)
     } else if lower.contains("ibm vga")
         || lower.contains("perfect dos vga")
         || lower.starts_with("fixedsys excelsior")
@@ -1752,6 +1754,11 @@ mod tests {
         assert_eq!(bitmap_grid_base_px("Fixedsys Excelsior"), Some(16.0));
         assert_eq!(bitmap_grid_base_px("VT323"), Some(16.0));
         assert_eq!(bitmap_grid_base_px("Glass TTY VT220"), Some(20.0));
+        assert_eq!(bitmap_grid_base_px("Pet Me 64"), Some(8.0));
+        assert_eq!(bitmap_grid_base_px("C64 Pro Mono"), Some(8.0));
+        assert_eq!(bitmap_grid_base_px("Topaz Unicode KS13"), Some(16.0));
+        assert_eq!(bitmap_grid_base_px("IBM 3270"), None);
+        assert_eq!(bitmap_grid_base_px("Hack"), None);
         assert_eq!(bitmap_grid_base_px("Lucida Console"), None);
         assert_eq!(bitmap_grid_base_px("Inconsolata"), None);
         assert_eq!(bitmap_grid_base_px("Anonymous Pro"), None);
@@ -1766,6 +1773,11 @@ mod tests {
         assert_eq!(is_native_bitmap_size("Print Char 21", 8.0), Some(true));
         assert_eq!(is_native_bitmap_size("Print Char 21", 16.0), Some(true));
         assert_eq!(is_native_bitmap_size("Print Char 21", 13.3333), Some(false));
+        assert_eq!(is_native_bitmap_size("Pet Me 64", 16.0), Some(true));
+        assert_eq!(is_native_bitmap_size("Topaz Unicode KS13", 16.0), Some(true));
+        assert_eq!(is_native_bitmap_size("Topaz Unicode KS13", 24.0), Some(false));
+        assert_eq!(is_native_bitmap_size("Glass TTY VT220", 20.0), Some(true));
+        assert_eq!(is_native_bitmap_size("Glass TTY VT220", 16.0), Some(false));
         assert_eq!(is_native_bitmap_size("ProFontWindows", 12.0), Some(true));
         assert_eq!(is_native_bitmap_size("ProFontWindows", 14.4), Some(false));
         assert_eq!(is_native_bitmap_size("Terminus (TTF)", 16.0), Some(true));

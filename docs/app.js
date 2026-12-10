@@ -26,11 +26,20 @@
       case "apple-ii":
       case "classic-mac-os":
       case "ubuntu-human":
+      case "commodore-64":
+      case "atari-st":
+      case "dec-vt220":
+      case "haiku":
         return { shape: "block", blink: true };
       case "phosphor-amber":
       case "mac-os-x-pro":
       case "xterm":
+      case "mac-os-x-homebrew":
+      case "amiga-workbench":
+      case "kde-breeze":
         return { shape: "block", blink: false };
+      case "ibm-3270":
+        return { shape: "underline", blink: false };
       case "windows-vista":
       case "windows-7":
       case "system-7":
@@ -601,6 +610,8 @@
         case "campbell": return { bar: "#1f1f1f", fg: "#f2f2f2" };
         case "ms-dos": return { bar: "#000000", fg: "#aaaaaa" };
         case "phosphor-amber": return { bar: "#000000", fg: "#ffb000" };
+        case "phosphor-green": return { bar: "#000000", fg: "#33ff33" };
+        case "ibm-3270": return { bar: "#000000", fg: "#00ff00" };
         case "qbasic": return { bar: "#aaaaaa", fg: "#000000" };
         case "windows-95": return { bar: "#000080", fg: "#ffffff" };
         case "windows-98": return { bar: "#0a246a", fg: "#ffffff" };
@@ -617,6 +628,11 @@
         case "system-7": return { bar: "#dcdcdc", fg: "#111111" };
         case "mac-os-x-aqua": return { bar: "#e6edf6", fg: "#161b24" };
         case "mac-os-x-pro": return { bar: "#1c2027", fg: "#f2f4f8" };
+        case "mac-os-x-homebrew": return { bar: "#1c2027", fg: "#f2f4f8" };
+        case "amiga-workbench": return { bar: "#ffffff", fg: "#0055aa" };
+        case "commodore-64": return { bar: "#6c5eb5", fg: "#352879" };
+        case "bbc-micro": return { bar: "#000000", fg: "#ffff00" };
+        case "atari-st": return { bar: "#ffffff", fg: "#000000" };
         default: return { bar: "#dcdcdc", fg: "#111111" };
       }
     }
@@ -626,6 +642,9 @@
       case "cde": return { bar: "#2e4e73", fg: "#ffffff" };
       case "ubuntu-human": return { bar: "#24071b", fg: "#f5efea" };
       case "gnome-tango": return { bar: "#24292b", fg: "#eeeeec" };
+      case "dec-vt220": return { bar: "#050607", fg: "#d6dce4" };
+      case "kde-breeze": return { bar: "#31363b", fg: "#fcfcfc" };
+      case "haiku": return { bar: "#ffcb00", fg: "#000000" };
       default: return { bar: "#24292b", fg: "#eeeeec" };
     }
   }
@@ -678,7 +697,9 @@
         card.dataset.cursorBlink = cursorSpec.blink ? "true" : "false";
       }
       card.style.setProperty("--t-bg", c.bg);
-      card.style.setProperty("--t-fg", c.fg);
+      // OS cards show the text color the terminals get: toWtScheme lifts a faint
+      // foreground (Commodore 64 light blue on blue) to 4.5:1.
+      card.style.setProperty("--t-fg", os ? ensureContrast(c.fg, [c.bg], 4.5, isDark ? "#ffffff" : "#000000") : c.fg);
       card.style.setProperty("--t-frame", frameCol);
       card.style.setProperty("--t-border", borderCol);
       // Preview text keeps the theme's own hue; a color too pale to read on the
@@ -735,14 +756,15 @@
 
       const l1 = document.createElement("div");
       l1.className = "term-line";
-      const promptText =
-        os === "windows"
+      const ERA_PROMPTS = { "amiga-workbench": "1>", "commodore-64": "READY.", "bbc-micro": ">", "ibm-3270": "READY" };
+      const promptText = ERA_PROMPTS[theme.slug] ||
+        (os === "windows"
           ? theme.slug === "powershell" ? "PS C:\\>" : "C:\\>"
           : os === "mac"
             ? "~ %"
             : os === "linux"
               ? "~/projects $"
-              : "~";
+              : "~");
       l1.innerHTML = `<span class="t-prompt"></span> <span class="t-cmd">/themmey</span> <span class="t-arg"></span>`;
       l1.querySelector(".t-prompt").textContent = promptText;
       l1.querySelector(".t-arg").textContent = theme.slug;

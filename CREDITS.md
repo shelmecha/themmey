@@ -30,6 +30,7 @@ Some palettes in `hooks/themes.ts` are adapted from these projects; themmey give
 - **Dark Pastel** is a classic terminal scheme with no single maintainer; it comes from the collection below.
 - **Classic Windows & DOS Terminal Palettes** (`Campbell`, `Command Prompt` / `Vintage`, `PowerShell`, `Command Silver`, `Windows 3.1`, `MS-DOS` / `IBM 5153`, `QBasic`, `Phosphor Amber`, `Windows 95`, `Windows 98`, `Windows XP`, `Windows Vista`, and `Windows 7`) are adapted from Microsoft Windows Console / Windows Terminal defaults, classic desktop chrome eras, and IBM CGA/VGA BIOS & P3 CRT phosphor palettes.
 - **Vintage Mac & Linux Terminal Palettes** (`Apple II`, `Classic Mac OS`, `System 7`, `Mac OS X Aqua`, `Mac OS X Pro`, `Linux TTY`, `XTerm`, `CDE`, `Ubuntu Human`, and `GNOME Tango`) are original adaptations inspired by Apple II P31 phosphor hardware, classic Macintosh System 1–7 / OS X Aqua & Terminal.app Pro eras, Linux virtual console VGA colors, MIT X11 XTerm, Motif CDE, Ubuntu Human, and the Tango Desktop Project palette.
+- **Retro Machine & Unix Terminal Palettes** (`Phosphor Green`, `IBM 3270`, `Mac OS X Homebrew`, `Amiga Workbench`, `Commodore 64`, `BBC Micro`, `Atari ST`, `DEC VT220`, `KDE Breeze`, and `Haiku`) use each era's documented defaults: the IBM 5151 P39 green phosphor; the x3270 default 3279 `colorScheme` (X11 `rgb.txt` values; https://x3270.miraheze.org/wiki/ColorScheme_resource); Terminal.app's built-in Homebrew profile (via iTerm2-Color-Schemes `Homebrew`); the Workbench 1.x/2.x pens (`wb.os1`/`wb.os2` in the AmigaFFH R package, https://github.com/cran/AmigaFFH); Philip "Pepto" Timmermann's VIC-II palette (https://www.pepto.de/projects/colorvic/2001/); the BBC Micro MODE 7 / Mullard SAA5050 teletext colors; the Atari ST TOS default palette registers (as reproduced in EmuTOS `bios/screen.c`) and the SM124 monochrome desktop; the DEC VT220 white (P4) phosphor option (https://www.vt100.net/docs/tp83/chapter3.html); Konsole's `Breeze.colorscheme` (https://invent.kde.org/utilities/konsole); and Haiku Terminal's `kTermDefaults` (`src/apps/terminal/PrefHandler.cpp`, MIT, see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)).
 
 Terminal palettes for all of these except Cyberdream and Moonlight are read from **iTerm2-Color-Schemes** by Mark Badolato and contributors: https://github.com/mbadolato/iTerm2-Color-Schemes (its LICENSE file; each scheme belongs to its creator). Cyberdream comes from its own repo's Windows Terminal files, and Moonlight from its VS Code extension (https://open-vsx.org/extension/atomiks/moonlight).
 
@@ -37,7 +38,7 @@ Terminal palettes for all of these except Cyberdream and Moonlight are read from
 
 ## Bundled Retro OS Font Pack (`docs/fonts/`)
 
-Themmey bundles 13 period-accurate monospace TrueType fonts in `docs/fonts/` to power both offline user-level OS font installation and live `@font-face` rendering on the web showcase. All 13 files are unmodified upstream `.ttf` releases. In particular, `PrintChar21.ttf` is distributed strictly **byte-for-byte unmodified** alongside its verbatim license notice in [`docs/fonts/PrintChar21.LICENSE.txt`](./docs/fonts/PrintChar21.LICENSE.txt).
+Themmey bundles 16 period-accurate monospace TrueType fonts in `docs/fonts/` to power both offline user-level OS font installation and live `@font-face` rendering on the web showcase. All 16 files are unmodified upstream `.ttf` releases. In particular, `PrintChar21.ttf` is distributed strictly **byte-for-byte unmodified** alongside its verbatim license notice in [`docs/fonts/PrintChar21.LICENSE.txt`](./docs/fonts/PrintChar21.LICENSE.txt).
 
 | File (`docs/fonts/`) | Font Family (SFNT Name ID 1) | PostScript (ID 6) | Size (bytes) | SHA-256 | Upstream Source | License |
 |---|---|---|---|---|---|---|
@@ -54,6 +55,9 @@ Themmey bundles 13 period-accurate monospace TrueType fonts in `docs/fonts/` to 
 | `MesloLGS-Regular.ttf` | `Meslo LG S` | `MesloLGS-Regular` | 636,152 | `9f142c57ab4fd32f0af16b750e42fe3421013ac83d384439aff9eed0f89b884a` | https://github.com/andreberg/Meslo-Font (`v1.2.1`) | Apache License 2.0 |
 | `Fixed6x13-Regular.ttf` | `Fixed 6x13` | `Fixed6x13-Regular` | 385,988 | `aeaaddb8b058e2fad0dff134aaa724c4068bfad116036aaaad4f91a7753eec66` | https://github.com/jeebuscrossaint/misc-fixed-ttf/blob/89bdc83898eaac21d5c162c36348e7be78bb6903/ttf/Fixed6x13-Regular.ttf (from Markus Kuhn's X11 `ucs-fonts`) | Public Domain / CC0-1.0 |
 | `DejaVuSansMono.ttf` | `DejaVu Sans Mono` | `DejaVuSansMono` | 340,712 | `b4a6c3e4faab8773f4ff761d56451646409f29abedd68f05d38c2df667d3c582` | https://github.com/dejavu-fonts/dejavu-fonts/releases/tag/version_2_37 | Bitstream Vera / Arev / Public Domain |
+| `Glass_TTY_VT220.ttf` | `Glass TTY VT220` | `Glass_TTY_VT220` | 88,404 | `cc4d515abd736808f429f2df2fe950b6c13468c7a889a7032d074aa05f246958` | https://github.com/svofski/glasstty/blob/2bed112c6844db70fbd857ab138d3fc283439102/Glass_TTY_VT220.ttf | Public Domain (Unlicense) |
+| `3270-Regular.ttf` | `IBM 3270` | `3270-Regular` | 255,248 | `81aa369c1f580253d3bc082de725039d0d95c5b7ccdc98107f3dabd0c76c561f` | https://github.com/rbanffy/3270font/releases/tag/v3.0.1 (`3270_fonts_d916271.zip`) | BSD 3-Clause |
+| `topaz_unicode_ks13_regular.ttf` | `Topaz Unicode KS13` | `TopazUnicodeKS13` | 123,660 | `c343fe1acc4abfc19bcfcc4eb473edae6fa9f02f81c5c57af6121a65058633d9` | https://gitlab.com/Screwtapello/topaz-unicode (CI `build` artifact at `cd250227581720b52233292763ef5d7379196e11`) | ISC License |
 
 ### Font Attributions & Full License Notices
 
@@ -536,4 +540,89 @@ be used in advertising or otherwise to promote the sale, use or other
 dealings in this Font Software without prior written authorization
 from Tavmjong Bah. For further information, contact: tavmjong @ free
 . fr.
+```
+
+#### 9. Glass TTY VT220 (`Glass_TTY_VT220.ttf`)
+- **Author**: Viacheslav Slavinsky (svofski), with contributors: https://github.com/svofski/glasstty (official page http://sensi.org/~svo/glasstty/).
+- **License**: "GlassTTY VT220 is free and unencumbered software released into the public domain" (The Unlicense, https://unlicense.org/).
+
+#### 10. IBM 3270 (`3270-Regular.ttf`, v3.0.1)
+- **Source**: https://github.com/rbanffy/3270font. Derived from the x3270 font.
+- **License**: BSD 3-Clause (the font) and SIL OFL 1.1 (the FontForge source, not bundled):
+
+```text
+Copyright 2022 The 3270font Authors (https://github.com/rbanffy/3270font)
+
+Copyright (c) 2011-2022, Ricardo Banffy.
+Copyright (c) 1993-2011, Paul Mattes.
+Copyright (c) 2004-2005, Don Russell.
+Copyright (c) 2004, Dick Altenbern.
+Copyright (c) 1990, Jeff Sparkes.
+Copyright (c) 1989, Georgia Tech Research Corporation (GTRC), Atlanta, GA 30332.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+    * Redistributions of source code must retain the above copyright notice,
+      this list of conditions and the following disclaimer.
+
+    * Redistributions in binary form must reproduce the above copyright notice,
+      this list of conditions and the following disclaimer in the documentation
+      and/or other materials provided with the distribution.
+
+    * Neither the name of Ricardo Banffy, Paul Mattes, Don Russell,
+      Dick Altenbern, Jeff Sparkes, GTRC nor the names of their contributors
+      may be used to endorse or promote products derived from this software
+      without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+IN NO EVENT SHALL RICARDO BANFFY, PAUL MATTES, DON RUSSELL, DICK ALTENBERN, JEFF
+SPARKES OR GTRC BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT
+OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+The Debian Logo glyph is based on the Debian Open Use Logo and is
+Copyright (c) 1999 Software in the Public Interest, Inc., and it is
+incorporated here under the terms of the Creative Commons
+Attribution-ShareAlike 3.0 Unported License. The logo is released
+under the terms of the GNU Lesser General Public License, version 3 or
+any later version, or, at your option, of the Creative Commons
+Attribution-ShareAlike 3.0 Unported License.
+
+Ubuntu, the Ubuntu logo and the Circle of Friends symbol are
+registered trademarks of Canonical Ltd.
+
+The Fontforge SFD font description file is optionally licensed under
+the SIL Open Font License v1.1 with no Reserved Font Name. This
+license is available with a FAQ at http://scripts.sil.org/OFL.
+```
+
+#### 11. Topaz Unicode KS13 (`topaz_unicode_ks13_regular.ttf`)
+- **Author**: Screwtapello, from the Amiga Kickstart 1.3 Topaz 8 ROM font: https://gitlab.com/Screwtapello/topaz-unicode
+- **License**:
+
+```text
+It is my understanding that bitmap fonts cannot practically be copyrighted,
+so you do not need any kind of licence to use this font. However, if you would
+like to be safe, and to cover the non-font contents of this repository (such
+as the README and build scripts), you can consider it under the ISC licence:
+
+Permission to use, copy, modify, and/or distribute this software for any purpose
+with or without fee is hereby granted, provided that the above copyright notice
+and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
+OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
 ```

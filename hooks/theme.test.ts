@@ -180,24 +180,24 @@ const nextPref = preferenceOf(dark)
 const schemeName = `Themmey ${dark.label}`
 const fallbackName = `Themmey ${fallback.label}`
 
-test('190 themes (including 23 OS themes: 13 Windows, 5 Mac, 5 Linux) have unique slugs and labels and valid colors', () => {
-  expect(THEMES).toHaveLength(190)
-  expect(new Set(THEMES.map(t => t.slug)).size).toBe(190)
-  expect(new Set(THEMES.map(t => t.label)).size).toBe(190)
+test('200 themes (including 33 OS themes: 15 Windows, 10 Mac, 8 Linux) have unique slugs and labels and valid colors', () => {
+  expect(THEMES).toHaveLength(200)
+  expect(new Set(THEMES.map(t => t.slug)).size).toBe(200)
+  expect(new Set(THEMES.map(t => t.label)).size).toBe(200)
   const windows = THEMES.filter(t => t.windows)
   const mac = THEMES.filter(t => themeOs(t) === 'mac')
   const linux = THEMES.filter(t => themeOs(t) === 'linux')
   const os = THEMES.filter(t => isOsTheme(t))
-  expect(windows).toHaveLength(13)
-  expect(windows.filter(t => t.dark)).toHaveLength(9)
+  expect(windows).toHaveLength(15)
+  expect(windows.filter(t => t.dark)).toHaveLength(11)
   expect(windows.filter(t => !t.dark)).toHaveLength(4)
-  expect(mac).toHaveLength(5)
-  expect(mac.filter(t => t.dark)).toHaveLength(2)
-  expect(mac.filter(t => !t.dark)).toHaveLength(3)
-  expect(linux).toHaveLength(5)
-  expect(linux.filter(t => t.dark)).toHaveLength(3)
-  expect(linux.filter(t => !t.dark)).toHaveLength(2)
-  expect(os).toHaveLength(23)
+  expect(mac).toHaveLength(10)
+  expect(mac.filter(t => t.dark)).toHaveLength(6)
+  expect(mac.filter(t => !t.dark)).toHaveLength(4)
+  expect(linux).toHaveLength(8)
+  expect(linux.filter(t => t.dark)).toHaveLength(5)
+  expect(linux.filter(t => !t.dark)).toHaveLength(3)
+  expect(os).toHaveLength(33)
   for (const t of windows) expect(themeOs(t)).toBe('windows')
   for (const t of THEMES) {
     expect(t.slug, t.label).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
@@ -1812,7 +1812,7 @@ test('Herdr & WT era metrics, spacing sync, WT point-size recovery, and render.j
   expect(JSON.parse(crashedRestore.text!)).toEqual({ antialiasingMode: 'aliased', font: 'Lucida Console' })
 })
 
-test('all 23 OS themes resolve era fonts, cursor specs, bold weights, WT window chrome, and Orca tokens', () => {
+test('all 33 OS themes resolve era fonts, cursor specs, bold weights, WT window chrome, and Orca tokens', () => {
   const bySlug = (slug: string) => THEMES.find(t => t.slug === slug)!
 
   // Platform fallbacks & probes for the 15 new OS themes.
@@ -1832,6 +1832,16 @@ test('all 23 OS themes resolve era fonts, cursor specs, bold weights, WT window 
     ['cde', 'Courier New', 'Monaco', 'DejaVu Sans Mono', 'aliased'],
     ['ubuntu-human', 'Consolas', 'Menlo', 'DejaVu Sans Mono', 'grayscale'],
     ['gnome-tango', 'Consolas', 'Menlo', 'DejaVu Sans Mono', 'grayscale'],
+    ['phosphor-green', 'Lucida Console', 'Monaco', 'DejaVu Sans Mono', 'aliased'],
+    ['ibm-3270', 'Lucida Console', 'Monaco', 'DejaVu Sans Mono', 'grayscale'],
+    ['dec-vt220', 'Lucida Console', 'Monaco', 'DejaVu Sans Mono', 'aliased'],
+    ['mac-os-x-homebrew', 'Consolas', 'Monaco', 'DejaVu Sans Mono', 'grayscale'],
+    ['amiga-workbench', 'Lucida Console', 'Monaco', 'DejaVu Sans Mono', 'aliased'],
+    ['commodore-64', 'Lucida Console', 'Monaco', 'DejaVu Sans Mono', 'aliased'],
+    ['bbc-micro', 'Lucida Console', 'Monaco', 'DejaVu Sans Mono', 'aliased'],
+    ['atari-st', 'Lucida Console', 'Monaco', 'DejaVu Sans Mono', 'aliased'],
+    ['kde-breeze', 'Consolas', 'Menlo', 'DejaVu Sans Mono', 'grayscale'],
+    ['haiku', 'Consolas', 'Menlo', 'DejaVu Sans Mono', 'grayscale'],
   ]
   for (const [slug, winFace, macFace, linuxFace, aa] of fontExpectations) {
     const theme = bySlug(slug)
@@ -1880,6 +1890,16 @@ test('all 23 OS themes resolve era fonts, cursor specs, bold weights, WT window 
     ['cde', 'bar', 'bar', true],
     ['ubuntu-human', 'block', 'filledBox', true],
     ['gnome-tango', 'bar', 'bar', true],
+    ['phosphor-green', 'underline', 'vintage', true],
+    ['ibm-3270', 'underline', 'vintage', false],
+    ['dec-vt220', 'block', 'filledBox', true],
+    ['mac-os-x-homebrew', 'block', 'filledBox', false],
+    ['amiga-workbench', 'block', 'filledBox', false],
+    ['commodore-64', 'block', 'filledBox', true],
+    ['bbc-micro', 'underline', 'vintage', true],
+    ['atari-st', 'block', 'filledBox', true],
+    ['kde-breeze', 'block', 'filledBox', false],
+    ['haiku', 'block', 'filledBox', true],
   ]
   for (const [slug, shape, wtShape, blink] of cursorExpectations) {
     const t = bySlug(slug)
@@ -1889,7 +1909,7 @@ test('all 23 OS themes resolve era fonts, cursor specs, bold weights, WT window 
 
   // wtIntenseTextStyle rule: omitted on Campbell (preserves WT default 'bright') and 700-bold Unix/macOS eras;
   // 'bright' on 16-color VGA/VT/conhost eras (preserves SGR 1 intensity without faux bold); 'none' on 1-bit monochrome Mac/Apple II eras.
-  for (const slug of ['mac-os-x-aqua', 'mac-os-x-pro', 'xterm', 'cde', 'ubuntu-human', 'gnome-tango']) {
+  for (const slug of ['mac-os-x-aqua', 'mac-os-x-pro', 'xterm', 'cde', 'ubuntu-human', 'gnome-tango', 'mac-os-x-homebrew', 'kde-breeze', 'haiku']) {
     const t = bySlug(slug)
     const m = retroMetricsOf(retroFontOf(t), { themeSlug: slug, wtPointSize: 10 })
     expect(m.herdrBoldWeight, slug).toBe(700)
@@ -1898,13 +1918,13 @@ test('all 23 OS themes resolve era fonts, cursor specs, bold weights, WT window 
   const campbellMetrics = retroMetricsOf(retroFontOf(bySlug('campbell')), { themeSlug: 'campbell', wtPointSize: 10 })
   expect(campbellMetrics.herdrBoldWeight).toBe(400)
   expect(campbellMetrics.wtIntenseTextStyle).toBeUndefined()
-  for (const slug of ['powershell', 'windows-vista', 'windows-7', 'windows-3-1', 'command-prompt', 'command-silver', 'ms-dos', 'qbasic', 'phosphor-amber', 'windows-95', 'windows-98', 'windows-xp', 'linux-tty']) {
+  for (const slug of ['powershell', 'windows-vista', 'windows-7', 'windows-3-1', 'command-prompt', 'command-silver', 'ms-dos', 'qbasic', 'phosphor-amber', 'windows-95', 'windows-98', 'windows-xp', 'linux-tty', 'phosphor-green', 'ibm-3270', 'dec-vt220', 'amiga-workbench', 'commodore-64']) {
     const t = bySlug(slug)
     const m = retroMetricsOf(retroFontOf(t), { themeSlug: slug, wtPointSize: 10 })
     expect(m.herdrBoldWeight, slug).toBe(400)
     expect(m.wtIntenseTextStyle, slug).toBe('bright')
   }
-  for (const slug of ['apple-ii', 'classic-mac-os', 'system-7']) {
+  for (const slug of ['apple-ii', 'classic-mac-os', 'system-7', 'atari-st', 'bbc-micro']) {
     const t = bySlug(slug)
     const m = retroMetricsOf(retroFontOf(t), { themeSlug: slug, wtPointSize: 10 })
     expect(m.herdrBoldWeight, slug).toBe(400)
@@ -1917,6 +1937,19 @@ test('all 23 OS themes resolve era fonts, cursor specs, bold weights, WT window 
   expect(toWtWindowTheme(bySlug('windows-xp')).tabRow.background).toBe('#0054E3')
   expect(toWtWindowTheme(bySlug('windows-vista')).tabRow.background).toBe('#102436')
   expect(toWtWindowTheme(bySlug('windows-7')).tabRow.background).toBe('#B9D1EA')
+  expect(toWtWindowTheme(bySlug('phosphor-green')).window.frame).toBe('#1F6B1F')
+  expect(toWtWindowTheme(bySlug('ibm-3270')).window.frame).toBe('#1F7A3A')
+  // Bundled era fonts win once installed: Topaz for the Amiga, Glass TTY for the VT220, IBM 3270 for the mainframe.
+  expect(retroFontOf(bySlug('amiga-workbench'), { platform: 'windows', installed: new Set(['Topaz Unicode KS13', 'PxPlus IBM VGA8']) }).face).toBe('Topaz Unicode KS13')
+  expect(retroFontOf(bySlug('dec-vt220'), { platform: 'linux', installed: new Set(['Glass TTY VT220', 'VT323']) }).face).toBe('Glass TTY VT220')
+  expect(retroFontOf(bySlug('ibm-3270'), { platform: 'macos', installed: new Set(['3270 Nerd Font Mono']) })).toEqual({ face: '3270 Nerd Font Mono', antialiasingMode: 'grayscale' })
+  expect(retroFontOf(bySlug('commodore-64'), { platform: 'windows', installed: new Set(['Pet Me 64', 'PxPlus IBM VGA8']) }).face).toBe('Pet Me 64')
+  expect(retroFontOf(bySlug('commodore-64'), { platform: 'windows', installed: new Set(['PxPlus IBM VGA8']) }).face).toBe('PxPlus IBM VGA8')
+  expect(retroFontOf(bySlug('kde-breeze'), { platform: 'linux', installed: new Set(['Hack', 'DejaVu Sans Mono']) }).face).toBe('Hack')
+  expect(retroFontOf(bySlug('haiku'), { platform: 'linux', installed: new Set(['DejaVu Sans Mono']) }).face).toBe('DejaVu Sans Mono')
+  expect(retroFontOf(bySlug('mac-os-x-homebrew'), { platform: 'macos', installed: new Set(['Andale Mono', 'Monaco']) }).face).toBe('Andale Mono')
+  expect(retroHerdrFontSizeOf('Topaz Unicode KS13')).toBe(16)
+  expect(retroHerdrFontSizeOf('Pet Me 64')).toBe(16)
 
   // WT accepts non-Windows OS themes for cursorShape + retro font without writing WT window chrome.
   const wtBase = JSON.stringify({
@@ -2430,11 +2463,11 @@ function decodeBase64Json(b64: string): Record<string, unknown> {
   return JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>
 }
 
-test('hooks/fonts resolves all 23 OS themes: native preference, bundled twins, exact NF twins, loose lookalikes, and prompt labels', () => {
+test('hooks/fonts resolves all 33 OS themes: native preference, bundled twins, exact NF twins, loose lookalikes, and prompt labels', () => {
   const osThemes = THEMES.filter(isOsTheme)
-  expect(osThemes).toHaveLength(23)
-  expect(Object.keys(THEME_FONT_TARGETS)).toHaveLength(23)
-  expect(BUNDLED_FONTS).toHaveLength(13)
+  expect(osThemes).toHaveLength(33)
+  expect(Object.keys(THEME_FONT_TARGETS)).toHaveLength(33)
+  expect(BUNDLED_FONTS).toHaveLength(16)
 
   // Every OS theme has a valid target in THEME_FONT_TARGETS & BUNDLED_FONTS
   for (const theme of osThemes) {
@@ -3185,7 +3218,7 @@ test('updateHerdrFonts tolerates Rust f32 serialization without falsely marking 
 
 test('every OS theme obeys historical contract across THEME_FONT_TARGETS, RETRO_FONT_FILES, retroFontOf, retroMetricsOf, and retroCursorSpecOf', () => {
   const osThemes = THEMES.filter(isOsTheme)
-  expect(osThemes.length).toBeGreaterThanOrEqual(23)
+  expect(osThemes.length).toBeGreaterThanOrEqual(33)
 
   for (const theme of osThemes) {
     const os = themeOs(theme)

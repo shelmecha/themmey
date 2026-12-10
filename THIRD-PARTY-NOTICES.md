@@ -28,6 +28,7 @@ Each project below is under the MIT license. Its copyright line is given as its 
 | [Poimandres](https://github.com/drcmda/poimandres-theme) | Copyright (c) 2023 drcmda |
 | [Sonokai](https://github.com/sainnhe/sonokai) | Copyright (c) 2020 sainnhe |
 | [iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes) | Copyright (c) 2011 to Present Mark Badolato |
+| [Haiku Terminal](https://github.com/haiku/haiku/blob/master/src/apps/terminal/PrefHandler.cpp) | Copyright 2003-2015, Haiku, Inc. All Rights Reserved. |
 
 ```text
 Permission is hereby granted, free of charge, to any person obtaining a copy
