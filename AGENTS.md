@@ -40,7 +40,7 @@ Before writing code, verify the real OS/hardware defaults for the era:
 
 1. `hooks/themes.ts` — add the palette entry (one JSON line per theme, `os` + optional `windows: true`).
 2. `hooks/theme.ts` — update `RETRO_FONT_FILES`, `retroFontProbesFor`, `retroFontOf`, `retroCursorSpecOf`, `wtWindowColors` (if Windows), `HERDR_*PX_FACES` (if fixed-grid bitmap), and `retroMetricsOf`.
-3. `hooks/fonts.ts` — add `THEME_FONT_TARGETS[slug]` and (if adding a new font) `BUNDLED_FONTS` entry + `themeSlugs`.
+3. `hooks/fonts.ts` — add `THEME_FONT_TARGETS[slug]` and (if adding a new font) `BUNDLED_FONTS` entry + `themeSlugs`. Set `bytesApprox` to the exact file size, because font sync rewrites a user's Themmey-owned copy whose size differs.
 4. `docs/fonts/` — drop unmodified upstream `.ttf` if introducing a new bundled font.
 5. `herdr-render/src/lib.rs` — add `bitmap_grid_base_px_lower` match + unit test if introducing a new fixed-grid bitmap font.
 6. `docs/styles.css` & `docs/app.js` — add `@font-face` (always put `local(...)` ahead of `url("./fonts/...")`), era `.theme-card` font/line-height/chrome rules, and titlebar colors if needed.
