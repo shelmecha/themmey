@@ -1449,3 +1449,65 @@ test('Milestone 4: offline font bundle, CLI fonts/queue, agy-hook Herdr prompt/r
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
+
+test('herdr-mod favorites: unfavoriting in Favorites previews the newly selected row, and a failed save rolls back', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'themmey-favs-'));
+  try {
+    const modDir = join(dir, 'mod');
+    mkdirSync(modDir, { recursive: true });
+    writeFileSync(join(modDir, 'main.js'), readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'herdr-mod', 'main.js'), 'utf8'));
+    writeFileSync(join(modDir, 'catalog.js'), buildCatalogModule());
+    writeFileSync(join(modDir, 'cli-path.js'), 'export const CLI_PATH = "cli.mjs";\n');
+    const mainUrl = new URL(`file:///${join(modDir, 'main.js').replace(/\\/g, '/')}`).href;
+    const probe = `
+      import assert from 'node:assert/strict';
+      import { registerHooks } from 'node:module';
+      const el = () => new Proxy({}, { get: (_t, p) => (p === 'then' ? undefined : () => el()) });
+      globalThis.__el = el;
+      globalThis.__favOk = true;
+      globalThis.__execCalls = [];
+      const stubs = {
+        'gpui-kit': 'export class View {}; export const div = () => globalThis.__el();',
+        'gpui-base': 'export const v_flex = () => globalThis.__el(); export const h_flex = v_flex; export class InputState { static new(o) { const s = new InputState(); s.opts = o; return s; } on() {} value() { return ""; } set_value() {} focus() {} } export const Input = { new: () => globalThis.__el() };',
+        herdr: 'export const exec = async (cmd, args) => { globalThis.__execCalls.push(args); if (args[1] === "fav") return globalThis.__favOk ? { code: 0, stdout: JSON.stringify({ ok: true, favorites: globalThis.__favResult }) } : { code: 1, stdout: "" }; return { code: 0, stdout: "{}" }; }; export const theme = () => ({}); export const props = () => ({}); export const closeOverlay = () => {}; export const checking = () => true; export const notify = () => {};',
+      };
+      registerHooks({ resolve(spec, ctx, next) { return stubs[spec] ? { url: 'data:text/javascript,' + encodeURIComponent(stubs[spec]), shortCircuit: true } : next(spec, ctx); } });
+      const { default: Picker } = await import(${JSON.stringify(mainUrl)});
+      const timers = [];
+      const spawned = [];
+      const cx = { focus_handle: () => ({}), timer: { after: (_ms, fn) => timers.push(fn) }, spawn: (fn) => spawned.push(fn(cx)), notify() {}, stop_propagation() {} };
+      const p = new Picker();
+      p.init({}, cx);
+      await Promise.all(spawned.splice(0));
+      p.baselineLoaded = true;
+      p.openedSlug = 'sakura-fog';
+      p.favorites = ['apple-ii', 'ubuntu-human'];
+      p.section = 'favorites';
+      p.at = 0;
+      const [, second] = p.filtered().map((t) => t.slug);
+
+      // 1. Unfavorite the highlighted row: the next row is now selected and must be previewed.
+      timers.length = 0;
+      globalThis.__favResult = [second];
+      p.toggleFav(cx);
+      assert.equal(p.filtered()[p.at].slug, second);
+      assert.equal(timers.length, 1, 'a try-on is scheduled for the newly selected favorite');
+      await Promise.all(spawned.splice(0));
+      assert.deepEqual(p.favorites, [second]);
+
+      // 2. A failed save restores the list and says so.
+      globalThis.__favOk = false;
+      p.section = 'dark';
+      p.at = 0;
+      const before = [...p.favorites];
+      p.toggleFav(cx);
+      assert.notDeepEqual(p.favorites, before);
+      await Promise.all(spawned.splice(0));
+      assert.deepEqual(p.favorites, before);
+      assert.equal(p.statusNote, 'Favorite not saved');
+    `;
+    execFileSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', cwd: dir });
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});

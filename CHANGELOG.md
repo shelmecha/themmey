@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.1
+
+- Herdr picker favorites (`herdr-mod/main.js`): unfavoriting a theme in the Favorites tab now previews the theme the cursor lands on, so Enter never applies a theme you have not seen; a favorite that fails to save rolls back and shows `Favorite not saved`.
+- Safer Herdr writes (`agy-plugin/themmey-cli.mjs`): Herdr `settings.json`, `render.json`, the Herdr theme file and the live Claude theme are written atomically, and Windows rename locks from antivirus or the indexer are retried before falling back.
+
 ## 0.9.0
 
 - Fonts follow theme updates (`hooks/fonts.ts`, `hooks/register.tsx`, `agy-plugin/themmey-cli.mjs`, `agy-plugin/install.mjs`): once you have installed any Themmey font, each session start and each `node agy-plugin/install.mjs` installs bundled fonts added since your last update and rewrites outdated Themmey-owned font files. New `/themmey fonts sync` runs it on demand; users who never installed a Themmey font keep the per-theme install prompt.

@@ -378,24 +378,36 @@ export default class ThemmeyPicker extends View {
     const items = this.filtered();
     const sel = items[this.at];
     if (!sel) return;
-    const exists = this.favorites.includes(sel.slug);
-    this.favorites = exists
-      ? this.favorites.filter((s) => s !== sel.slug)
-      : [...this.favorites, sel.slug];
-    if (this.section === "favorites" && this.at >= this.filtered().length) {
-      const items = this.filtered();
-      this.at = Math.max(0, items.length - 1);
-      this.ensureSelectedVisible(this.buildDisplayRows(items));
-    }
+    const prevFavorites = this.favorites;
+    const exists = prevFavorites.includes(sel.slug);
+    const setFavorites = (next, cx) => {
+      const before = this.filtered()[this.at]?.slug;
+      this.favorites = next;
+      if (this.section !== "favorites") return;
+      // The Favorites list changed under the cursor: keep the row in range and preview what is now selected.
+      const list = this.filtered();
+      this.at = Math.max(0, Math.min(this.at, list.length - 1));
+      this.ensureSelectedVisible(this.buildDisplayRows(list));
+      if (list.length && list[this.at].slug !== before) this.scheduleTryOn(cx);
+    };
+    setFavorites(exists ? prevFavorites.filter((s) => s !== sel.slug) : [...prevFavorites, sel.slug], cx);
     cx.spawn(async (cx) => {
+      let saved = false;
       try {
         const res = await exec("node", [CLI_PATH, "fav", sel.slug, "--json"], { timeout: 4000 });
         if (res.code === 0 && res.stdout) {
           const out = JSON.parse(res.stdout);
-          if (out.ok && Array.isArray(out.favorites)) this.favorites = out.favorites;
-          cx.notify();
+          if (out.ok && Array.isArray(out.favorites)) {
+            saved = true;
+            if (out.favorites.join("\n") !== this.favorites.join("\n")) setFavorites(out.favorites, cx);
+          }
         }
       } catch {}
+      if (!saved && !this.closingAction) {
+        setFavorites(prevFavorites, cx);
+        this.statusNote = "Favorite not saved";
+      }
+      cx.notify();
     });
     cx.notify();
   }

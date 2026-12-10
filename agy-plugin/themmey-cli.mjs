@@ -151,12 +151,25 @@ function readJsonObj(filePath) {
   return {};
 }
 
+// Windows briefly refuses renames onto a file that antivirus, the indexer or a reader holds open.
+function renameWithRetry(from, to) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      renameSync(from, to);
+      return;
+    } catch (err) {
+      if (attempt >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(err?.code)) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20 * (attempt + 1));
+    }
+  }
+}
+
 function writeAtomic(filePath, text) {
   mkdirSync(dirname(filePath), { recursive: true });
   const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
   try {
     writeFileSync(tmp, text, 'utf8');
-    renameSync(tmp, filePath);
+    renameWithRetry(tmp, filePath);
   } catch {
     try { unlinkSync(tmp); } catch {}
     writeFileSync(filePath, text, 'utf8');
@@ -1106,7 +1119,7 @@ async function applyHerdrPreviewFast({ root, env, home, theme, windowsFont, them
     const nextHerdrTheme = themeMod.toHerdrTheme(theme);
     mkdirSync(dirname(themePath), { recursive: true });
     if (!existsSync(themePath) || readFileSync(themePath, 'utf8') !== nextHerdrTheme) {
-      writeFileSync(themePath, nextHerdrTheme, 'utf8');
+      writeAtomic(themePath, nextHerdrTheme);
     }
 
     const baseNext = themeMod.updateHerdrSettings(oldSettings, theme);
@@ -1127,7 +1140,7 @@ async function applyHerdrPreviewFast({ root, env, home, theme, windowsFont, them
       if (renderRes.antialiasingMode) nextSlot.antialiasingMode = renderRes.antialiasingMode;
       if (renderRes.renderFont) nextSlot.renderFont = renderRes.renderFont;
       if (renderRes.text !== undefined && renderRes.text !== oldRender) {
-        writeFileSync(renderPath, renderRes.text, 'utf8');
+        writeAtomic(renderPath, renderRes.text);
       }
     }
 
@@ -1149,14 +1162,14 @@ async function applyHerdrPreviewFast({ root, env, home, theme, windowsFont, them
     }
 
     if (fontRes.text !== oldSettings) {
-      writeFileSync(settingsPath, fontRes.text, 'utf8');
+      writeAtomic(settingsPath, fontRes.text);
     }
   }
 
   const liveDir = `${home}/.claude/themes`;
   if (existsSync(liveDir)) {
     const livePath = `${liveDir}/${themeMod.LIVE_SLUG}.json`;
-    writeFileSync(livePath, JSON.stringify(themeMod.toLiveTheme(theme), null, 2) + '\n', 'utf8');
+    writeAtomic(livePath, JSON.stringify(themeMod.toLiveTheme(theme), null, 2) + '\n');
   }
 }
 
