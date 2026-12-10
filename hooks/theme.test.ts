@@ -105,6 +105,7 @@ import {
   updateHerdrFonts,
   updateHerdrRender,
   retroHerdrFontSizeOf,
+  herdrZoomedGridSize,
   extractWtActiveFontSize,
   updateWarpFont,
   normalizeVscodeRetroState,
@@ -1950,6 +1951,17 @@ test('all 33 OS themes resolve era fonts, cursor specs, bold weights, WT window 
   expect(retroFontOf(bySlug('mac-os-x-homebrew'), { platform: 'macos', installed: new Set(['Andale Mono', 'Monaco']) }).face).toBe('Andale Mono')
   expect(retroHerdrFontSizeOf('Topaz Unicode KS13')).toBe(16)
   expect(retroHerdrFontSizeOf('Pet Me 64')).toBe(16)
+  // Herdr multiplies font_size by its zoom: bitmap faces land back on their native strike, vector faces keep their size.
+  expect(herdrZoomedGridSize({ fixedSize: true, herdrFontSize: 16 }, 0.8999999761581421)).toBe(17.7778)
+  expect(Math.abs(Math.fround(17.7778) * Math.fround(0.8999999761581421) - 16) < 0.001).toBe(true)
+  expect(herdrZoomedGridSize({ fixedSize: true, herdrFontSize: 16 }, 1.5)).toBe(21.3333)
+  expect(herdrZoomedGridSize({ fixedSize: true, herdrFontSize: 16 }, 1)).toBe(16)
+  expect(herdrZoomedGridSize({ fixedSize: true, herdrFontSize: 16 }, 'x')).toBe(16)
+  expect(herdrZoomedGridSize({ fixedSize: false, herdrFontSize: 13.3333 }, 0.9)).toBe(13.3333)
+  const amigaSpec = retroFontOf(bySlug('amiga-workbench'), { platform: 'windows', installed: new Set(['Topaz Unicode KS13']) })
+  const amigaHerdrFonts = updateHerdrFonts(JSON.stringify({ zoom: 0.9, font: 'Cascadia Mono', ui_font: 'Geist' }), amigaSpec, {}, { themeSlug: 'amiga-workbench' })
+  // Bitmap faces stay out of ui_font: mod text sizes never land on the pixel grid.
+  expect(JSON.parse(amigaHerdrFonts.text)).toMatchObject({ font: 'Topaz Unicode KS13', ui_font: 'Geist', font_size: 17.7778 })
   // Amiga Workbench chrome stays darker than #0055aa so Herdr preserves the vivid orange pen instead of bleaching it to pale peach.
   const amigaHerdr = toHerdrColors(bySlug('amiga-workbench'))
   expect(amigaHerdr.background).toBe('#0055aa')

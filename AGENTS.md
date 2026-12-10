@@ -30,6 +30,7 @@ Before writing code, verify the real OS/hardware defaults for the era:
   - **Modern Windows Terminal** (`Campbell`): `herdrBoldWeight: 400`, omit `wtIntenseTextStyle` override.
 - **Native bitmap pixel grid (`retroMetricsOf` + `herdr-render/src/lib.rs`):**
   - Any fixed-grid bitmap font MUST declare its exact native pixel strike (`8`, `12`, `13`, `14`, `16`, or `20` px) in `HERDR_*PX_FACES` in `hooks/theme.ts` **and** in `bitmap_grid_base_px_lower` in `herdr-render/src/lib.rs` so DirectWrite renders crisp 1-bit aliased strokes at 1×/2× integer multiples and auto-smooths fractional zoom.
+  - Herdr multiplies `font_size` by its app `zoom`: write fixed-grid sizes through `herdrZoomedGridSize` so the on-screen size stays a whole multiple of the strike, and keep fixed-grid faces out of `ui_font` (mod text sizes never land on the grid).
   - Keep `Math.fround` float tolerance in `sameSlotValue` (`hooks/theme.ts`) so Herdr's Rust `f32` serialization never falsely marks `font_size` or `terminal_line_height` as `userOwned`.
 - **Cursor shape & blink (`retroCursorSpecOf`):**
   - Match the era's real cursor (`block` + blink for DOS/QBasic/Apple II/Classic Mac/Ubuntu/C64/Atari ST/VT220/Haiku; steady `block` for Phosphor Amber/OS X Pro/Homebrew/XTerm/Amiga/KDE Breeze; steady `underline` for IBM 3270; `bar` + blink for Vista/7/System 7/Aqua/CDE/GNOME; `underline`/`vintage` + blink for Win 3.1/95/98/XP/Command Prompt/PowerShell/Campbell/Linux TTY/Phosphor Green/BBC Micro).
