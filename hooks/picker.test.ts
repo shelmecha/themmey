@@ -5361,3 +5361,32 @@ test('missing Orca profile DB leaves render.json untouched and ORCA_USER_DATA_PA
   await $.command.run({ ...RUN, args: 'qbasic --font' })
   expect(seenUserData).toEqual([customData])
 })
+
+test('fonts install mirrors bundled fonts into Herdr fonts/ for live terminal loading and uninstall removes owned copies', async ($, on) => {
+  const { files } = mockFontInstallerWorld(on)
+  const herdrDir = `${HOME}/.config/herdr-app`
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  files.set(`${herdrDir}/settings.json`, JSON.stringify({ font: 'JetBrains Mono', ui_font: 'Geist' }, null, 2))
+  // Simulate a font already provided by the Themmey Herdr mod (should not be duplicated) and a pre-existing user font (must not be clobbered or deleted).
+  files.set(`${herdrDir}/mods/themmey/fonts/Glass_TTY_VT220.ttf`, 'MOD_VT220')
+  files.set(`${herdrDir}/fonts/3270-Regular.ttf`, 'USER_3270')
+  await $.session.start(START)
+
+  const instAmiga = await $.command.run({ ...RUN, args: 'fonts install amiga-workbench' })
+  expect(instAmiga.exitCode).toBeUndefined()
+  expect(files.get(`${herdrDir}/fonts/topaz_unicode_ks13_regular.ttf`)).toBe('TTF_BYTES:topaz_unicode_ks13_regular.ttf')
+
+  const instVt = await $.command.run({ ...RUN, args: 'fonts install dec-vt220' })
+  expect(instVt.exitCode).toBeUndefined()
+  expect(files.has(`${herdrDir}/fonts/Glass_TTY_VT220.ttf`)).toBe(false)
+
+  const inst3270 = await $.command.run({ ...RUN, args: 'fonts install ibm-3270' })
+  expect(inst3270.exitCode).toBeUndefined()
+  expect(files.get(`${herdrDir}/fonts/3270-Regular.ttf`)).toBe('USER_3270')
+
+  const uninst = await $.command.run({ ...RUN, args: 'fonts uninstall' })
+  expect(uninst.exitCode).toBeUndefined()
+  expect(files.has(`${herdrDir}/fonts/topaz_unicode_ks13_regular.ttf`)).toBe(false)
+  expect(files.get(`${herdrDir}/fonts/3270-Regular.ttf`)).toBe('USER_3270')
+})

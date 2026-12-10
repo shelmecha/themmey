@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Installs or uninstalls Themmey's Antigravity CLI plugin (~/.gemini/config/plugins/themmey)
 // and optional native Herdr GPUI overlay mod (~/.config/herdr-app/mods/themmey).
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { stripTypeScriptTypes } from 'node:module';
 import { homedir } from 'node:os';
@@ -237,6 +237,17 @@ export function installAgyAndHerdr(opts = parseInstallArgs([])) {
     writeFileSync(join(herdrModDir, 'catalog.js'), buildCatalogModule(), 'utf8');
     const cliTarget = join(pluginDir, 'themmey-cli.mjs').replace(/\\/g, '/');
     writeFileSync(join(herdrModDir, 'cli-path.js'), `export const CLI_PATH = ${JSON.stringify(cliTarget)};\n`, 'utf8');
+    // Herdr loads .ttf/.otf files from mods/*/fonts/ live on every look change, whereas newly installed
+    // OS fonts are not seen by Herdr's terminal font validator until restart.
+    const herdrFontsDst = join(herdrModDir, 'fonts');
+    rmSync(herdrFontsDst, { recursive: true, force: true });
+    if (existsSync(fontsSrc)) {
+      mkdirSync(herdrFontsDst, { recursive: true });
+      for (const name of readdirSync(fontsSrc)) {
+        if (!/\.(ttf|otf)$/i.test(name)) continue;
+        cpSync(join(fontsSrc, name), join(herdrFontsDst, name), { force: true });
+      }
+    }
     herdrInstalled = true;
   }
 

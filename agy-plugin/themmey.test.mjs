@@ -199,6 +199,9 @@ test('install.mjs stages standalone agy plugin and Herdr mod, validates strictly
     assert.equal(existsSync(join(res.pluginDir, 'runtime', 'hooks', 'register.tsx')), true);
     assert.equal(existsSync(join(herdrHome, 'mods', 'themmey', 'mod.json')), true);
     assert.equal(existsSync(join(herdrHome, 'mods', 'themmey', 'catalog.js')), true);
+    assert.equal(existsSync(join(herdrHome, 'mods', 'themmey', 'fonts', 'topaz_unicode_ks13_regular.ttf')), true);
+    assert.equal(existsSync(join(herdrHome, 'mods', 'themmey', 'fonts', 'Glass_TTY_VT220.ttf')), true);
+    assert.equal(existsSync(join(herdrHome, 'mods', 'themmey', 'fonts', 'PrintChar21.LICENSE.txt')), false);
 
     const cfg = JSON.parse(readFileSync(join(agyCfg, 'config.json'), 'utf8'));
     assert.equal(cfg.plugins.themmey.enabled, true);

@@ -70,6 +70,7 @@ export type FontManifestEntry = {
   registryName?: string
   loadedCount: number
   loadedResource?: boolean
+  herdrPaths?: string[]
   installedAt: string
 }
 
@@ -1064,6 +1065,9 @@ function normalizeManifest(raw: unknown): FontManifest {
       const loadedCount = typeof e.loadedCount === 'number' && Number.isFinite(e.loadedCount) && e.loadedCount >= 0
         ? Math.floor(e.loadedCount)
         : (e.loadedResource ? 1 : 0)
+      const herdrPaths = Array.isArray(e.herdrPaths)
+        ? [...new Set(e.herdrPaths.filter((p): p is string => typeof p === 'string' && p.length > 0))]
+        : []
       fonts[id] = {
         id: typeof e.id === 'string' && e.id ? e.id : id,
         family: typeof e.family === 'string' ? e.family : '',
@@ -1075,6 +1079,7 @@ function normalizeManifest(raw: unknown): FontManifest {
         ...(typeof e.registryName === 'string' && e.registryName ? { registryName: e.registryName } : {}),
         loadedCount,
         ...(loadedCount > 0 ? { loadedResource: true } : {}),
+        ...(herdrPaths.length > 0 ? { herdrPaths } : {}),
         installedAt: typeof e.installedAt === 'string' ? e.installedAt : '',
       }
     }
@@ -1547,6 +1552,67 @@ async function readFontBase64($: EngineInterface, srcPath: string): Promise<stri
   throw new Error(`Unable to read font bytes from ${srcPath}`)
 }
 
+async function resolveHerdrConfigDirs($: EngineInterface, root: string): Promise<string[]> {
+  const cleanRoot = fsPath(root)
+  const [herdrAppHome, xdgConfig, userProfile, homeEnv] = await Promise.all([
+    $.env.get('HERDR_APP_HOME').then(v => fsPath(v || '')),
+    $.env.get('XDG_CONFIG_HOME').then(v => fsPath(v || '')),
+    $.env.get('USERPROFILE').then(v => fsPath(v || '')),
+    $.env.get('HOME').then(v => fsPath(v || '')),
+  ])
+  const candidates = [...new Set([
+    ...(herdrAppHome ? [herdrAppHome] : []),
+    ...(xdgConfig ? [`${xdgConfig}/herdr-app`] : []),
+    `${cleanRoot}/.config/herdr-app`,
+    ...(userProfile ? [`${userProfile}/.config/herdr-app`] : []),
+    ...(homeEnv ? [`${homeEnv}/.config/herdr-app`] : []),
+  ])]
+  const out: string[] = []
+  for (const dir of candidates) {
+    if (await safeExists($, `${dir}/settings.json`)) out.push(dir)
+  }
+  return out
+}
+
+// Herdr caches system fonts at startup for its terminal font validator, but reloads .ttf/.otf
+// files in herdr-app/fonts/ and mods/*/fonts/ live on every look change.
+async function mirrorFontToHerdr(
+  $: EngineInterface,
+  font: BundledFontSpec,
+  herdrDirs: readonly string[],
+  existingPaths?: readonly string[],
+  forceUpdate = false,
+): Promise<string[]> {
+  const owned = new Set(existingPaths ?? [])
+  if (herdrDirs.length === 0) return [...owned]
+  let cachedBase64: string | undefined
+  const getBase64 = async () => {
+    if (cachedBase64 === undefined) {
+      cachedBase64 = await readFontBase64($, `${fsPath($.plugin.root)}/docs/fonts/${font.fileName}`)
+    }
+    return cachedBase64
+  }
+  for (const dir of herdrDirs) {
+    if (await safeExists($, `${dir}/mods/themmey/fonts/${font.fileName}`)) continue
+    const target = `${dir}/fonts/${font.fileName}`
+    try {
+      if (owned.has(target)) {
+        if (forceUpdate || !(await safeExists($, target))) {
+          await $.fs.write(target, { base64: await getBase64() })
+        }
+      } else if (!(await safeExists($, target))) {
+        const wr = await $.fs.write(target, { base64: await getBase64() }, { ifVersion: 0 })
+        if (wr === undefined || !('isSet' in wr) || wr.isSet === true) {
+          owned.add(target)
+        }
+      }
+    } catch {
+      // Best-effort live Herdr mirror; never fail OS font install if Herdr dir is unwritable.
+    }
+  }
+  return [...owned]
+}
+
 export async function installFonts(
   $: EngineInterface,
   root: string,
@@ -1562,6 +1628,7 @@ export async function installFonts(
         : 'linux'
   )
   const isWindows = isWindowsPathOrPlatform(root, detectedPlatform)
+  const herdrDirs = await resolveHerdrConfigDirs($, root)
   const requestedIds = [...new Set(fontIds.map(id => findBundledFont(id)?.id ?? id))]
   const installed: string[] = []
   const skippedExisting: string[] = []
@@ -1683,6 +1750,7 @@ export async function installFonts(
         })
       } else {
         if (detectedPlatform === 'linux') linuxInstalledAny = true
+        const herdrPaths = await mirrorFontToHerdr($, font, herdrDirs, prevEntry?.herdrPaths)
         if (ownedFile) {
           working.fonts[font.id] = {
             id: font.id,
@@ -1693,13 +1761,14 @@ export async function installFonts(
             ownedFile: true,
             ownedRegistry: false,
             loadedCount: 0,
+            ...(herdrPaths.length > 0 ? { herdrPaths } : {}),
             installedAt: prevEntry?.installedAt || new Date().toISOString(),
           }
           dirty = true
           if (createdFileHere) installed.push(font.id)
           else skippedExisting.push(font.id)
         } else {
-          if (!prevEntry) {
+          if (!prevEntry || herdrPaths.length !== (prevEntry.herdrPaths?.length ?? 0)) {
             working.fonts[font.id] = {
               id: font.id,
               family: font.family,
@@ -1709,7 +1778,8 @@ export async function installFonts(
               ownedFile: false,
               ownedRegistry: false,
               loadedCount: 0,
-              installedAt: new Date().toISOString(),
+              ...(herdrPaths.length > 0 ? { herdrPaths } : {}),
+              installedAt: prevEntry?.installedAt || new Date().toISOString(),
             }
             dirty = true
           }
@@ -1738,6 +1808,7 @@ export async function installFonts(
           failed.push({ id: item.font.id, error: regError || 'Windows font registration failed' })
           return
         }
+        const herdrPaths = await mirrorFontToHerdr($, item.font, herdrDirs, item.prevEntry?.herdrPaths)
         working.fonts[item.font.id] = {
           id: item.font.id,
           family: item.font.family,
@@ -1749,6 +1820,7 @@ export async function installFonts(
           registryName: item.font.registryName,
           loadedCount: nextLoaded,
           ...(nextLoaded > 0 ? { loadedResource: true } : {}),
+          ...(herdrPaths.length > 0 ? { herdrPaths } : {}),
           installedAt: item.prevEntry?.installedAt || new Date().toISOString(),
         }
         dirty = true
@@ -1937,6 +2009,13 @@ export async function syncBundledFonts(
       try {
         const base64 = await readFontBase64($, `${fsPath($.plugin.root)}/docs/fonts/${font.fileName}`)
         await $.fs.write(entry.dstPath, { base64 })
+        for (const hp of entry.herdrPaths ?? []) {
+          try {
+            await $.fs.write(hp, { base64 })
+          } catch {
+            // best-effort refresh of Herdr live font mirror
+          }
+        }
         report.updated.push(font.id)
       } catch (err) {
         report.failed.push({ id: font.id, error: String(err) })
@@ -2056,17 +2135,33 @@ export async function uninstallFonts(
         }
       }
 
+      const remainingHerdrPaths: string[] = []
+      for (const hp of entry.herdrPaths ?? []) {
+        try {
+          await $.fs.remove(hp)
+        } catch (err) {
+          const msg = String(err)
+          if (!/ENOENT|not found|no such/i.test(msg)) {
+            remainingHerdrPaths.push(hp)
+            reasons.push(msg)
+            warnings.push(`${entry.id}: ${msg}`)
+          }
+        }
+      }
+
       const stillOwnedFile = entry.ownedFile && !fileRemoved
       const stillOwnedReg = entry.ownedRegistry && !regRemoved
-      if (stillOwnedFile || stillOwnedReg || remainingLoadedCount > 0) {
+      if (stillOwnedFile || stillOwnedReg || remainingLoadedCount > 0 || remainingHerdrPaths.length > 0) {
         nextFonts[entry.id] = {
           ...entry,
           ownedFile: stillOwnedFile,
           ownedRegistry: stillOwnedReg,
           loadedCount: remainingLoadedCount,
           ...(remainingLoadedCount > 0 ? { loadedResource: true } : { loadedResource: undefined }),
+          ...(remainingHerdrPaths.length > 0 ? { herdrPaths: remainingHerdrPaths } : { herdrPaths: undefined }),
         }
         if (nextFonts[entry.id]!.loadedResource === undefined) delete nextFonts[entry.id]!.loadedResource
+        if (nextFonts[entry.id]!.herdrPaths === undefined) delete nextFonts[entry.id]!.herdrPaths
         retained.push({
           id: entry.id,
           reason: reasons.join('; ') || 'font resource or file still locked',
