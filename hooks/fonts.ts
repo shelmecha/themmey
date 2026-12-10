@@ -2292,7 +2292,12 @@ export async function getFontStatusSummary(
     const nfMatch = findMatchingFace(font.nfTwins, inventory.installed, true)
     let status: ThemeFontStatusKind = 'missing'
     let installedFace: string | undefined
-    if (nativeMatch) {
+    // An installed bundled face that one of its themes applies counts as bundled, matching resolveThemeFontStatus.
+    const applied = bundledMatch && themes.some(t => font.themeSlugs.includes(t.slug) && t.status === 'bundled' && t.installedFace === bundledMatch)
+    if (applied) {
+      status = 'bundled'
+      installedFace = bundledMatch
+    } else if (nativeMatch) {
       status = 'native'
       installedFace = nativeMatch
     } else if (bundledMatch) {
