@@ -4,6 +4,7 @@
 
 - IBM 3270 bright black uses the x3270 `grey` (#BEBEBE) (`hooks/themes.ts`).
 - The palette notes in `CREDITS.md` and the 0.9.4 entry state the bright-black 3:1 threshold and that ANSI black always takes the upstream value.
+- The gallery's Phosphor Amber and Phosphor Green previews try the Ac437 and Mx437 MDA fonts before Glass TTY VT220, as the themes do (`docs/styles.css`).
 
 ## 0.9.5
 
