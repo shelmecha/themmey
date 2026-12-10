@@ -1736,7 +1736,7 @@ test('Windows themes apply era-specific fonts, detect installed retro TTFs, and 
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('3270 Nerd Font Mono')
   expect(JSON.parse(files.get(WT)!).profiles.list[0].antialiasingMode).toBe('grayscale')
   expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBe('3270 Nerd Font Mono')
-  expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({ font: '3270 Nerd Font Mono', ui_font: 'Geist' })
+  expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({ font: '3270 Nerd Font Mono', ui_font: '3270 Nerd Font Mono' })
 
   // Win10 fallback (consola.ttf present without CascadiaMono.ttf) -> WT gets Cascadia Mono, non-WT apps get Consolas
   await $.command.run({ ...RUN, args: 'campbell --font' })
@@ -1986,7 +1986,7 @@ test('Herdr dwrite.dll shim syncs render.json and crisp font metrics across Wind
   expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'grayscale', font: '3270 Nerd Font Mono' })
   expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({
     font: '3270 Nerd Font Mono',
-    ui_font: 'Lucida Console',
+    ui_font: '3270 Nerd Font Mono',
     font_size: 16,
     font_weight: 400,
     font_weight_bold: 400,

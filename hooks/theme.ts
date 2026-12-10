@@ -1644,12 +1644,12 @@ const HERDR_16PX_FACES = new Set([
   'Terminus (TTF)',
   'Terminus',
   'Terminus TTF',
-  '3270 Nerd Font Mono',
-  'IBM 3270',
   'VT323',
 ])
 
 const HERDR_MODERN_16PX_FALLBACK_FACES = new Set(['Cascadia Mono', 'Cascadia Mono PL', 'Consolas', 'Menlo'])
+// IBM 3270 is an outline font off any pixel grid (2000-unit em, free outline steps): it keeps 16 px but scales with zoom.
+const HERDR_SCALABLE_16PX_FACES = new Set(['3270 Nerd Font Mono', 'IBM 3270'])
 
 export type RetroFontMetrics = {
   fixedSize: boolean
@@ -1671,7 +1671,7 @@ export function retroHerdrFontSizeOf(face: string, wtPointSize?: number): number
   if (HERDR_13PX_FACES.has(face)) return 13
   if (HERDR_14PX_FACES.has(face)) return 14
   if (HERDR_20PX_FACES.has(face)) return 20
-  if (HERDR_16PX_FACES.has(face)) return 16
+  if (HERDR_16PX_FACES.has(face) || HERDR_SCALABLE_16PX_FACES.has(face)) return 16
   if (typeof wtPointSize === 'number' && Number.isFinite(wtPointSize) && wtPointSize >= 6 && wtPointSize <= 54) {
     return Math.round(((wtPointSize * 96) / 72) * 10000) / 10000
   }
@@ -1690,7 +1690,7 @@ export function retroMetricsOf(
     HERDR_20PX_FACES.has(spec.face) ||
     HERDR_16PX_FACES.has(spec.face)
   const herdrFontSize = retroHerdrFontSizeOf(spec.face, options.wtPointSize)
-  const wtFontSize = fixedSize ? Math.round(((herdrFontSize * 72) / 96) * 10000) / 10000 : undefined
+  const wtFontSize = fixedSize || HERDR_SCALABLE_16PX_FACES.has(spec.face) ? Math.round(((herdrFontSize * 72) / 96) * 10000) / 10000 : undefined
   const isModernWt =
     options.themeSlug === 'campbell' ||
     (!options.themeSlug && (spec.face === 'Cascadia Mono' || spec.face === 'Cascadia Mono PL'))
