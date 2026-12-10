@@ -586,6 +586,13 @@ export const RETRO_FONT_FILES: Readonly<Record<string, readonly string[]>> = {
   'UbuntuMono Nerd Font': ['UbuntuMonoNerdFont-Regular.ttf', 'UbuntuMonoNF-Regular.ttf'],
   'UbuntuMono Nerd Font Mono': ['UbuntuMonoNerdFontMono-Regular.ttf', 'UbuntuMonoNF-Regular.ttf'],
   'Ubuntu Sans Mono': ['UbuntuSansMono-Regular.ttf', 'UbuntuSansMono[wght].ttf'],
+  'Topaz Unicode KS13': ['topaz_unicode_ks13_regular.ttf'],
+  'Pet Me 64': ['PetMe64.ttf'],
+  'C64 Pro Mono': ['C64_Pro_Mono-STYLE.ttf'],
+  'Bedstead': ['bedstead.otf'],
+  'Andale Mono': ['Andale Mono.ttf', 'andalemo.ttf', 'AndaleMono.ttf'],
+  'Hack': ['Hack-Regular.ttf'],
+  'Noto Sans Mono': ['NotoSansMono-Regular.ttf'],
   'Terminus': ['Terminus.ttf', 'TerminusTTF.ttf'],
   'Terminus (TTF)': ['TerminusTTF.ttf', 'Terminus.ttf'],
   'Terminus TTF': ['TerminusTTF.ttf', 'Terminus.ttf'],
@@ -721,6 +728,22 @@ const UBUNTU_FACES = [
   'UbuntuMono Nerd Font Mono',
 ] as const
 
+const IBM_3270_FACES = ['IBM 3270', '3270 Nerd Font Mono'] as const
+
+const VT220_FACES = ['Glass TTY VT220', 'VT323'] as const
+
+const AMIGA_FACES = ['Topaz Unicode KS13', ...RETRO_VGA8_FACES] as const
+
+const C64_FACES = ['Pet Me 64', 'C64 Pro Mono', ...RETRO_VGA8_FACES] as const
+
+const BBC_FACES = ['Bedstead', ...RETRO_VGA8_FACES] as const
+
+const HOMEBREW_FACES = ['Andale Mono', 'Monaco', ...MESLO_FACES] as const
+
+const BREEZE_FACES = ['Hack', ...DEJAVU_FACES] as const
+
+const HAIKU_FACES = ['Noto Sans Mono', ...DEJAVU_FACES] as const
+
 /** Optional font family names to probe on disk for an OS theme slug and host platform. */
 export function retroFontProbesFor(slug: string, platform: RetroPlatform): readonly string[] {
   switch (slug) {
@@ -767,6 +790,26 @@ export function retroFontProbesFor(slug: string, platform: RetroPlatform): reado
       return ['DejaVu Sans Mono', 'Ubuntu Mono', 'Ubuntu Sans Mono']
     case 'gnome-tango':
       return ['DejaVu Sans Mono', 'Liberation Mono']
+    case 'phosphor-green':
+      return RETRO_CRT_FACES
+    case 'ibm-3270':
+      return IBM_3270_FACES
+    case 'dec-vt220':
+      return VT220_FACES
+    case 'mac-os-x-homebrew':
+      return HOMEBREW_FACES
+    case 'amiga-workbench':
+      return AMIGA_FACES
+    case 'commodore-64':
+      return C64_FACES
+    case 'bbc-micro':
+      return BBC_FACES
+    case 'atari-st':
+      return RETRO_VGA8_FACES
+    case 'kde-breeze':
+      return BREEZE_FACES
+    case 'haiku':
+      return HAIKU_FACES
     default:
       return []
   }
@@ -887,6 +930,39 @@ export function retroFontOf(theme: Theme, options: RetroFontOptions = {}): Retro
           ?? (platform === 'windows' ? 'Consolas' : platform === 'macos' ? 'Menlo' : 'DejaVu Sans Mono'),
         antialiasingMode: 'grayscale',
       }
+    case 'phosphor-green': {
+      const crt = pick(RETRO_CRT_FACES)
+      const antialiasingMode: RetroAntialiasing = crt === '3270 Nerd Font Mono' || crt === 'IBM 3270' ? 'grayscale' : 'aliased'
+      return { face: crt ?? stockFallback, antialiasingMode }
+    }
+    case 'ibm-3270':
+      return { face: pick(IBM_3270_FACES) ?? stockFallback, antialiasingMode: 'grayscale' }
+    case 'dec-vt220':
+      return { face: pick([...VT220_FACES, ...RETRO_VGA8_FACES]) ?? stockFallback, antialiasingMode: 'aliased' }
+    case 'mac-os-x-homebrew':
+      if (platform === 'macos') return { face: pick(HOMEBREW_FACES) ?? 'Monaco', antialiasingMode: 'grayscale' }
+      if (platform === 'windows') return { face: pick(HOMEBREW_FACES) ?? 'Consolas', antialiasingMode: 'grayscale' }
+      return { face: pick([...HOMEBREW_FACES, 'Liberation Mono']) ?? 'DejaVu Sans Mono', antialiasingMode: 'grayscale' }
+    case 'amiga-workbench':
+      return { face: pick(AMIGA_FACES) ?? stockFallback, antialiasingMode: 'aliased' }
+    case 'commodore-64':
+      return { face: pick(C64_FACES) ?? stockFallback, antialiasingMode: 'aliased' }
+    case 'bbc-micro':
+      return { face: pick(BBC_FACES) ?? stockFallback, antialiasingMode: 'aliased' }
+    case 'atari-st':
+      return { face: pick(RETRO_VGA8_FACES) ?? stockFallback, antialiasingMode: 'aliased' }
+    case 'kde-breeze':
+      return {
+        face: pick([...BREEZE_FACES, 'Liberation Mono'])
+          ?? (platform === 'windows' ? 'Consolas' : platform === 'macos' ? 'Menlo' : 'DejaVu Sans Mono'),
+        antialiasingMode: 'grayscale',
+      }
+    case 'haiku':
+      return {
+        face: pick([...HAIKU_FACES, 'Liberation Mono'])
+          ?? (platform === 'windows' ? 'Consolas' : platform === 'macos' ? 'Menlo' : 'DejaVu Sans Mono'),
+        antialiasingMode: 'grayscale',
+      }
     default:
       return { face: stockFallback, antialiasingMode: 'aliased' }
   }
@@ -899,11 +975,20 @@ export function retroCursorSpecOf(theme: Theme): RetroCursorSpec {
     case 'apple-ii':
     case 'classic-mac-os':
     case 'ubuntu-human':
+    case 'commodore-64':
+    case 'atari-st':
+    case 'dec-vt220':
+    case 'haiku':
       return { shape: 'block', wtShape: 'filledBox', blink: true }
     case 'phosphor-amber':
     case 'mac-os-x-pro':
     case 'xterm':
+    case 'mac-os-x-homebrew':
+    case 'amiga-workbench':
+    case 'kde-breeze':
       return { shape: 'block', wtShape: 'filledBox', blink: false }
+    case 'ibm-3270':
+      return { shape: 'underline', wtShape: 'vintage', blink: false }
     case 'windows-vista':
     case 'windows-7':
     case 'system-7':
@@ -925,6 +1010,8 @@ function wtWindowColors(theme: Theme): { titlebar: string; frame: string } {
     case 'campbell': return { titlebar: '#1F1F1F', frame: '#333333' }
     case 'ms-dos': return { titlebar: '#000000', frame: '#555555' }
     case 'phosphor-amber': return { titlebar: '#000000', frame: '#805500' }
+    case 'phosphor-green': return { titlebar: '#000000', frame: '#1F6B1F' }
+    case 'ibm-3270': return { titlebar: '#000000', frame: '#1F7A3A' }
     case 'qbasic': return { titlebar: '#AAAAAA', frame: '#00AAAA' }
     case 'windows-95': return { titlebar: '#000080', frame: '#C0C0C0' }
     case 'windows-98': return { titlebar: '#0A246A', frame: '#A6CAF0' }
@@ -1537,6 +1624,7 @@ const HERDR_14PX_FACES = new Set([
   'GohuFont uni14 Nerd Font Mono',
 ])
 const HERDR_20PX_FACES = new Set(['Glass TTY VT220'])
+// Topaz Unicode KS13 ships an 8x16 strike; Kreative Pet Me 64 and Style64 C64 Pro Mono use an 8px grid drawn at 2x like Print Char 21.
 const HERDR_16PX_FACES = new Set([
   'PxPlus IBM VGA8',
   'PxPlus IBM VGA9',
@@ -1552,6 +1640,9 @@ const HERDR_16PX_FACES = new Set([
   'Fixedsys Excelsior 3.01',
   'Fixedsys Excelsior',
   'Print Char 21',
+  'Topaz Unicode KS13',
+  'Pet Me 64',
+  'C64 Pro Mono',
   'Terminus (TTF)',
   'Terminus',
   'Terminus TTF',
@@ -1643,7 +1734,10 @@ export function retroMetricsOf(
   } else if (
     options.themeSlug === 'mac-os-x-aqua' ||
     options.themeSlug === 'mac-os-x-pro' ||
-    options.themeSlug === 'ubuntu-human'
+    options.themeSlug === 'ubuntu-human' ||
+    options.themeSlug === 'mac-os-x-homebrew' ||
+    options.themeSlug === 'kde-breeze' ||
+    options.themeSlug === 'haiku'
   ) {
     herdrLineHeight = 1.05
     wtCellHeight = '1.15'
@@ -1674,6 +1768,12 @@ export function retroMetricsOf(
     options.themeSlug === 'qbasic' ||
     options.themeSlug === 'phosphor-amber' ||
     options.themeSlug === 'apple-ii' ||
+    options.themeSlug === 'phosphor-green' ||
+    options.themeSlug === 'dec-vt220' ||
+    options.themeSlug === 'amiga-workbench' ||
+    options.themeSlug === 'commodore-64' ||
+    options.themeSlug === 'bbc-micro' ||
+    options.themeSlug === 'atari-st' ||
     (!options.themeSlug && fixedSize)
   ) {
     herdrLineHeight = 1
@@ -1686,7 +1786,9 @@ export function retroMetricsOf(
   const isMonochromeNoBright =
     options.themeSlug === 'apple-ii' ||
     options.themeSlug === 'classic-mac-os' ||
-    options.themeSlug === 'system-7'
+    options.themeSlug === 'system-7' ||
+    options.themeSlug === 'atari-st' ||
+    options.themeSlug === 'bbc-micro'
 
   return {
     fixedSize,

@@ -211,15 +211,15 @@ test('install.mjs stages standalone agy plugin and Herdr mod, validates strictly
       env: { ...process.env, USERPROFILE: dir, HOME: dir, THEMMEY_ROOT: '' },
     });
     const parsedState = JSON.parse(cliOut);
-    assert.equal(parsedState.total, 190);
-    assert.equal(parsedState.counts.os, 23);
-    assert.equal(parsedState.counts.windows, 13);
-    assert.equal(parsedState.counts.mac, 5);
-    assert.equal(parsedState.counts.linux, 5);
+    assert.equal(parsedState.total, 200);
+    assert.equal(parsedState.counts.os, 33);
+    assert.equal(parsedState.counts.windows, 15);
+    assert.equal(parsedState.counts.mac, 10);
+    assert.equal(parsedState.counts.linux, 8);
 
     const catalogSrc = readFileSync(join(herdrHome, 'mods', 'themmey', 'catalog.js'), 'utf8');
     const catalogJson = JSON.parse(catalogSrc.replace(/^[\s\S]*?export const CATALOG = /, '').replace(/;\s*$/, ''));
-    assert.equal(catalogJson.length, 190);
+    assert.equal(catalogJson.length, 200);
     assert.equal(catalogJson.find((t) => t.slug === 'windows-95')?.os, 'windows');
     assert.equal(catalogJson.find((t) => t.slug === 'apple-ii')?.os, 'mac');
     assert.equal(catalogJson.find((t) => t.slug === 'ubuntu-human')?.os, 'linux');
@@ -579,30 +579,30 @@ test('Milestone 3: OS tab/sections across CLI, agy-hook, catalog, retro styling 
 
     // 1. CLI state, list (os/windows/mac/linux), random (os/windows/mac/linux).
     const st0 = await runThemmeyCli(['state', '--json'], { env, root: REPO_ROOT });
-    assert.equal(st0.total, 190);
+    assert.equal(st0.total, 200);
     assert.equal(st0.os, null);
     assert.equal(st0.retroFont, true);
     assert.equal(st0.windowsFont, true);
-    assert.deepEqual(st0.counts, { dark: 140, light: 50, os: 23, windows: 13, mac: 5, linux: 5, favorites: 0 });
+    assert.deepEqual(st0.counts, { dark: 148, light: 52, os: 33, windows: 15, mac: 10, linux: 8, favorites: 0 });
 
     const listOs = await runThemmeyCli(['list', 'os'], { env, root: REPO_ROOT });
     assert.equal(listOs.section, 'os');
-    assert.equal(listOs.themes.length, 23);
-    assert.equal(listOs.themes.filter((t) => t.os === 'windows').length, 13);
-    assert.equal(listOs.themes.filter((t) => t.os === 'mac').length, 5);
-    assert.equal(listOs.themes.filter((t) => t.os === 'linux').length, 5);
-    assert.equal(listOs.themes.slice(0, 13).every((t) => t.os === 'windows'), true);
-    assert.equal(listOs.themes.slice(13, 18).every((t) => t.os === 'mac'), true);
-    assert.equal(listOs.themes.slice(18, 23).every((t) => t.os === 'linux'), true);
+    assert.equal(listOs.themes.length, 33);
+    assert.equal(listOs.themes.filter((t) => t.os === 'windows').length, 15);
+    assert.equal(listOs.themes.filter((t) => t.os === 'mac').length, 10);
+    assert.equal(listOs.themes.filter((t) => t.os === 'linux').length, 8);
+    assert.equal(listOs.themes.slice(0, 15).every((t) => t.os === 'windows'), true);
+    assert.equal(listOs.themes.slice(15, 25).every((t) => t.os === 'mac'), true);
+    assert.equal(listOs.themes.slice(25, 33).every((t) => t.os === 'linux'), true);
 
     const listMac = await runThemmeyCli(['list', 'mac'], { env, root: REPO_ROOT });
     assert.equal(listMac.section, 'mac');
-    assert.equal(listMac.themes.length, 5);
+    assert.equal(listMac.themes.length, 10);
     assert.ok(listMac.themes.every((t) => t.os === 'mac' && t.windows === false));
 
     const listLinux = await runThemmeyCli(['list', 'linux'], { env, root: REPO_ROOT });
     assert.equal(listLinux.section, 'linux');
-    assert.equal(listLinux.themes.length, 5);
+    assert.equal(listLinux.themes.length, 8);
     assert.ok(listLinux.themes.every((t) => t.os === 'linux' && t.windows === false));
 
     for (const pool of ['os', 'windows', 'mac', 'linux']) {
@@ -672,15 +672,15 @@ test('Milestone 3: OS tab/sections across CLI, agy-hook, catalog, retro styling 
       { conversationId: 'm3-hook', lastUserInput: '/themmey status --inline', initialNumSteps: 1 },
       { env, home, stepStateFile: stepState },
     )).injectSteps[0].systemMessage.systemMessage;
-    assert.match(statusMd, /23 OS \(13 Windows \/ 5 Mac \/ 5 Linux\)/);
+    assert.match(statusMd, /33 OS \(15 Windows \/ 10 Mac \/ 8 Linux\)/);
 
     const listOsMd = (await handlePreInvocation(
       { conversationId: 'm3-hook', lastUserInput: '/themmey list os', initialNumSteps: 2 },
       { env, home, stepStateFile: stepState },
     )).injectSteps[0].systemMessage.systemMessage;
-    assert.match(listOsMd, /#### Windows \(13\)/);
-    assert.match(listOsMd, /#### Mac \(5\)/);
-    assert.match(listOsMd, /#### Linux \(5\)/);
+    assert.match(listOsMd, /#### Windows \(15\)/);
+    assert.match(listOsMd, /#### Mac \(10\)/);
+    assert.match(listOsMd, /#### Linux \(8\)/);
     assert.match(listOsMd, /Windows 95/);
     assert.match(listOsMd, /Apple II/);
     assert.match(listOsMd, /Ubuntu Human/);
@@ -774,7 +774,7 @@ test('Milestone 3: OS tab/sections across CLI, agy-hook, catalog, retro styling 
         stop_propagation: () => {},
       };
       picker.init({}, cx);
-      assert.match(picker.input.opts.placeholder, /190/);
+      assert.match(picker.input.opts.placeholder, /200/);
 
       picker.baselineLoaded = true;
       picker.openedSlug = 'sakura-fog';
@@ -782,10 +782,10 @@ test('Milestone 3: OS tab/sections across CLI, agy-hook, catalog, retro styling 
       picker.switchSection('os', cx);
       assert.equal(picker.section, 'os');
       const osItems = picker.filtered();
-      assert.equal(osItems.length, 23);
+      assert.equal(osItems.length, 33);
 
       const layout = picker.buildDisplayRows(osItems);
-      assert.equal(layout.totalHeight, 3 * 24 + 23 * 32);
+      assert.equal(layout.totalHeight, 3 * 24 + 33 * 32);
       // First header at y=0..24, first theme at y=24..56.
       assert.equal(layout.rows[0].kind, 'header');
       assert.equal(layout.rows[0].title, 'Windows');
@@ -793,10 +793,10 @@ test('Milestone 3: OS tab/sections across CLI, agy-hook, catalog, retro styling 
       assert.equal(layout.rows[0].height, 24);
       assert.equal(layout.itemLayouts[0].y, 24);
       assert.equal(layout.itemLayouts[0].height, 32);
-      // Mac header at y = 24 + 13*32 = 440, first Mac theme at y = 464.
+      // Mac header at y = 24 + 15*32 = 504, first Mac theme at y = 528.
       const firstMacIdx = osItems.findIndex((t) => t.os === 'mac');
-      assert.equal(firstMacIdx, 13);
-      assert.equal(layout.itemLayouts[firstMacIdx].y, 24 + 13 * 32 + 24);
+      assert.equal(firstMacIdx, 15);
+      assert.equal(layout.itemLayouts[firstMacIdx].y, 24 + 15 * 32 + 24);
 
       // Scroll wheel uses exact y/height offsets.
       picker.at = 0;
@@ -808,7 +808,7 @@ test('Milestone 3: OS tab/sections across CLI, agy-hook, catalog, retro styling 
         return out;
       };
       const allText = collectText(tree0).join('\\n');
-      assert.match(allText, /OS 23/);
+      assert.match(allText, /OS 33/);
       assert.doesNotMatch(allText, /WIN /);
       assert.doesNotMatch(allText, /[⌘⌥]/);
 
@@ -831,13 +831,13 @@ test('Milestone 3: OS tab/sections across CLI, agy-hook, catalog, retro styling 
       const lastChildText = collectText(firstOsRow.childrenList.at(-1)).join('');
       assert.equal(lastChildText, osItems[0].font);
 
-      listEl.handlers.on_scroll_wheel({ delta: { y: -460 } }, cx);
-      assert.equal(picker.scroll, 460);
+      listEl.handlers.on_scroll_wheel({ delta: { y: -520 } }, cx);
+      assert.equal(picker.scroll, 520);
       assert.equal(picker.at, firstMacIdx);
 
       // Sub-filter Mac + preview prompt + toggleFont + keepSelected notification.
       picker.setOsFilter('mac', cx);
-      assert.equal(picker.filtered().length, 5);
+      assert.equal(picker.filtered().length, 10);
       const macTree = picker.render();
       const macText = collectText(macTree).join('\\n');
       assert.match(macText, /~ % /);
@@ -856,7 +856,7 @@ test('Milestone 3: OS tab/sections across CLI, agy-hook, catalog, retro styling 
       // Sub-filter Linux prompt check.
       picker.closingAction = false;
       picker.setOsFilter('linux', cx);
-      assert.equal(picker.filtered().length, 5);
+      assert.equal(picker.filtered().length, 8);
       const linuxText = collectText(picker.render()).join('\\n');
       assert.match(linuxText, /~\\/projects \\$ /);
       assert.match(linuxText, /linux · /);
@@ -886,14 +886,14 @@ test('Milestone 4: offline font bundle, CLI fonts/queue, agy-hook Herdr prompt/r
     writeFileSync(claudeSettings, JSON.stringify({ theme: 'dark' }, null, 2));
     writeFileSync(join(herdrHome, 'settings.json'), JSON.stringify({ font: 'JetBrains Mono', font_size: 14 }, null, 2));
 
-    // 1. install.mjs copies hooks/fonts.ts, CREDITS.md, and docs/fonts/ (13 .ttf + PrintChar21.LICENSE.txt) for 100% offline use.
+    // 1. install.mjs copies hooks/fonts.ts, CREDITS.md, and docs/fonts/ (16 .ttf + PrintChar21.LICENSE.txt) for 100% offline use.
     const installed = installAgyAndHerdr({ action: 'install', agyConfigDir: agyCfg, herdrHome, herdrExplicit: true, skipHerdr: false });
     const runtimeFontsDir = join(installed.pluginDir, 'runtime', 'docs', 'fonts');
     assert.equal(existsSync(join(installed.pluginDir, 'runtime', 'hooks', 'fonts.ts')), true);
     assert.equal(existsSync(join(installed.pluginDir, 'runtime', 'CREDITS.md')), true);
     assert.equal(existsSync(join(runtimeFontsDir, 'PrintChar21.LICENSE.txt')), true);
     const copiedFonts = readdirSync(runtimeFontsDir);
-    assert.equal(copiedFonts.filter((f) => f.endsWith('.ttf')).length, 13);
+    assert.equal(copiedFonts.filter((f) => f.endsWith('.ttf')).length, 16);
 
     const stagedEnv = {
       ...process.env,
@@ -916,7 +916,7 @@ test('Milestone 4: offline font bundle, CLI fonts/queue, agy-hook Herdr prompt/r
     assert.equal(offlineState.retroFont, true);
     assert.equal(offlineState.fontPromptDontAsk, false);
     assert.equal(offlineState.pendingFontPrompt, null);
-    assert.equal(Object.keys(offlineState.fontStatuses).length, 23);
+    assert.equal(Object.keys(offlineState.fontStatuses).length, 33);
     assert.equal(offlineState.fontStatuses['apple-ii'].status, 'missing');
     assert.equal(offlineState.fontStatuses['apple-ii'].targetFont, 'Print Char 21');
     assert.equal(offlineState.fontStatuses['apple-ii'].targetFontId, 'print-char-21');

@@ -19,20 +19,20 @@ Before writing code, verify the real OS/hardware defaults for the era:
   - **Never** bundle Nerd Font patched binaries or proprietary fonts; list exact Nerd Font twins only in `nfTwins` / `exactNfTwins`.
   - Keep `docs/fonts/` as the single binary source of truth (zero duplicate `.ttf`/`.otf`/`.woff2` files elsewhere in git; total `docs/fonts/` size 1–5 MB; valid SFNT checksum).
 - **Antialiasing mode (`retroFontOf`):**
-  - `aliased` — hardware text modes, CRT/bitmap eras, and pre-ClearType desktops (DOS, QBasic, MDA, Windows 3.1/95/98, Windows XP where ClearType was OFF by default, Apple II, Classic Mac OS, System 7, Linux TTY, XTerm, CDE).
+  - `aliased` — hardware text modes, CRT/bitmap eras, and pre-ClearType desktops (DOS, QBasic, MDA, Windows 3.1/95/98, Windows XP where ClearType was OFF by default, Apple II, Classic Mac OS, System 7, Linux TTY, XTerm, CDE, Phosphor Green, DEC VT220, Amiga Workbench, Commodore 64, BBC Micro, Atari ST).
   - `cleartype` — Windows ClearType eras (Windows Vista, Windows 7, PowerShell).
-  - `grayscale` — macOS Quartz/CoreText (Mac OS X Aqua/Pro), FreeType Linux desktops (GNOME Tango, Ubuntu Human), and modern Windows Terminal (`Campbell`).
+  - `grayscale` — macOS Quartz/CoreText (Mac OS X Aqua/Pro), FreeType Linux desktops (GNOME Tango, Ubuntu Human, KDE Breeze, Haiku), the IBM 3270 outline font, Mac OS X Homebrew, and modern Windows Terminal (`Campbell`).
 - **Font weights & intense text (`retroMetricsOf`):**
   - Keep base `fontWeight: 400`.
-  - **Single-weight / conhost / 16-color VGA eras** (MS-DOS, QBasic, Phosphor Amber, Win 3.1/95/98/XP/Vista/7, Command Prompt, PowerShell, Linux TTY): `herdrBoldWeight: 400`, `wtIntenseTextStyle: 'bright'` (never synthetic bold).
-  - **1-bit monochrome eras** (Apple II, Classic Mac OS, System 7): `herdrBoldWeight: 400`, `wtIntenseTextStyle: 'none'`.
-  - **Bold-capable Unix / macOS eras** (Mac OS X Aqua/Pro, XTerm, CDE, GNOME Tango, Ubuntu Human): `herdrBoldWeight: 700`.
+  - **Single-weight / conhost / 16-color VGA eras** (MS-DOS, QBasic, Phosphor Amber/Green, Win 3.1/95/98/XP/Vista/7, Command Prompt, PowerShell, Linux TTY, IBM 3270, DEC VT220, Amiga Workbench, Commodore 64): `herdrBoldWeight: 400`, `wtIntenseTextStyle: 'bright'` (never synthetic bold).
+  - **1-bit monochrome / no-bright eras** (Apple II, Classic Mac OS, System 7, Atari ST, BBC Micro): `herdrBoldWeight: 400`, `wtIntenseTextStyle: 'none'`.
+  - **Bold-capable Unix / macOS eras** (Mac OS X Aqua/Pro/Homebrew, XTerm, CDE, GNOME Tango, Ubuntu Human, KDE Breeze, Haiku): `herdrBoldWeight: 700`.
   - **Modern Windows Terminal** (`Campbell`): `herdrBoldWeight: 400`, omit `wtIntenseTextStyle` override.
 - **Native bitmap pixel grid (`retroMetricsOf` + `herdr-render/src/lib.rs`):**
   - Any fixed-grid bitmap font MUST declare its exact native pixel strike (`8`, `12`, `13`, `14`, `16`, or `20` px) in `HERDR_*PX_FACES` in `hooks/theme.ts` **and** in `bitmap_grid_base_px_lower` in `herdr-render/src/lib.rs` so DirectWrite renders crisp 1-bit aliased strokes at 1×/2× integer multiples and auto-smooths fractional zoom.
   - Keep `Math.fround` float tolerance in `sameSlotValue` (`hooks/theme.ts`) so Herdr's Rust `f32` serialization never falsely marks `font_size` or `terminal_line_height` as `userOwned`.
 - **Cursor shape & blink (`retroCursorSpecOf`):**
-  - Match the era's real cursor (`block` + blink for DOS/QBasic/Apple II/Classic Mac/Ubuntu; steady `block` for Phosphor Amber/OS X Pro/XTerm; `bar` + blink for Vista/7/System 7/Aqua/CDE/GNOME; `underline`/`vintage` + blink for Win 3.1/95/98/XP/Command Prompt/PowerShell/Campbell/Linux TTY).
+  - Match the era's real cursor (`block` + blink for DOS/QBasic/Apple II/Classic Mac/Ubuntu/C64/Atari ST/VT220/Haiku; steady `block` for Phosphor Amber/OS X Pro/Homebrew/XTerm/Amiga/KDE Breeze; steady `underline` for IBM 3270; `bar` + blink for Vista/7/System 7/Aqua/CDE/GNOME; `underline`/`vintage` + blink for Win 3.1/95/98/XP/Command Prompt/PowerShell/Campbell/Linux TTY/Phosphor Green/BBC Micro).
 - **Window chrome (`wtWindowColors`, `docs/styles.css`, `docs/app.js`):**
   - Set era-accurate titlebar/frame colors in `wtWindowColors` (Windows themes) and matching card chrome/typography in `docs/styles.css` & `docs/app.js`.
 

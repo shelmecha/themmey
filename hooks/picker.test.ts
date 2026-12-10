@@ -2595,21 +2595,21 @@ test('OS tab renders Windows, Mac, and Linux sections, platform prompts, and gua
   files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
   await $.session.start(START)
   await $.command.run({ ...RUN, args: '' })
-  const ui = await mount($, 40)
+  const ui = await mount($, 50)
 
   // Switch to OS tab and verify Windows, Mac, and Linux section headers are drawn.
   await ui.press({ key: 'tab-os' })
   await clock.advance(TRY_ON_MS)
   await drained()
-  expect(await ui.find({ type: 'Button', key: 'tab-os' })).toMatchObject({ props: { label: 'OS 23' } })
-  expect(await ui.find({ type: 'Text', text: '── Windows (13)' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: '── Mac (5)' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: '── Linux (5)' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'tab-os' })).toMatchObject({ props: { label: 'OS 33' } })
+  expect(await ui.find({ type: 'Text', text: '── Windows (15)' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '── Mac (10)' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: '── Linux (8)' })).toBeDefined()
 
   // Tight terminal (visibleRows === 1 -> bodyRows 5 with searching=false & preview=false): keeps highlighted card without headers.
   await ui.redraw(paneProps(5))
   expect(await ui.find({ type: 'Button', key: 'card-campbell' })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: '── Windows (13)' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: '── Windows (15)' })).toBeUndefined()
   await ui.unmount()
 
   // Search within OS tab on desktop surface filters sections cleanly, and previews Mac & Linux prompts/badges.
@@ -2619,7 +2619,7 @@ test('OS tab renders Windows, Mac, and Linux sections, platform prompts, and gua
   await clock.advance(TRY_ON_MS)
   await drained()
   expect(await desktop.find({ type: 'Text', text: '── Mac (1)' })).toBeDefined()
-  expect(await desktop.find({ type: 'Text', text: '── Windows (13)' })).toBeUndefined()
+  expect(await desktop.find({ type: 'Text', text: '── Windows (15)' })).toBeUndefined()
   expect(await desktop.find({ type: 'Text', text: 'Mac OS X Aqua · mac · light' })).toBeDefined()
   expect(await desktop.find({ type: 'Text', text: '~ % claude' })).toBeDefined()
 

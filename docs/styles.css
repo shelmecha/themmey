@@ -131,6 +131,30 @@
   font-display: swap;
 }
 
+@font-face {
+  font-family: "Glass TTY VT220";
+  src: local("Glass TTY VT220"), url("./fonts/Glass_TTY_VT220.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM 3270";
+  src: local("IBM 3270"), url("./fonts/3270-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Topaz Unicode KS13";
+  src: local("Topaz Unicode KS13"), url("./fonts/topaz_unicode_ks13_regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   /* Initial fallbacks matching default dark pink theme; overwritten synchronously by app.js */
   --bg: #342c34;
@@ -1559,6 +1583,50 @@ html[data-win-font="true"] .theme-card.is-os[data-cursor-blink="true"] .t-cursor
   border-color: #1aab29;
 }
 
+.theme-card.is-mac[data-os-slug="mac-os-x-homebrew"] .term-preview {
+  border-radius: 6px;
+}
+
+.theme-card.is-mac[data-os-slug="mac-os-x-homebrew"] .term-chrome {
+  background: linear-gradient(180deg, #2d323c 0%, #1c2027 100%);
+  border-bottom-color: #343b46;
+}
+
+.theme-card.is-mac[data-os-slug="amiga-workbench"] .term-preview,
+.theme-card.is-mac[data-os-slug="commodore-64"] .term-preview,
+.theme-card.is-mac[data-os-slug="bbc-micro"] .term-preview,
+.theme-card.is-mac[data-os-slug="atari-st"] .term-preview {
+  border-radius: 0;
+}
+
+/* Workbench 1.3: white title bar, blue text, orange/black gadgets. */
+.theme-card.is-mac[data-os-slug="amiga-workbench"] .term-chrome {
+  background: #ffffff;
+  border-bottom-color: #ff8800;
+}
+
+.theme-card.is-mac[data-os-slug="amiga-workbench"] .term-mac-btn {
+  background: #ff8800;
+  border-color: #000022;
+}
+
+/* C64: light blue border around the blue screen. */
+.theme-card.is-mac[data-os-slug="commodore-64"] .term-preview {
+  border: 6px solid #6c5eb5;
+}
+
+.theme-card.is-mac[data-os-slug="atari-st"] .term-chrome {
+  background: repeating-linear-gradient(0deg, #ffffff 0px, #ffffff 1px, #000000 1px, #000000 2px);
+  border-bottom-color: #000000;
+}
+
+.theme-card.is-mac[data-os-slug="atari-st"] .term-title,
+.theme-card.is-mac[data-os-slug="atari-st"] .term-mac-tag {
+  background: #ffffff;
+  color: #000000;
+  padding: 0 4px;
+}
+
 /* Vintage Linux Window Chrome */
 .theme-card.is-linux .term-preview {
   border-radius: 2px;
@@ -1652,6 +1720,26 @@ html[data-win-font="true"] .theme-card.is-os[data-cursor-blink="true"] .t-cursor
   background: linear-gradient(180deg, #3a4042 0%, #24292b 100%);
 }
 
+.theme-card.is-linux[data-os-slug="dec-vt220"] .term-preview {
+  border-radius: 0;
+  border-color: #3a3f46;
+}
+
+.theme-card.is-linux[data-os-slug="kde-breeze"] .term-preview {
+  border-radius: 3px 3px 2px 2px;
+  border-color: #4d5257;
+}
+
+.theme-card.is-linux[data-os-slug="kde-breeze"] .term-chrome {
+  border-bottom-color: #3daee9;
+}
+
+/* Haiku: the yellow window tab. */
+.theme-card.is-linux[data-os-slug="haiku"] .term-preview {
+  border-radius: 0;
+  border-color: #989898;
+}
+
 html[data-windows="true"] .install-cmd,
 html[data-os="windows"] .install-cmd,
 html[data-os="mac"] .install-cmd,
@@ -1692,6 +1780,13 @@ html[data-win-font="true"] .theme-card.is-os[data-os-slug="powershell"] .t-promp
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="apple-ii"] .t-prompt,
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="classic-mac-os"] .t-prompt,
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="system-7"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="phosphor-green"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="ibm-3270"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="dec-vt220"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="amiga-workbench"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="commodore-64"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="bbc-micro"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="atari-st"] .t-prompt,
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="linux-tty"] .t-prompt {
   font-weight: 400;
 }
@@ -1701,6 +1796,9 @@ html[data-win-font="true"] .theme-card.is-os[data-os-slug="cde"] .t-prompt,
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="gnome-tango"] .t-prompt,
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="ubuntu-human"] .t-prompt,
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="mac-os-x-aqua"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="mac-os-x-homebrew"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="kde-breeze"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="haiku"] .t-prompt,
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="mac-os-x-pro"] .t-prompt {
   font-weight: 700;
 }
@@ -1812,11 +1910,75 @@ html[data-os-slug="gnome-tango"][data-win-font="true"] .install-cmd {
   font-family: "DejaVu Sans Mono", "Liberation Mono", Consolas, Menlo, var(--font-mono);
 }
 
+html[data-win-font="true"] .theme-card.is-windows[data-win-slug="phosphor-green"] .term-body,
+html[data-windows="true"][data-win-font="true"][data-win-slug="phosphor-green"] .install-cmd {
+  font-family: "PxPlus IBM MDA", "Glass TTY VT220", "3270 Nerd Font Mono", "IBM 3270", "VT323", var(--font-mono);
+  font-size: 0.75rem;
+}
+
+html[data-win-font="true"] .theme-card.is-windows[data-win-slug="ibm-3270"] .term-body,
+html[data-windows="true"][data-win-font="true"][data-win-slug="ibm-3270"] .install-cmd {
+  font-family: "IBM 3270", "3270 Nerd Font Mono", "PxPlus IBM MDA", "VT323", var(--font-mono);
+  font-size: 0.8rem;
+}
+
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="dec-vt220"] .term-body,
+html[data-os-slug="dec-vt220"][data-win-font="true"] .install-cmd {
+  font-family: "Glass TTY VT220", "VT323", "PxPlus IBM VGA8", var(--font-mono);
+  font-size: 0.82rem;
+}
+
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="mac-os-x-homebrew"] .term-body,
+html[data-os-slug="mac-os-x-homebrew"][data-win-font="true"] .install-cmd {
+  font-family: "Andale Mono", Monaco, Menlo, "Meslo LG S", Consolas, "DejaVu Sans Mono", var(--font-mono);
+}
+
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="amiga-workbench"] .term-body,
+html[data-os-slug="amiga-workbench"][data-win-font="true"] .install-cmd {
+  font-family: "Topaz Unicode KS13", "PxPlus IBM VGA8", "PxPlus IBM VGA 8x16", "More Perfect DOS VGA", "VT323", var(--font-mono);
+  font-size: 0.74rem;
+}
+
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="commodore-64"] .term-body,
+html[data-os-slug="commodore-64"][data-win-font="true"] .install-cmd {
+  font-family: "Pet Me 64", "C64 Pro Mono", "PxPlus IBM VGA8", "PxPlus IBM VGA 8x16", "More Perfect DOS VGA", "VT323", var(--font-mono);
+  font-size: 0.74rem;
+}
+
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="bbc-micro"] .term-body,
+html[data-os-slug="bbc-micro"][data-win-font="true"] .install-cmd {
+  font-family: Bedstead, "PxPlus IBM VGA8", "PxPlus IBM VGA 8x16", "More Perfect DOS VGA", "VT323", var(--font-mono);
+  font-size: 0.74rem;
+}
+
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="atari-st"] .term-body,
+html[data-os-slug="atari-st"][data-win-font="true"] .install-cmd {
+  font-family: "PxPlus IBM VGA8", "PxPlus IBM VGA 8x16", "More Perfect DOS VGA", "VT323", var(--font-mono);
+  font-size: 0.74rem;
+}
+
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="kde-breeze"] .term-body,
+html[data-os-slug="kde-breeze"][data-win-font="true"] .install-cmd {
+  font-family: Hack, "DejaVu Sans Mono", "Liberation Mono", Consolas, Menlo, var(--font-mono);
+}
+
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="haiku"] .term-body,
+html[data-os-slug="haiku"][data-win-font="true"] .install-cmd {
+  font-family: "Noto Sans Mono", "DejaVu Sans Mono", "Liberation Mono", Consolas, Menlo, var(--font-mono);
+}
+
 /* Era-matched line heights when Retro font is enabled */
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="ms-dos"] .term-body,
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="qbasic"] .term-body,
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="phosphor-amber"] .term-body,
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="apple-ii"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="phosphor-green"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="ibm-3270"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="dec-vt220"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="amiga-workbench"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="commodore-64"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="bbc-micro"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="atari-st"] .term-body,
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="linux-tty"] .term-body {
   line-height: 1.05;
 }
@@ -1844,6 +2006,9 @@ html[data-win-font="true"] .theme-card.is-os[data-os-slug="windows-7"] .term-bod
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="mac-os-x-aqua"] .term-body,
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="mac-os-x-pro"] .term-body,
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="ubuntu-human"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="mac-os-x-homebrew"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="kde-breeze"] .term-body,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="haiku"] .term-body,
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="gnome-tango"] .term-body {
   line-height: 1.25;
 }

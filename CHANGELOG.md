@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0
+
+- Ten new vintage OS themes (`hooks/themes.ts`), 200 themes and 33 OS themes in total: Windows gains `Phosphor Green` (IBM 5151 P39) and `IBM 3270` (x3270 3279 colours); Mac gains `Mac OS X Homebrew`, `Amiga Workbench` (Workbench 1.x pens), `Commodore 64` (Pepto VIC-II), `BBC Micro` (MODE 7 teletext) and `Atari ST` (TOS / SM124 mono desktop); Linux gains `DEC VT220`, `KDE Breeze` (Konsole `Breeze.colorscheme`) and `Haiku` (Terminal `kTermDefaults`).
+- Three new bundled open-licence fonts (`docs/fonts/`, `hooks/fonts.ts`, `CREDITS.md`): `Glass TTY VT220` (Unlicense), `IBM 3270` (BSD 3-Clause) and `Topaz Unicode KS13` (ISC), unmodified upstream files (16 bundled fonts, 4.3 MiB). Commodore 64 and BBC Micro probe a locally installed `Pet Me 64` / `C64 Pro Mono` / `Bedstead` first and fall back to the bundled `PxPlus IBM VGA8`; Homebrew, KDE Breeze and Haiku probe `Andale Mono` / `Hack` / `Noto Sans Mono` and fall back to the bundled Meslo LG S or DejaVu Sans Mono.
+- Era metrics for the new themes (`hooks/theme.ts`, `herdr-render/src/lib.rs`, `docs/styles.css`, `docs/app.js`): aliased bitmap rendering and 1.0 cell height for CRT and home-computer eras, grayscale for IBM 3270, Homebrew, KDE and Haiku; native 8 px (Pet Me 64, C64 Pro Mono) and 16 px (Topaz Unicode KS13) Herdr grids; cursors matched to each machine (steady underline for 3270, blinking block for C64, Atari, VT220 and Haiku); no-bright intense text for Atari ST and BBC Micro; gallery chrome and prompts (`1>`, `READY.`, `>`, `READY`).
+
 ## 0.8.4
 
 - Instant OS font preview & row font labels in Herdr picker (`herdr-mod/main.js`, `agy-plugin/install.mjs`, `agy-plugin/themmey-cli.mjs`): embedded every OS theme's era font directly in Herdr's generated `catalog.js` so `#thm-preview` renders in the theme's exact font immediately (0ms, fixed height to prevent vertical shift), added right-aligned font names on the far right of OS theme rows (and inline on OS rows in mixed tabs), and added a fast `--herdr-preview` try-on path plus pre-compiled `.mjs` runtime modules and async `spawn` (~7x faster live Herdr previews).
