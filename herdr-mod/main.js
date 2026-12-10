@@ -24,7 +24,7 @@ const HEADER_H = 24;
 const ROW_H = 32;
 const SHOWN = 9;
 const LIST_H = SHOWN * ROW_H;
-const TRY_ON_DELAY_MS = 140;
+const TRY_ON_DELAY_MS = 40;
 const CHIPS = ["accent", "red", "green", "yellow", "blue", "magenta"];
 const PREVIEW_CHIPS = ["bg", "fg", "accent", "red", "yellow", "green", "cyan", "magenta"];
 
@@ -267,6 +267,7 @@ export default class ThemmeyPicker extends View {
             ...(next.slug ? [next.slug] : []),
             next.fontFlag,
             "--try-on",
+            ...(next.slug ? ["--herdr-preview"] : []),
             "--picker-session",
             this.sessionId,
             "--json",
@@ -711,6 +712,15 @@ export default class ThemmeyPicker extends View {
     cx.notify();
   }
 
+  fontForItem(item) {
+    if (!item || !itemOs(item)) return "";
+    const st = this.fontStatuses?.[item.slug];
+    if (st) {
+      return st.installedFace || (st.status === "missing" ? (st.fallbackFont || "") : (st.targetFont || "")) || item.font || "";
+    }
+    return item.font || "";
+  }
+
   render() {
     const t = theme();
     const items = this.filtered();
@@ -723,6 +733,7 @@ export default class ThemmeyPicker extends View {
     const selOs = itemOs(sel);
     const selFontStatus = selOs && this.windowsFont ? this.fontStatuses[sel.slug] : null;
     const missingFont = selFontStatus && selFontStatus.status === "missing" ? selFontStatus : null;
+    const previewFont = selOs && this.windowsFont ? this.fontForItem(sel) : "";
     const promptPrefix = selOs === "windows"
       ? (sel.slug === "powershell" ? "PS C:\\WINDOWS> " : "C:\\WINDOWS> ")
       : selOs === "mac"
@@ -768,6 +779,9 @@ export default class ThemmeyPicker extends View {
       const selected = i === this.at;
       const isCurrent = item.slug === this.currentSlug;
       const isFav = favSet.has(item.slug);
+      const rowFont = this.windowsFont ? this.fontForItem(item) : "";
+      const fontOnFarRight = this.section === "os" && Boolean(rowFont);
+      const fontInlineBeforeChips = this.section !== "os" && Boolean(rowFont);
 
       const baseRow = h_flex()
         .id(`thm-row-${item.slug}`)
@@ -809,6 +823,17 @@ export default class ThemmeyPicker extends View {
               .child("active"),
           ),
         )
+        .when(fontInlineBeforeChips, (el) =>
+          el.child(
+            div()
+              .max_w(134)
+              .flex_none()
+              .truncate()
+              .text_size(10.5)
+              .text_color(selected ? t.muted : t.dim)
+              .child(rowFont),
+          ),
+        )
         .child(
           h_flex()
             .gap(2)
@@ -818,6 +843,22 @@ export default class ThemmeyPicker extends View {
                 div().size(9).rounded(2).bg(item.colors[k]).border_1().border_color(t.border),
               ),
             ),
+        )
+        .when(fontOnFarRight, (el) =>
+          el.child(
+            h_flex()
+              .w(134)
+              .flex_none()
+              .justify_end()
+              .child(
+                div()
+                  .max_w_full()
+                  .truncate()
+                  .text_size(10.5)
+                  .text_color(selected ? t.muted : t.dim)
+                  .child(rowFont),
+              ),
+          ),
         );
 
       renderedRows.push(baseRow);
@@ -950,12 +991,16 @@ export default class ThemmeyPicker extends View {
       )
       .child(
         v_flex()
+          .id("thm-preview")
+          .flex_none()
+          .h(124)
           .p(12)
           .gap(7)
           .rounded(10)
           .border_1()
           .border_color(t.border)
           .bg(c.bg)
+          .when(Boolean(previewFont), (el) => el.font_family(previewFont))
           .child(
             h_flex()
               .items_center()
@@ -969,7 +1014,7 @@ export default class ThemmeyPicker extends View {
                   .font_semibold()
                   .text_color(c.accent)
                   .child(
-                    `${sel.label} · ${selOs ? `${selOs} · ` : ""}${sel.dark ? "dark" : "light"}${sel.slug === this.currentSlug ? " · current" : ""}`,
+                    `${sel.label} · ${selOs ? `${selOs} · ` : ""}${sel.dark ? "dark" : "light"}${previewFont ? ` · ${previewFont}` : ""}${sel.slug === this.currentSlug ? " · current" : ""}`,
                   ),
               )
               .child(

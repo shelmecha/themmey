@@ -1307,6 +1307,53 @@ const WINDOWS_FONT_PS_SCRIPT = [
   '"@',
   'Add-Type -TypeDefinition $code -Language CSharp | Out-Null',
   "$regPath = 'HKCU:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts'",
+  'if ($req.action -eq "install-batch") {',
+  '  if (-not (Test-Path -LiteralPath $regPath)) { New-Item -Path $regPath -Force | Out-Null }',
+  '  $existingProps = Get-ItemProperty -LiteralPath $regPath -ErrorAction SilentlyContinue',
+  '  $existingNames = @{}',
+  '  if ($null -ne $existingProps) { foreach ($p in $existingProps.PSObject.Properties) { $existingNames[$p.Name] = $true } }',
+  '  $results = @()',
+  '  $anyOk = $false',
+  '  foreach ($item in $req.items) {',
+  '    $hasExisting = $existingNames.ContainsKey($item.registryName)',
+  '    $ownedRegistry = [bool]$item.existingOwnedRegistry',
+  '    $regCreatedHere = $false',
+  '    try {',
+  '      if (-not $hasExisting) {',
+  '        Set-ItemProperty -LiteralPath $regPath -Name $item.registryName -Value $item.dstPath -Type String',
+  '        $existingNames[$item.registryName] = $true',
+  '        $ownedRegistry = $true',
+  '        $regCreatedHere = $true',
+  '      }',
+  '      $added = 0',
+  '      if (-not [bool]$item.skipAddFontResource) {',
+  '        $added = [ThemmeyFontNative]::AddFontResourceW($item.dstPath)',
+  '        if ($added -le 0) {',
+  '          if ($regCreatedHere) {',
+  '            Remove-ItemProperty -LiteralPath $regPath -Name $item.registryName -ErrorAction SilentlyContinue',
+  '            $existingNames.Remove($item.registryName)',
+  '          }',
+  '          $results += @{ id = $item.id; ok = $false; ownedRegistry = $false; added = 0; error = "AddFontResourceW returned 0" }',
+  '          continue',
+  '        }',
+  '      }',
+  '      $anyOk = $true',
+  '      $results += @{ id = $item.id; ok = $true; ownedRegistry = $ownedRegistry; added = $added }',
+  '    } catch {',
+  '      if ($regCreatedHere) {',
+  '        Remove-ItemProperty -LiteralPath $regPath -Name $item.registryName -ErrorAction SilentlyContinue',
+  '        $existingNames.Remove($item.registryName)',
+  '      }',
+  '      $results += @{ id = $item.id; ok = $false; ownedRegistry = $false; added = 0; error = $_.Exception.Message }',
+  '    }',
+  '  }',
+  '  if ($anyOk) {',
+  '    $res = [UIntPtr]::Zero',
+  '    [void][ThemmeyFontNative]::SendMessageTimeoutW([IntPtr]0xFFFF, 0x001D, [UIntPtr]::Zero, [IntPtr]::Zero, 2, 1000, [ref]$res)',
+  '  }',
+  '  @{ ok = $true; results = $results } | ConvertTo-Json -Compress -Depth 4',
+  '  exit 0',
+  '}',
   'if ($req.action -eq "install") {',
   '  if (-not (Test-Path -LiteralPath $regPath)) { New-Item -Path $regPath -Force | Out-Null }',
   '  $existingProps = Get-ItemProperty -LiteralPath $regPath -ErrorAction SilentlyContinue',
@@ -1414,6 +1461,16 @@ export async function installFonts(
     let dirty = false
     let linuxInstalledAny = false
     const linuxTargetDir = `${dirs.xdgData}/fonts/themmey`
+    type PendingWinFont = {
+      font: BundledFontSpec
+      dstPath: string
+      prevEntry: FontManifestEntry | undefined
+      ownedFile: boolean
+      createdFileHere: boolean
+      prevLoaded: number
+      skipAddFontResource: boolean
+    }
+    const pendingWinFonts: PendingWinFont[] = []
 
     for (const reqId of requestedIds) {
       await renew()
@@ -1498,77 +1555,15 @@ export async function installFonts(
         const prevLoaded = prevEntry && prevEntry.dstPath === dstPath
           ? (prevEntry.loadedCount ?? (prevEntry.loadedResource ? 1 : 0))
           : 0
-        const skipAddFontResource = prevLoaded >= 1
-        const payload = JSON.stringify({
-          action: 'install',
-          dstPath: toNativeWinPath(dstPath),
-          registryName: font.registryName,
-          existingOwnedRegistry: prevEntry?.ownedRegistry === true,
-          skipAddFontResource,
-        })
-        let regOk = false
-        let ownedRegistry = prevEntry?.ownedRegistry === true
-        let nextLoaded = prevLoaded
-        let regError = ''
-        try {
-          const ran = await $.process.run(
-            ['powershell', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WINDOWS_FONT_PS_SCRIPT, encodeBase64Utf8(payload)],
-            { timeoutMs: 15_000 },
-          )
-          const parsed = parsePsJson(ran.stdout)
-          if (ran.exitCode === 0 && (parsed?.ok !== false)) {
-            regOk = true
-            if (typeof parsed?.ownedRegistry === 'boolean') ownedRegistry = parsed.ownedRegistry
-            if (!skipAddFontResource) {
-              const added = typeof parsed?.added === 'number' ? parsed.added : 1
-              if (added <= 0) {
-                regOk = false
-                regError = 'AddFontResourceW returned 0'
-              } else {
-                nextLoaded = 1
-              }
-            }
-          } else {
-            regError = typeof parsed?.error === 'string'
-              ? parsed.error
-              : (ran.stderr || ran.stdout || `PowerShell exited with code ${ran.exitCode}`).trim()
-          }
-        } catch (err) {
-          regError = String(err)
-        }
-
-        if (!regOk) {
-          if (createdFileHere) {
-            try {
-              await $.fs.remove(dstPath)
-            } catch {
-              // best-effort rollback
-            }
-          }
-          failed.push({ id: font.id, error: regError || 'Windows font registration failed' })
-          if (dirty) {
-            lastCommitted = await commit(working)
-            dirty = false
-          }
-          continue
-        }
-
-        working.fonts[font.id] = {
-          id: font.id,
-          family: font.family,
-          fileName: font.fileName,
+        pendingWinFonts.push({
+          font,
           dstPath,
-          platform: 'windows',
+          prevEntry,
           ownedFile,
-          ownedRegistry,
-          registryName: font.registryName,
-          loadedCount: nextLoaded,
-          ...(nextLoaded > 0 ? { loadedResource: true } : {}),
-          installedAt: prevEntry?.installedAt || new Date().toISOString(),
-        }
-        dirty = true
-        if (createdFileHere || !skipAddFontResource || ownedRegistry) installed.push(font.id)
-        else skippedExisting.push(font.id)
+          createdFileHere,
+          prevLoaded,
+          skipAddFontResource: prevLoaded >= 1,
+        })
       } else {
         if (detectedPlatform === 'linux') linuxInstalledAny = true
         if (ownedFile) {
@@ -1602,6 +1597,147 @@ export async function installFonts(
             dirty = true
           }
           skippedExisting.push(font.id)
+        }
+      }
+    }
+
+    if (detectedPlatform === 'windows' && pendingWinFonts.length > 0) {
+      await renew()
+      const recordWinResult = async (
+        item: PendingWinFont,
+        regOk: boolean,
+        ownedRegistry: boolean,
+        nextLoaded: number,
+        regError: string,
+      ) => {
+        if (!regOk) {
+          if (item.createdFileHere) {
+            try {
+              await $.fs.remove(item.dstPath)
+            } catch {
+              // best-effort rollback
+            }
+          }
+          failed.push({ id: item.font.id, error: regError || 'Windows font registration failed' })
+          return
+        }
+        working.fonts[item.font.id] = {
+          id: item.font.id,
+          family: item.font.family,
+          fileName: item.font.fileName,
+          dstPath: item.dstPath,
+          platform: 'windows',
+          ownedFile: item.ownedFile,
+          ownedRegistry,
+          registryName: item.font.registryName,
+          loadedCount: nextLoaded,
+          ...(nextLoaded > 0 ? { loadedResource: true } : {}),
+          installedAt: item.prevEntry?.installedAt || new Date().toISOString(),
+        }
+        dirty = true
+        if (item.createdFileHere || !item.skipAddFontResource || ownedRegistry) installed.push(item.font.id)
+        else skippedExisting.push(item.font.id)
+      }
+
+      if (pendingWinFonts.length === 1) {
+        const item = pendingWinFonts[0]!
+        const payload = JSON.stringify({
+          action: 'install',
+          dstPath: toNativeWinPath(item.dstPath),
+          registryName: item.font.registryName,
+          existingOwnedRegistry: item.prevEntry?.ownedRegistry === true,
+          skipAddFontResource: item.skipAddFontResource,
+        })
+        let regOk = false
+        let ownedRegistry = item.prevEntry?.ownedRegistry === true
+        let nextLoaded = item.prevLoaded
+        let regError = ''
+        try {
+          const ran = await $.process.run(
+            ['powershell', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WINDOWS_FONT_PS_SCRIPT, encodeBase64Utf8(payload)],
+            { timeoutMs: 15_000 },
+          )
+          const parsed = parsePsJson(ran.stdout)
+          if (ran.exitCode === 0 && (parsed?.ok !== false)) {
+            regOk = true
+            if (typeof parsed?.ownedRegistry === 'boolean') ownedRegistry = parsed.ownedRegistry
+            if (!item.skipAddFontResource) {
+              const added = typeof parsed?.added === 'number' ? parsed.added : 1
+              if (added <= 0) {
+                regOk = false
+                regError = 'AddFontResourceW returned 0'
+              } else {
+                nextLoaded = 1
+              }
+            }
+          } else {
+            regError = typeof parsed?.error === 'string'
+              ? parsed.error
+              : (ran.stderr || ran.stdout || `PowerShell exited with code ${ran.exitCode}`).trim()
+          }
+        } catch (err) {
+          regError = String(err)
+        }
+        await recordWinResult(item, regOk, ownedRegistry, nextLoaded, regError)
+      } else {
+        const batchPayload = JSON.stringify({
+          action: 'install-batch',
+          items: pendingWinFonts.map(item => ({
+            id: item.font.id,
+            dstPath: toNativeWinPath(item.dstPath),
+            registryName: item.font.registryName,
+            existingOwnedRegistry: item.prevEntry?.ownedRegistry === true,
+            skipAddFontResource: item.skipAddFontResource,
+          })),
+        })
+        let batchResults: Map<string, Record<string, unknown>> | undefined
+        let batchError = ''
+        try {
+          const ran = await $.process.run(
+            ['powershell', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WINDOWS_FONT_PS_SCRIPT, encodeBase64Utf8(batchPayload)],
+            { timeoutMs: Math.max(20_000, pendingWinFonts.length * 4_000) },
+          )
+          const parsed = parsePsJson(ran.stdout)
+          const rawResults = parsed?.results
+          const list = Array.isArray(rawResults)
+            ? rawResults
+            : (rawResults && typeof rawResults === 'object' ? [rawResults] : undefined)
+          if (ran.exitCode === 0 && parsed?.ok !== false && list) {
+            batchResults = new Map()
+            for (const entry of list) {
+              if (entry && typeof entry === 'object' && typeof (entry as { id?: unknown }).id === 'string') {
+                batchResults.set((entry as { id: string }).id, entry as Record<string, unknown>)
+              }
+            }
+          } else {
+            batchError = typeof parsed?.error === 'string'
+              ? parsed.error
+              : (ran.stderr || ran.stdout || `PowerShell exited with code ${ran.exitCode}`).trim()
+          }
+        } catch (err) {
+          batchError = String(err)
+        }
+
+        for (const item of pendingWinFonts) {
+          const entry = batchResults?.get(item.font.id)
+          if (!entry) {
+            await recordWinResult(item, false, item.prevEntry?.ownedRegistry === true, item.prevLoaded, batchError || 'Missing batch registration result')
+            continue
+          }
+          let regOk = entry.ok !== false
+          let ownedRegistry = typeof entry.ownedRegistry === 'boolean' ? entry.ownedRegistry : item.prevEntry?.ownedRegistry === true
+          let nextLoaded = item.prevLoaded
+          let regError = typeof entry.error === 'string' ? entry.error : ''
+          if (regOk && !item.skipAddFontResource) {
+            const added = typeof entry.added === 'number' ? entry.added : 1
+            if (added <= 0) {
+              regOk = false
+              regError = 'AddFontResourceW returned 0'
+            } else {
+              nextLoaded = 1
+            }
+          }
+          await recordWinResult(item, regOk, ownedRegistry, nextLoaded, regError)
         }
       }
     }

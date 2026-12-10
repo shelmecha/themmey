@@ -822,6 +822,15 @@ test('Milestone 3: OS tab/sections across CLI, agy-hook, catalog, retro styling 
         return null;
       };
       const listEl = findById(tree0, 'thm-list');
+      // Preview card renders immediately with the selected OS theme's catalog font_family (0ms, no state wait).
+      const previewEl = findById(tree0, 'thm-preview');
+      assert.ok(previewEl?.attrs?.font_family, 'OS preview card must set font_family immediately from catalog');
+      assert.equal(previewEl.attrs.font_family, osItems[0].font);
+      // Every OS row shows its font name on the far right (last child of the row).
+      const firstOsRow = findById(tree0, \`thm-row-\${osItems[0].slug}\`);
+      const lastChildText = collectText(firstOsRow.childrenList.at(-1)).join('');
+      assert.equal(lastChildText, osItems[0].font);
+
       listEl.handlers.on_scroll_wheel({ delta: { y: -460 } }, cx);
       assert.equal(picker.scroll, 460);
       assert.equal(picker.at, firstMacIdx);

@@ -7,7 +7,8 @@
 use std::ffi::c_void;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,8 +43,42 @@ impl Default for RenderConfig {
     }
 }
 
-fn bitmap_grid_base_px(family: &str) -> Option<f32> {
-    let lower = family.trim().to_ascii_lowercase();
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BitmapGridKind {
+    None,
+    Terminus,
+    Base(u8),
+}
+
+impl BitmapGridKind {
+    fn from_family(family: &str) -> Self {
+        let lower = family.trim().to_ascii_lowercase();
+        if lower.starts_with("terminus") {
+            Self::Terminus
+        } else if let Some(base) = bitmap_grid_base_px_lower(&lower) {
+            Self::Base(base as u8)
+        } else {
+            Self::None
+        }
+    }
+
+    #[inline]
+    fn is_native_size(self, effective_px: f32) -> Option<bool> {
+        if !effective_px.is_finite() || effective_px <= 0.0 {
+            return None;
+        }
+        match self {
+            Self::None => None,
+            Self::Terminus => {
+                const STRIKES: [f32; 9] = [12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 28.0, 32.0];
+                Some(STRIKES.iter().any(|&px| (effective_px - px).abs() <= 0.08))
+            }
+            Self::Base(base) => Some(is_native_bitmap_multiple(effective_px, base as f32)),
+        }
+    }
+}
+
+fn bitmap_grid_base_px_lower(lower: &str) -> Option<f32> {
     if lower.starts_with("bigblueterm") || lower.starts_with("profont") {
         Some(12.0)
     } else if lower == "fixed 6x13" || lower.starts_with("fixed6x13") {
@@ -65,16 +100,14 @@ fn bitmap_grid_base_px(family: &str) -> Option<f32> {
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
+fn bitmap_grid_base_px(family: &str) -> Option<f32> {
+    bitmap_grid_base_px_lower(&family.trim().to_ascii_lowercase())
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
 fn is_native_bitmap_size(family: &str, effective_px: f32) -> Option<bool> {
-    if !effective_px.is_finite() || effective_px <= 0.0 {
-        return None;
-    }
-    let lower = family.trim().to_ascii_lowercase();
-    if lower.starts_with("terminus") {
-        const STRIKES: [f32; 9] = [12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 28.0, 32.0];
-        return Some(STRIKES.iter().any(|&px| (effective_px - px).abs() <= 0.08));
-    }
-    bitmap_grid_base_px(family).map(|base| is_native_bitmap_multiple(effective_px, base))
+    BitmapGridKind::from_family(family).is_native_size(effective_px)
 }
 
 fn is_native_bitmap_multiple(effective_px: f32, base_px: f32) -> bool {
@@ -99,15 +132,27 @@ impl RenderConfig {
     }
 }
 
+const CONFIG_POLL_MS: u64 = 50;
+
 struct CachedConfig {
     candidates: Vec<PathBuf>,
     active_path: Option<PathBuf>,
     last_checked: Option<Instant>,
     last_modified: Option<SystemTime>,
-    config: RenderConfig,
+    generation: u64,
+    config: Arc<RenderConfig>,
 }
 
-static CONFIG_CACHE: OnceLock<Mutex<CachedConfig>> = OnceLock::new();
+static CONFIG_CACHE: OnceLock<RwLock<CachedConfig>> = OnceLock::new();
+static CONFIG_EPOCH: OnceLock<Instant> = OnceLock::new();
+/// Stores `(millis_since_epoch + 1)` of the last poll, or `0` when unchecked/invalidated.
+static LAST_CHECKED_MS: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+fn elapsed_epoch_ms(now: Instant) -> u64 {
+    let epoch = *CONFIG_EPOCH.get_or_init(|| now);
+    now.saturating_duration_since(epoch).as_millis() as u64
+}
 
 fn push_unique_candidate(out: &mut Vec<PathBuf>, candidate: PathBuf) {
     if !out.iter().any(|existing| existing == &candidate) {
@@ -198,7 +243,7 @@ fn refresh_cached_config_with<M, R>(
     guard: &mut CachedConfig,
     read_mtime: M,
     read_text: R,
-) -> RenderConfig
+) -> Arc<RenderConfig>
 where
     M: FnMut(&Path) -> Result<Option<SystemTime>, ErrorKind>,
     R: FnMut(&Path) -> Result<String, ErrorKind>,
@@ -212,58 +257,81 @@ where
             Ok(m) => m,
             Err(ErrorKind::NotFound) => continue,
             // Preserve the cached config on sandbox/IO errors so lower-priority candidates never override it.
-            Err(_) => return guard.config.clone(),
+            Err(_) => return Arc::clone(&guard.config),
         };
         if guard.active_path.as_ref() == Some(&path) && mtime.is_some() && mtime == guard.last_modified
         {
-            return guard.config.clone();
+            return Arc::clone(&guard.config);
         }
         match read_text(&path) {
             Ok(text) => {
+                let parsed = parse_render_json(&text);
                 guard.active_path = Some(path);
                 guard.last_modified = mtime;
-                guard.config = parse_render_json(&text);
-                return guard.config.clone();
+                if *guard.config != parsed {
+                    guard.config = Arc::new(parsed);
+                    guard.generation = guard.generation.wrapping_add(1);
+                }
+                return Arc::clone(&guard.config);
             }
             Err(ErrorKind::NotFound) => continue,
-            Err(_) => return guard.config.clone(),
+            Err(_) => return Arc::clone(&guard.config),
         }
     }
 
     guard.active_path = None;
     guard.last_modified = None;
-    guard.config = RenderConfig::default();
-    guard.config.clone()
+    let default_cfg = RenderConfig::default();
+    if *guard.config != default_cfg {
+        guard.config = Arc::new(default_cfg);
+        guard.generation = guard.generation.wrapping_add(1);
+    }
+    Arc::clone(&guard.config)
 }
 
-fn current_config() -> RenderConfig {
-    let mutex = CONFIG_CACHE.get_or_init(|| {
-        Mutex::new(CachedConfig {
+fn config_lock() -> &'static RwLock<CachedConfig> {
+    CONFIG_CACHE.get_or_init(|| {
+        RwLock::new(CachedConfig {
             candidates: resolve_render_json_candidates(),
             active_path: None,
             last_checked: None,
             last_modified: None,
-            config: RenderConfig::default(),
+            generation: 1,
+            config: Arc::new(RenderConfig::default()),
         })
-    });
-    let Ok(mut guard) = mutex.lock() else {
-        return RenderConfig::default();
-    };
+    })
+}
+
+fn current_config() -> (Arc<RenderConfig>, u64) {
+    let lock = config_lock();
     let now = Instant::now();
+    let now_ms = elapsed_epoch_ms(now);
+    let last_token = LAST_CHECKED_MS.load(Ordering::Relaxed);
+    if last_token != 0 && now_ms.saturating_sub(last_token - 1) < CONFIG_POLL_MS {
+        if let Ok(guard) = lock.read() {
+            return (Arc::clone(&guard.config), guard.generation);
+        }
+    }
+
+    let Ok(mut guard) = lock.write() else {
+        return (Arc::new(RenderConfig::default()), 0);
+    };
     if let Some(last) = guard.last_checked {
-        if now.duration_since(last) < Duration::from_millis(200) {
-            return guard.config.clone();
+        if now.duration_since(last) < Duration::from_millis(CONFIG_POLL_MS) {
+            return (Arc::clone(&guard.config), guard.generation);
         }
     }
     guard.last_checked = Some(now);
-    refresh_cached_config_with(
+    LAST_CHECKED_MS.store(now_ms.saturating_add(1), Ordering::Relaxed);
+    let cfg = refresh_cached_config_with(
         &mut guard,
         |path| match std::fs::metadata(path) {
             Ok(meta) => Ok(meta.modified().ok()),
             Err(err) => Err(err.kind()),
         },
         |path| std::fs::read_to_string(path).map_err(|err| err.kind()),
-    )
+    );
+    (cfg, guard.generation)
 }
 
 pub fn parse_render_json(input: &str) -> RenderConfig {
@@ -518,8 +586,10 @@ impl<'a> JsonScanner<'a> {
 #[cfg(target_os = "windows")]
 mod win {
     use super::*;
+    use std::cell::RefCell;
     use std::ptr::null_mut;
     use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::Mutex;
 
     #[repr(C)]
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -765,28 +835,140 @@ mod win {
         run.font_em_size * dip * mat_scale
     }
 
-    unsafe fn resolve_effective_mode(
-        glyph_run: *const DWriteGlyphRun,
-        pixels_per_dip: f32,
-        transform: *const c_void,
+    const FACE_CACHE_LEN: usize = 16;
+
+    #[derive(Clone, Copy)]
+    struct FaceCacheEntry {
+        ptr: usize,
+        vtbl: usize,
+        face_index: u32,
+        glyph_count: u16,
+        config_gen: u64,
+        matched: bool,
+        bitmap: BitmapGridKind,
+    }
+
+    impl FaceCacheEntry {
+        const EMPTY: Self = Self {
+            ptr: 0,
+            vtbl: 0,
+            face_index: 0,
+            glyph_count: 0,
+            config_gen: 0,
+            matched: false,
+            bitmap: BitmapGridKind::None,
+        };
+    }
+
+    struct FaceCache {
+        entries: [FaceCacheEntry; FACE_CACHE_LEN],
+        next_evict: usize,
+    }
+
+    impl FaceCache {
+        const fn new() -> Self {
+            Self {
+                entries: [FaceCacheEntry::EMPTY; FACE_CACHE_LEN],
+                next_evict: 0,
+            }
+        }
+
+        #[inline]
+        fn lookup(
+            &self,
+            ptr: usize,
+            vtbl: usize,
+            face_index: u32,
+            glyph_count: u16,
+            config_gen: u64,
+        ) -> Option<(bool, BitmapGridKind)> {
+            for e in &self.entries {
+                if e.ptr == ptr
+                    && e.config_gen == config_gen
+                    && e.vtbl == vtbl
+                    && e.glyph_count == glyph_count
+                    && e.face_index == face_index
+                {
+                    return Some((e.matched, e.bitmap));
+                }
+            }
+            None
+        }
+
+        #[inline]
+        fn insert(&mut self, entry: FaceCacheEntry) {
+            for e in &mut self.entries {
+                if e.ptr == entry.ptr && e.vtbl == entry.vtbl {
+                    *e = entry;
+                    return;
+                }
+            }
+            self.entries[self.next_evict] = entry;
+            self.next_evict = (self.next_evict + 1) % FACE_CACHE_LEN;
+        }
+    }
+
+    thread_local! {
+        static FACE_CACHE: RefCell<FaceCache> = const { RefCell::new(FaceCache::new()) };
+        static TEX_SCRATCH: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    }
+
+    const MAX_RETAINED_SCRATCH_BYTES: usize = 1024 * 1024;
+
+    #[inline]
+    fn with_scratch_buf<R>(len: usize, f: impl FnOnce(&mut [u8]) -> R) -> R {
+        TEX_SCRATCH.with(|cell| {
+            if let Ok(mut buf) = cell.try_borrow_mut() {
+                if buf.len() < len {
+                    buf.resize(len, 0);
+                }
+                let result = f(&mut buf[..len]);
+                if buf.capacity() > MAX_RETAINED_SCRATCH_BYTES {
+                    buf.clear();
+                    buf.shrink_to(MAX_RETAINED_SCRATCH_BYTES);
+                }
+                result
+            } else {
+                let mut fallback = vec![0u8; len];
+                f(&mut fallback)
+            }
+        })
+    }
+
+    #[inline]
+    unsafe fn font_face_fingerprint(font_face: *mut c_void) -> (usize, u32, u16) {
+        let vt = vtable_of(font_face);
+        // IDWriteFontFace: slot 5 = GetIndex() -> UINT32, slot 9 = GetGlyphCount() -> UINT16.
+        let get_index: unsafe extern "system" fn(*mut c_void) -> u32 =
+            std::mem::transmute(*vt.add(5));
+        let get_glyph_count: unsafe extern "system" fn(*mut c_void) -> u16 =
+            std::mem::transmute(*vt.add(9));
+        (vt as usize, get_index(font_face), get_glyph_count(font_face))
+    }
+
+    unsafe fn resolve_face_match(
+        font_face: *mut c_void,
         config: &RenderConfig,
-    ) -> Option<RenderMode> {
-        if config.mode == RenderMode::ClearType {
-            return None;
+        config_gen: u64,
+        all_fonts: bool,
+    ) -> (bool, BitmapGridKind) {
+        let ptr = font_face as usize;
+        let (vtbl, face_index, glyph_count) = font_face_fingerprint(font_face);
+        if config_gen != 0 {
+            if let Some(hit) = FACE_CACHE.with(|c| {
+                c.try_borrow()
+                    .ok()
+                    .and_then(|cache| cache.lookup(ptr, vtbl, face_index, glyph_count, config_gen))
+            }) {
+                return hit;
+            }
         }
-        let all_fonts = config.scope == RenderScope::All || config.fonts.is_empty();
-        if glyph_run.is_null() {
-            return all_fonts.then_some(config.mode);
-        }
-        let font_face = (*glyph_run).font_face;
-        if font_face.is_null() {
-            return all_fonts.then_some(config.mode);
-        }
+
         let qi: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> i32 =
             std::mem::transmute(*vtable_of(font_face).add(0));
         let mut face3: *mut c_void = null_mut();
         if qi(font_face, &IID_IDWRITE_FONT_FACE3, &mut face3) < 0 || face3.is_null() {
-            return all_fonts.then_some(config.mode);
+            return (all_fonts, BitmapGridKind::None);
         }
         // IDWriteFontFace3::GetFamilyNames is vtable slot 40.
         let get_family_names: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32 =
@@ -795,7 +977,7 @@ mod win {
         let hr = get_family_names(face3, &mut names);
         com_release(face3);
         if hr < 0 || names.is_null() {
-            return all_fonts.then_some(config.mode);
+            return (all_fonts, BitmapGridKind::None);
         }
 
         // IDWriteLocalizedStrings: slot 3 GetCount, slot 7 GetStringLength, slot 8 GetString.
@@ -809,38 +991,91 @@ mod win {
 
         let count = get_count(names);
         let mut matched = all_fonts;
-        let mut bitmap_family: Option<String> = None;
+        let mut bitmap = BitmapGridKind::None;
+        let mut stack_buf = [0u16; 128];
         for idx in 0..count {
             let mut str_len: u32 = 0;
             if get_len(names, idx, &mut str_len) < 0 || str_len == 0 || str_len > 512 {
                 continue;
             }
-            let mut buf = vec![0u16; str_len as usize + 1];
-            if get_str(names, idx, buf.as_mut_ptr(), buf.len() as u32) >= 0 {
-                let family = String::from_utf16_lossy(&buf[..str_len as usize]);
-                if config.matches_family(&family) {
+            let needed = str_len as usize + 1;
+            let family = if needed <= stack_buf.len() {
+                if get_str(names, idx, stack_buf.as_mut_ptr(), needed as u32) >= 0 {
+                    Some(String::from_utf16_lossy(&stack_buf[..str_len as usize]))
+                } else {
+                    None
+                }
+            } else {
+                let mut heap_buf = vec![0u16; needed];
+                if get_str(names, idx, heap_buf.as_mut_ptr(), needed as u32) >= 0 {
+                    Some(String::from_utf16_lossy(&heap_buf[..str_len as usize]))
+                } else {
+                    None
+                }
+            };
+            if let Some(family) = family {
+                if !matched && config.matches_family(&family) {
                     matched = true;
                 }
-                if bitmap_family.is_none()
-                    && super::is_native_bitmap_size(&family, 16.0).is_some()
-                {
-                    bitmap_family = Some(family);
+                if bitmap == BitmapGridKind::None {
+                    let kind = BitmapGridKind::from_family(&family);
+                    if kind != BitmapGridKind::None {
+                        bitmap = kind;
+                    }
                 }
-                if matched && bitmap_family.is_some() {
+                if matched && bitmap != BitmapGridKind::None {
                     break;
                 }
             }
         }
         com_release(names);
+
+        if config_gen != 0 {
+            FACE_CACHE.with(|c| {
+                if let Ok(mut cache) = c.try_borrow_mut() {
+                    cache.insert(FaceCacheEntry {
+                        ptr,
+                        vtbl,
+                        face_index,
+                        glyph_count,
+                        config_gen,
+                        matched,
+                        bitmap,
+                    });
+                }
+            });
+        }
+
+        (matched, bitmap)
+    }
+
+    unsafe fn resolve_effective_mode(
+        glyph_run: *const DWriteGlyphRun,
+        pixels_per_dip: f32,
+        transform: *const c_void,
+        config: &RenderConfig,
+        config_gen: u64,
+    ) -> Option<RenderMode> {
+        if config.mode == RenderMode::ClearType {
+            return None;
+        }
+        let all_fonts = config.scope == RenderScope::All || config.fonts.is_empty();
+        if glyph_run.is_null() {
+            return all_fonts.then_some(config.mode);
+        }
+        let font_face = (*glyph_run).font_face;
+        if font_face.is_null() {
+            return all_fonts.then_some(config.mode);
+        }
+
+        let (matched, bitmap) = resolve_face_match(font_face, config, config_gen, all_fonts);
         if !matched {
             return None;
         }
-        if config.mode == RenderMode::Aliased {
-            if let Some(ref fam) = bitmap_family {
-                let eff_px = effective_glyph_run_px(glyph_run, pixels_per_dip, transform);
-                if eff_px > 0.0 && super::is_native_bitmap_size(fam, eff_px) == Some(false) {
-                    return Some(config.zoom_mode);
-                }
+        if config.mode == RenderMode::Aliased && bitmap != BitmapGridKind::None {
+            let eff_px = effective_glyph_run_px(glyph_run, pixels_per_dip, transform);
+            if eff_px > 0.0 && bitmap.is_native_size(eff_px) == Some(false) {
+                return Some(config.zoom_mode);
             }
         }
         Some(config.mode)
@@ -1022,30 +1257,33 @@ mod win {
             if needed > buffer_size as usize {
                 return E_INVALIDARG;
             }
-            let mut ct_buf = vec![0u8; ct_bytes];
-            let hr = create_tex(
-                obj.inner,
-                DWRITE_TEXTURE_CLEARTYPE_3X1,
-                texture_bounds,
-                ct_buf.as_mut_ptr(),
-                ct_bytes as u32,
-            );
-            if hr >= 0 {
-                let out = std::slice::from_raw_parts_mut(alpha_values, needed);
-                for i in 0..pixels {
-                    let s = i * 3;
-                    let avg = ((ct_buf[s] as u16 + ct_buf[s + 1] as u16 + ct_buf[s + 2] as u16 + 1)
-                        / 3) as u8;
+            return with_scratch_buf(ct_bytes, |ct_buf| {
+                let hr = create_tex(
+                    obj.inner,
+                    DWRITE_TEXTURE_CLEARTYPE_3X1,
+                    texture_bounds,
+                    ct_buf.as_mut_ptr(),
+                    ct_bytes as u32,
+                );
+                if hr >= 0 {
+                    let out = std::slice::from_raw_parts_mut(alpha_values, needed);
                     if texture_type == DWRITE_TEXTURE_CLEARTYPE_3X1 {
-                        out[s] = avg;
-                        out[s + 1] = avg;
-                        out[s + 2] = avg;
+                        for (src, dst) in ct_buf.chunks_exact(3).zip(out.chunks_exact_mut(3)) {
+                            let avg =
+                                ((src[0] as u16 + src[1] as u16 + src[2] as u16 + 1) / 3) as u8;
+                            dst[0] = avg;
+                            dst[1] = avg;
+                            dst[2] = avg;
+                        }
                     } else {
-                        out[i] = avg;
+                        for (src, dst) in ct_buf.chunks_exact(3).zip(out.iter_mut()) {
+                            *dst =
+                                ((src[0] as u16 + src[1] as u16 + src[2] as u16 + 1) / 3) as u8;
+                        }
                     }
                 }
-            }
-            return hr;
+                hr
+            });
         }
         if obj.adapter == AnalysisAdapter::ClearTypeWith1x1Fallback
             || texture_type != DWRITE_TEXTURE_CLEARTYPE_3X1
@@ -1077,24 +1315,24 @@ mod win {
         if needed > buffer_size as usize {
             return E_INVALIDARG;
         }
-        let mut mono = vec![0u8; pixels];
-        let hr = create_tex(
-            obj.inner,
-            DWRITE_TEXTURE_ALIASED_1X1,
-            texture_bounds,
-            mono.as_mut_ptr(),
-            pixels as u32,
-        );
-        if hr >= 0 {
-            let out = std::slice::from_raw_parts_mut(alpha_values, needed);
-            for (i, &v) in mono.iter().enumerate() {
-                let dst = i * 3;
-                out[dst] = v;
-                out[dst + 1] = v;
-                out[dst + 2] = v;
+        with_scratch_buf(pixels, |mono| {
+            let hr = create_tex(
+                obj.inner,
+                DWRITE_TEXTURE_ALIASED_1X1,
+                texture_bounds,
+                mono.as_mut_ptr(),
+                pixels as u32,
+            );
+            if hr >= 0 {
+                let out = std::slice::from_raw_parts_mut(alpha_values, needed);
+                for (&v, dst) in mono.iter().zip(out.chunks_exact_mut(3)) {
+                    dst[0] = v;
+                    dst[1] = v;
+                    dst[2] = v;
+                }
             }
-        }
-        hr
+            hr
+        })
     }
 
     unsafe extern "system" fn mono_get_alpha_blend_params(
@@ -1146,9 +1384,11 @@ mod win {
         let Some(&orig) = ORIG_SLOT_23.get() else {
             return E_FAIL;
         };
-        let cfg = current_config();
+        let (cfg, cfg_gen) = current_config();
         if !out_analysis.is_null() {
-            if let Some(effective) = resolve_effective_mode(glyph_run, pixels_per_dip, transform, &cfg) {
+            if let Some(effective) =
+                resolve_effective_mode(glyph_run, pixels_per_dip, transform, &cfg, cfg_gen)
+            {
                 match effective {
                     RenderMode::Aliased => {
                         let dip = if pixels_per_dip > 0.0 {
@@ -1242,9 +1482,9 @@ mod win {
         origin_y: f32,
         out_analysis: *mut *mut c_void,
     ) -> i32 {
-        let cfg = current_config();
+        let (cfg, cfg_gen) = current_config();
         if !out_analysis.is_null() {
-            if let Some(effective) = resolve_effective_mode(glyph_run, 1.0, transform, &cfg) {
+            if let Some(effective) = resolve_effective_mode(glyph_run, 1.0, transform, &cfg, cfg_gen) {
                 match effective {
                     RenderMode::ClearType => {
                         let rm = smoothed_rendering_mode(rendering_mode);
@@ -1440,21 +1680,15 @@ mod win {
 
     #[cfg(test)]
     pub fn reset_cache_for_test(path: PathBuf) {
-        let mutex = CONFIG_CACHE.get_or_init(|| {
-            Mutex::new(CachedConfig {
-                candidates: vec![path.clone()],
-                active_path: None,
-                last_checked: None,
-                last_modified: None,
-                config: RenderConfig::default(),
-            })
-        });
-        if let Ok(mut guard) = mutex.lock() {
+        let lock = config_lock();
+        if let Ok(mut guard) = lock.write() {
             guard.candidates = vec![path];
             guard.active_path = None;
             guard.last_checked = None;
             guard.last_modified = None;
-            guard.config = RenderConfig::default();
+            guard.config = Arc::new(RenderConfig::default());
+            guard.generation = guard.generation.wrapping_add(1).max(1);
+            LAST_CHECKED_MS.store(0, Ordering::Release);
         }
     }
 }
@@ -1603,7 +1837,8 @@ mod tests {
             active_path: None,
             last_checked: None,
             last_modified: None,
-            config: RenderConfig::default(),
+            generation: 1,
+            config: Arc::new(RenderConfig::default()),
         };
 
         let loaded = refresh_cached_config_with(
@@ -1648,7 +1883,7 @@ mod tests {
             |_| Err(ErrorKind::NotFound),
             |_| unreachable!(),
         );
-        assert_eq!(removed, RenderConfig::default());
+        assert_eq!(*removed, RenderConfig::default());
         assert_eq!(cache.active_path, None);
     }
 
@@ -1791,6 +2026,25 @@ mod tests {
             assert!(aliased.iter().all(|&b| b == 0 || b == 255));
             assert!(aliased.chunks_exact(3).all(|c| c[0] == c[1] && c[1] == c[2]));
             assert!(aliased.iter().any(|&b| b == 255));
+
+            // 1b. Second pass without resetting caches exercises FACE_CACHE + TEX_SCRATCH reuse.
+            {
+                let mut analysis2: *mut c_void = null_mut();
+                assert!(create_analysis(factory, &run, null_mut(), 5, 0, 2, 0, 0.25, 0.0, &mut analysis2) >= 0);
+                let avt = *(analysis2 as *const *const usize);
+                let get_bounds: unsafe extern "system" fn(*mut c_void, i32, *mut RECT) -> i32 =
+                    std::mem::transmute(*avt.add(3));
+                let create_tex: unsafe extern "system" fn(*mut c_void, i32, *const RECT, *mut u8, u32) -> i32 =
+                    std::mem::transmute(*avt.add(4));
+                let release: unsafe extern "system" fn(*mut c_void) -> u32 =
+                    std::mem::transmute(*avt.add(2));
+                let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                assert!(get_bounds(analysis2, 1, &mut rc) >= 0);
+                let mut buf2 = vec![0u8; ((rc.right - rc.left) * (rc.bottom - rc.top)) as usize * 3];
+                assert!(create_tex(analysis2, 1, &rc, buf2.as_mut_ptr(), buf2.len() as u32) >= 0);
+                release(analysis2);
+                assert_eq!(buf2, aliased);
+            }
 
             // 2. Grayscale: RGB triples are equal and include intermediate coverage values.
             let grayscale = rasterize(r#"{"antialiasingMode":"grayscale","font":"Lucida Console"}"#);
