@@ -274,6 +274,20 @@ test('OS theme contract: every OS theme has THEME_FONT_TARGETS, retroFontOf case
         covered,
         `Fixed-grid ${px}px face "${face}" in hooks/theme.ts must have a matching grid rule in herdr-render/src/lib.rs`,
       )
+      const base = rustGridPx(libRs, face)
+      assert.ok(base > 0 && Number(px) % base === 0, `lib.rs grid ${base}px for "${face}" must divide its hooks/theme.ts HERDR_${px}PX_FACES size`)
     }
   }
 })
+
+// First lib.rs bitmap_grid_base_px_lower branch whose predicates match the lower-cased family, as a pixel size.
+function rustGridPx(libRs, face) {
+  const body = libRs.match(/fn\s+bitmap_grid_base_px_lower[\s\S]*?^\}/m)[0]
+  for (const branch of body.matchAll(/if\s+([\s\S]*?)\{[^}]*?Some\(([\d.]+)\)/g)) {
+    const preds = [...branch[1].matchAll(/lower(?:\.(starts_with|contains)\("([^"]+)"\)|\s*==\s*"([^"]+)")/g)]
+    const hit = preds.some(([, fn, arg, eq]) =>
+      fn === 'starts_with' ? face.startsWith(arg) : fn === 'contains' ? face.includes(arg) : face === eq)
+    if (hit) return Number(branch[2])
+  }
+  return undefined
+}
