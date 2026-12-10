@@ -46,6 +46,8 @@ fn bitmap_grid_base_px(family: &str) -> Option<f32> {
     let lower = family.trim().to_ascii_lowercase();
     if lower.starts_with("bigblueterm") || lower.starts_with("profont") {
         Some(12.0)
+    } else if lower == "fixed 6x13" || lower.starts_with("fixed6x13") {
+        Some(13.0)
     } else if lower.contains("ibm mda") || lower.starts_with("gohufont") {
         Some(14.0)
     } else if lower == "glass tty vt220" {
@@ -1508,14 +1510,22 @@ mod tests {
         assert_eq!(bitmap_grid_base_px("GohuFont"), Some(14.0));
         assert_eq!(bitmap_grid_base_px("GohuFont 14 NF"), Some(14.0));
         assert_eq!(bitmap_grid_base_px("Print Char 21"), Some(8.0));
+        assert_eq!(bitmap_grid_base_px("Fixed 6x13"), Some(13.0));
+        assert_eq!(bitmap_grid_base_px("Fixed6x13"), Some(13.0));
+        assert_eq!(bitmap_grid_base_px("PxPlus IBM VGA 9x16"), Some(16.0));
         assert_eq!(bitmap_grid_base_px("PxPlus IBM VGA8"), Some(16.0));
         assert_eq!(bitmap_grid_base_px("Fixedsys Excelsior 3.01"), Some(16.0));
         assert_eq!(bitmap_grid_base_px("Fixedsys Excelsior"), Some(16.0));
         assert_eq!(bitmap_grid_base_px("VT323"), Some(16.0));
         assert_eq!(bitmap_grid_base_px("Glass TTY VT220"), Some(20.0));
         assert_eq!(bitmap_grid_base_px("Lucida Console"), None);
+        assert_eq!(bitmap_grid_base_px("Inconsolata"), None);
+        assert_eq!(bitmap_grid_base_px("Anonymous Pro"), None);
         assert_eq!(bitmap_grid_base_px("Cascadia Mono"), None);
 
+        assert_eq!(is_native_bitmap_size("Fixed 6x13", 13.0), Some(true));
+        assert_eq!(is_native_bitmap_size("Fixed 6x13", 26.0), Some(true));
+        assert_eq!(is_native_bitmap_size("Fixed 6x13", 16.0), Some(false));
         assert_eq!(is_native_bitmap_size("GohuFont", 14.0), Some(true));
         assert_eq!(is_native_bitmap_size("GohuFont", 28.0), Some(true));
         assert_eq!(is_native_bitmap_size("GohuFont", 16.0), Some(false));

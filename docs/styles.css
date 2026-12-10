@@ -36,6 +36,14 @@
 }
 
 @font-face {
+  font-family: "PxPlus IBM VGA 9x16";
+  src: url("./fonts/PxPlus_IBM_VGA_9x16.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
   font-family: "PxPlus IBM VGA8";
   src: url("./fonts/PxPlus_IBM_VGA8.ttf") format("truetype");
   font-weight: 400;
@@ -54,6 +62,14 @@
 @font-face {
   font-family: "Liberation Mono";
   src: url("./fonts/LiberationMono-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Inconsolata";
+  src: url("./fonts/Inconsolata-Regular.ttf") format("truetype");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
@@ -84,6 +100,14 @@
 }
 
 @font-face {
+  font-family: "Anonymous Pro";
+  src: url("./fonts/AnonymousPro-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
   font-family: "Meslo LG S";
   src: url("./fonts/MesloLGS-Regular.ttf") format("truetype");
   font-weight: 400;
@@ -92,16 +116,8 @@
 }
 
 @font-face {
-  font-family: "Terminus";
-  src: url("./fonts/TerminusTTF.ttf") format("truetype");
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "GohuFont 14";
-  src: url("./fonts/gohufont-14.ttf") format("truetype");
+  font-family: "Fixed 6x13";
+  src: url("./fonts/Fixed6x13-Regular.ttf") format("truetype");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
@@ -110,14 +126,6 @@
 @font-face {
   font-family: "DejaVu Sans Mono";
   src: url("./fonts/DejaVuSansMono.ttf") format("truetype");
-  font-weight: 400;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Ubuntu Mono";
-  src: url("./fonts/UbuntuMono-R.ttf") format("truetype");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
@@ -1667,11 +1675,14 @@ html[data-win-font="true"] .theme-card.is-os .term-body {
   line-height: 1.15;
 }
 
-/* Single-weight retro eras disable bold prompt weight */
+/* Single-weight / bright-only retro eras disable bold prompt weight */
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="windows-3-1"] .t-prompt,
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="windows-95"] .t-prompt,
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="windows-98"] .t-prompt,
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="windows-xp"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="windows-vista"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="windows-7"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="campbell"] .t-prompt,
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="command-prompt"] .t-prompt,
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="command-silver"] .t-prompt,
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="ms-dos"] .t-prompt,
@@ -1679,33 +1690,39 @@ html[data-win-font="true"] .theme-card.is-os[data-os-slug="qbasic"] .t-prompt,
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="phosphor-amber"] .t-prompt,
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="powershell"] .t-prompt,
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="apple-ii"] .t-prompt,
-html[data-win-font="true"] .theme-card.is-os[data-os-slug="classic-mac-os"] .t-prompt {
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="classic-mac-os"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="system-7"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="linux-tty"] .t-prompt {
   font-weight: 400;
 }
 
-html[data-win-font="true"] .theme-card.is-os[data-os-slug="linux-tty"] .t-prompt,
-html[data-win-font="true"] .theme-card.is-os[data-os-slug="xterm"] .t-prompt {
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="xterm"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="cde"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="gnome-tango"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="ubuntu-human"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="mac-os-x-aqua"] .t-prompt,
+html[data-win-font="true"] .theme-card.is-os[data-os-slug="mac-os-x-pro"] .t-prompt {
   font-weight: 700;
 }
 
 html[data-win-font="true"] .theme-card.is-windows[data-win-slug="ms-dos"] .term-body,
 html[data-win-font="true"] .theme-card.is-windows[data-win-slug="qbasic"] .term-body {
-  font-family: "PxPlus IBM VGA8", "PxPlus IBM VGA9", "More Perfect DOS VGA", "Perfect DOS VGA 437 Win", "Perfect DOS VGA 437", "BigBlueTermPlus Nerd Font Mono", "BigBlueTerm437 Nerd Font Mono", "VT323", var(--font-mono);
+  font-family: "PxPlus IBM VGA 9x16", "PxPlus IBM VGA9", "PxPlus IBM VGA8", "More Perfect DOS VGA", "Perfect DOS VGA 437 Win", "Perfect DOS VGA 437", "BigBlueTermPlus Nerd Font Mono", "BigBlueTerm437 Nerd Font Mono", "VT323", var(--font-mono);
   font-size: 0.74rem;
 }
 
 html[data-windows="true"][data-win-font="true"][data-win-slug="ms-dos"] .install-cmd,
 html[data-windows="true"][data-win-font="true"][data-win-slug="qbasic"] .install-cmd {
-  font-family: "PxPlus IBM VGA8", "PxPlus IBM VGA9", "More Perfect DOS VGA", "Perfect DOS VGA 437 Win", "Perfect DOS VGA 437", "BigBlueTermPlus Nerd Font Mono", "BigBlueTerm437 Nerd Font Mono", "VT323", var(--font-mono);
+  font-family: "PxPlus IBM VGA 9x16", "PxPlus IBM VGA9", "PxPlus IBM VGA8", "More Perfect DOS VGA", "Perfect DOS VGA 437 Win", "Perfect DOS VGA 437", "BigBlueTermPlus Nerd Font Mono", "BigBlueTerm437 Nerd Font Mono", "VT323", var(--font-mono);
 }
 
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="apple-ii"] .term-body {
-  font-family: "Print Char 21", "PxPlus IBM VGA8", "BigBlueTermPlus Nerd Font Mono", "VT323", var(--font-mono);
+  font-family: "Print Char 21", "PxPlus IBM VGA 9x16", "PxPlus IBM VGA9", "Ac437 IBM VGA 9x16", "Mx437 IBM VGA 9x16", "PxPlus IBM VGA8", "PxPlus IBM VGA 8x16", "Ac437 IBM VGA 8x16", "Mx437 IBM VGA 8x16", "More Perfect DOS VGA", "Perfect DOS VGA 437 Win", "Perfect DOS VGA 437", "BigBlueTermPlus Nerd Font Mono", "BigBlueTerm437 Nerd Font Mono", "VT323", var(--font-mono);
   font-size: 0.74rem;
 }
 
 html[data-os-slug="apple-ii"][data-win-font="true"] .install-cmd {
-  font-family: "Print Char 21", "PxPlus IBM VGA8", "BigBlueTermPlus Nerd Font Mono", "VT323", var(--font-mono);
+  font-family: "Print Char 21", "PxPlus IBM VGA 9x16", "PxPlus IBM VGA9", "Ac437 IBM VGA 9x16", "Mx437 IBM VGA 9x16", "PxPlus IBM VGA8", "PxPlus IBM VGA 8x16", "Ac437 IBM VGA 8x16", "Mx437 IBM VGA 8x16", "More Perfect DOS VGA", "Perfect DOS VGA 437 Win", "Perfect DOS VGA 437", "BigBlueTermPlus Nerd Font Mono", "BigBlueTerm437 Nerd Font Mono", "VT323", var(--font-mono);
 }
 
 /* Bundled PxPlus IBM MDA precedes Google-loaded VT323 so CRT typography stays crisp offline and online. */
@@ -1736,7 +1753,7 @@ html[data-win-font="true"] .theme-card.is-windows[data-win-slug="windows-xp"] .t
 html[data-windows="true"][data-win-font="true"][data-win-slug="command-prompt"] .install-cmd,
 html[data-windows="true"][data-win-font="true"][data-win-slug="command-silver"] .install-cmd,
 html[data-windows="true"][data-win-font="true"][data-win-slug="windows-xp"] .install-cmd {
-  font-family: "Lucida Console", "Liberation Mono", "DejaVu Sans Mono", var(--font-mono);
+  font-family: "Lucida Console", "DejaVu Sans Mono", "Liberation Mono", var(--font-mono);
 }
 
 html[data-win-font="true"] .theme-card.is-windows[data-win-slug="powershell"] .term-body,
@@ -1745,7 +1762,7 @@ html[data-win-font="true"] .theme-card.is-windows[data-win-slug="windows-7"] .te
 html[data-windows="true"][data-win-font="true"][data-win-slug="powershell"] .install-cmd,
 html[data-windows="true"][data-win-font="true"][data-win-slug="windows-vista"] .install-cmd,
 html[data-windows="true"][data-win-font="true"][data-win-slug="windows-7"] .install-cmd {
-  font-family: Consolas, "Cascadia Mono", Menlo, "DejaVu Sans Mono", var(--font-mono);
+  font-family: Consolas, "Inconsolata", "Cascadia Mono", Menlo, "DejaVu Sans Mono", var(--font-mono);
 }
 
 html[data-win-font="true"] .theme-card.is-windows[data-win-slug="campbell"] .term-body,
@@ -1762,7 +1779,7 @@ html[data-os-slug="system-7"][data-win-font="true"] .install-cmd {
 
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="mac-os-x-aqua"] .term-body,
 html[data-os-slug="mac-os-x-aqua"][data-win-font="true"] .install-cmd {
-  font-family: Monaco, "ProFont", Menlo, Consolas, "Liberation Mono", "DejaVu Sans Mono", var(--font-mono);
+  font-family: Monaco, "Anonymous Pro", Menlo, Consolas, "DejaVu Sans Mono", var(--font-mono);
 }
 
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="mac-os-x-pro"] .term-body,
@@ -1772,12 +1789,12 @@ html[data-os-slug="mac-os-x-pro"][data-win-font="true"] .install-cmd {
 
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="linux-tty"] .term-body,
 html[data-os-slug="linux-tty"][data-win-font="true"] .install-cmd {
-  font-family: Terminus, "Terminus (TTF)", "PxPlus IBM VGA8", "PxPlus IBM VGA9", "More Perfect DOS VGA", "VT323", "Lucida Console", Monaco, "DejaVu Sans Mono", var(--font-mono);
+  font-family: "PxPlus IBM VGA8", "PxPlus IBM VGA 8x16", Terminus, "Terminus (TTF)", "PxPlus IBM VGA 9x16", "More Perfect DOS VGA", "VT323", "Lucida Console", Monaco, "DejaVu Sans Mono", var(--font-mono);
 }
 
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="xterm"] .term-body,
 html[data-os-slug="xterm"][data-win-font="true"] .install-cmd {
-  font-family: "GohuFont 14", "DejaVu Sans Mono", "Liberation Mono", "Courier New", Monaco, var(--font-mono);
+  font-family: "Fixed 6x13", "GohuFont 14", "DejaVu Sans Mono", "Liberation Mono", "Courier New", Monaco, var(--font-mono);
 }
 
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="cde"] .term-body,
@@ -1787,7 +1804,7 @@ html[data-os-slug="cde"][data-win-font="true"] .install-cmd {
 
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="ubuntu-human"] .term-body,
 html[data-os-slug="ubuntu-human"][data-win-font="true"] .install-cmd {
-  font-family: "Ubuntu Mono", "Ubuntu Sans Mono", "DejaVu Sans Mono", Consolas, Menlo, var(--font-mono);
+  font-family: "DejaVu Sans Mono", "Ubuntu Mono", "Ubuntu Sans Mono", Consolas, Menlo, var(--font-mono);
 }
 
 html[data-win-font="true"] .theme-card.is-os[data-os-slug="gnome-tango"] .term-body,

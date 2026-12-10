@@ -877,14 +877,14 @@ test('Milestone 4: offline font bundle, CLI fonts/queue, agy-hook Herdr prompt/r
     writeFileSync(claudeSettings, JSON.stringify({ theme: 'dark' }, null, 2));
     writeFileSync(join(herdrHome, 'settings.json'), JSON.stringify({ font: 'JetBrains Mono', font_size: 14 }, null, 2));
 
-    // 1. install.mjs copies hooks/fonts.ts, CREDITS.md, and docs/fonts/ (12 .ttf + PrintChar21.LICENSE.txt) for 100% offline use.
+    // 1. install.mjs copies hooks/fonts.ts, CREDITS.md, and docs/fonts/ (13 .ttf + PrintChar21.LICENSE.txt) for 100% offline use.
     const installed = installAgyAndHerdr({ action: 'install', agyConfigDir: agyCfg, herdrHome, herdrExplicit: true, skipHerdr: false });
     const runtimeFontsDir = join(installed.pluginDir, 'runtime', 'docs', 'fonts');
     assert.equal(existsSync(join(installed.pluginDir, 'runtime', 'hooks', 'fonts.ts')), true);
     assert.equal(existsSync(join(installed.pluginDir, 'runtime', 'CREDITS.md')), true);
     assert.equal(existsSync(join(runtimeFontsDir, 'PrintChar21.LICENSE.txt')), true);
     const copiedFonts = readdirSync(runtimeFontsDir);
-    assert.equal(copiedFonts.filter((f) => f.endsWith('.ttf')).length, 12);
+    assert.equal(copiedFonts.filter((f) => f.endsWith('.ttf')).length, 13);
 
     const stagedEnv = {
       ...process.env,
@@ -942,8 +942,8 @@ test('Milestone 4: offline font bundle, CLI fonts/queue, agy-hook Herdr prompt/r
     });
 
     // Pre-existing user font must never be overwritten or deleted on uninstall.
-    const preExistingFont = join(xdgData, 'fonts', 'themmey', 'PxPlus_IBM_VGA8.ttf');
-    writeFileSync(preExistingFont, 'USER_CUSTOM_VGA8', 'utf8');
+    const preExistingFont = join(xdgData, 'fonts', 'themmey', 'PxPlus_IBM_VGA_9x16.ttf');
+    writeFileSync(preExistingFont, 'USER_CUSTOM_VGA9', 'utf8');
 
     const instApple = await runThemmeyCli(['fonts', 'install', 'apple-ii', '--json'], { env: linuxEnv, root: join(installed.pluginDir, 'runtime') });
     assert.equal(instApple.ok, true);
@@ -952,8 +952,8 @@ test('Milestone 4: offline font bundle, CLI fonts/queue, agy-hook Herdr prompt/r
 
     const instDos = await runThemmeyCli(['fonts', 'install', 'ms-dos', '--json'], { env: linuxEnv, root: join(installed.pluginDir, 'runtime') });
     assert.equal(instDos.ok, true);
-    assert.deepEqual(instDos.skippedExisting, ['pxplus-ibm-vga8']);
-    assert.equal(readFileSync(preExistingFont, 'utf8'), 'USER_CUSTOM_VGA8');
+    assert.deepEqual(instDos.skippedExisting, ['pxplus-ibm-vga9']);
+    assert.equal(readFileSync(preExistingFont, 'utf8'), 'USER_CUSTOM_VGA9');
 
     const stAfterInst = await runThemmeyCli(['state', '--json'], { env: linuxEnv, root: join(installed.pluginDir, 'runtime') });
     assert.equal(stAfterInst.fontStatuses['apple-ii'].status, 'bundled');
@@ -962,7 +962,7 @@ test('Milestone 4: offline font bundle, CLI fonts/queue, agy-hook Herdr prompt/r
     assert.equal(uninst.ok, true);
     assert.equal(uninst.removed.includes('print-char-21'), true);
     assert.equal(existsSync(join(xdgData, 'fonts', 'themmey', 'PrintChar21.ttf')), false);
-    assert.equal(readFileSync(preExistingFont, 'utf8'), 'USER_CUSTOM_VGA8');
+    assert.equal(readFileSync(preExistingFont, 'utf8'), 'USER_CUSTOM_VGA9');
 
     const dontAskRes = await runThemmeyCli(['fonts', 'dont-ask', '--json'], { env: linuxEnv, root: join(installed.pluginDir, 'runtime') });
     assert.equal(dontAskRes.ok, true);
@@ -1115,7 +1115,7 @@ test('Milestone 4: offline font bundle, CLI fonts/queue, agy-hook Herdr prompt/r
       },
     );
     const failMd = failOpenRes.injectSteps[0].systemMessage.systemMessage;
-    assert.match(failMd, /Missing font: Terminus TTF \(using fallback .+\)\. Run `\/themmey fonts install linux-tty` \(or `\/themmey fonts install all`\) to install\./);
+    assert.match(failMd, /Missing font: PxPlus IBM VGA8 \(using fallback .+\)\. Run `\/themmey fonts install linux-tty` \(or `\/themmey fonts install all`\) to install\./);
     const queueAfterFail = JSON.parse(readFileSync(pendingFontPromptsPath(hookHome), 'utf8')).prompts;
     assert.equal(queueAfterFail.some((p) => p.slug === 'linux-tty'), false);
     assert.equal(queueAfterFail.some((p) => p.slug === 'apple-ii'), true);

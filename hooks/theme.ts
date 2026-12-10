@@ -541,6 +541,16 @@ export const RETRO_FONT_FILES: Readonly<Record<string, readonly string[]>> = {
   'CaskaydiaMono Nerd Font': ['CaskaydiaMonoNerdFont-Regular.ttf', 'CaskaydiaMonoNF-Regular.ttf'],
   'CaskaydiaMono Nerd Font Mono': ['CaskaydiaMonoNerdFontMono-Regular.ttf', 'CaskaydiaMonoNF-Regular.ttf'],
   'Consolas': ['consola.ttf', 'Consolas.ttf'],
+  'Inconsolata': ['Inconsolata-Regular.ttf', 'Inconsolata.otf'],
+  'Inconsolata NF': ['InconsolataNF-Regular.ttf'],
+  'Inconsolata Nerd Font': ['InconsolataNerdFont-Regular.ttf'],
+  'Inconsolata Nerd Font Mono': ['InconsolataNerdFontMono-Regular.ttf'],
+  'Anonymous Pro': ['AnonymousPro-Regular.ttf'],
+  'AnonymicePro NF': ['AnonymiceProNF-Regular.ttf'],
+  'AnonymicePro Nerd Font': ['AnonymiceProNerdFont-Regular.ttf'],
+  'AnonymicePro Nerd Font Mono': ['AnonymiceProNerdFontMono-Regular.ttf'],
+  'Fixed 6x13': ['Fixed6x13-Regular.ttf'],
+  'Fixed6x13': ['Fixed6x13-Regular.ttf'],
   'Courier New': ['cour.ttf', 'Courier_New.ttf', 'Courier New.ttf'],
   'Lucida Console': ['lucon.ttf', 'LucidaConsole.ttf'],
   'Lucida Sans Typewriter': ['ltype.ttf', 'LucidaSansTypewriterRegular.ttf', 'LucidaTypewriterRegular.ttf'],
@@ -586,15 +596,21 @@ export const RETRO_FONT_FILES: Readonly<Record<string, readonly string[]>> = {
   'GohuFont uni14 Nerd Font Mono': ['GohuFontuni14NerdFontMono-Regular.ttf', 'GohuFontuni14NF-Regular.ttf'],
 }
 
-const RETRO_VGA_FACES = [
-  'PxPlus IBM VGA8',
-  'PxPlus IBM VGA9',
-  'PxPlus IBM VGA 8x16',
+const RETRO_VGA9_FACES = [
   'PxPlus IBM VGA 9x16',
-  'Ac437 IBM VGA 8x16',
+  'PxPlus IBM VGA9',
   'Ac437 IBM VGA 9x16',
-  'Mx437 IBM VGA 8x16',
   'Mx437 IBM VGA 9x16',
+] as const
+
+const RETRO_VGA8_FACES = [
+  'PxPlus IBM VGA8',
+  'PxPlus IBM VGA 8x16',
+  'Ac437 IBM VGA 8x16',
+  'Mx437 IBM VGA 8x16',
+] as const
+
+const RETRO_VGA_FALLBACK_FACES = [
   'More Perfect DOS VGA',
   'Perfect DOS VGA 437 Win',
   'Perfect DOS VGA 437',
@@ -604,6 +620,12 @@ const RETRO_VGA_FACES = [
   'BigBlueTermPlus NF',
   'BigBlueTerm437 NF',
   'VT323',
+] as const
+
+const RETRO_VGA_FACES = [
+  ...RETRO_VGA9_FACES,
+  ...RETRO_VGA8_FACES,
+  ...RETRO_VGA_FALLBACK_FACES,
 ] as const
 
 const RETRO_CRT_FACES = [
@@ -624,6 +646,23 @@ const CASCADIA_NF_TWINS = [
   'CaskaydiaMono Nerd Font Mono',
   'Cascadia Mono PL',
 ] as const
+
+const INCONSOLATA_FACES = [
+  'Inconsolata',
+  'Inconsolata NF',
+  'Inconsolata Nerd Font',
+  'Inconsolata Nerd Font Mono',
+] as const
+
+const ANONYMOUS_PRO_FACES = [
+  'Monaco',
+  'Anonymous Pro',
+  'AnonymicePro NF',
+  'AnonymicePro Nerd Font',
+  'AnonymicePro Nerd Font Mono',
+] as const
+
+const FIXED_6X13_FACES = ['Fixed 6x13', 'Fixed6x13'] as const
 
 const PROFONT_FACES = [
   'Monaco',
@@ -684,7 +723,11 @@ export function retroFontProbesFor(slug: string, platform: RetroPlatform): reado
     case 'powershell':
     case 'windows-vista':
     case 'windows-7':
-      return platform === 'windows' ? [] : ['Consolas']
+      return platform === 'windows' ? [] : ['Consolas', 'Inconsolata']
+    case 'command-prompt':
+    case 'command-silver':
+    case 'windows-xp':
+      return platform === 'windows' ? [] : ['Lucida Console', 'DejaVu Sans Mono', 'Liberation Mono']
     case 'windows-3-1':
       return platform === 'linux'
         ? [...RETRO_FIXEDSYS_FACES, 'Courier New', 'Liberation Mono']
@@ -696,24 +739,26 @@ export function retroFontProbesFor(slug: string, platform: RetroPlatform): reado
         : RETRO_FIXEDSYS_FACES
     case 'ms-dos':
     case 'qbasic':
-    case 'apple-ii':
       return RETRO_VGA_FACES
+    case 'apple-ii':
+      return ['Print Char 21', ...RETRO_VGA_FACES]
     case 'phosphor-amber':
       return RETRO_CRT_FACES
     case 'classic-mac-os':
     case 'system-7':
       return ['Monaco', 'Courier New', 'Liberation Mono']
     case 'mac-os-x-aqua':
-      return ['Monaco', 'Menlo', 'Liberation Mono']
+      return ['Monaco', 'Anonymous Pro', 'Menlo', 'DejaVu Sans Mono']
     case 'mac-os-x-pro':
       return ['Menlo', 'Monaco', 'Liberation Mono']
     case 'linux-tty':
-      return ['Terminus', ...RETRO_VGA_FACES]
+      return [...RETRO_VGA8_FACES, 'Terminus', ...RETRO_VGA9_FACES, ...RETRO_VGA_FALLBACK_FACES]
     case 'xterm':
+      return [...FIXED_6X13_FACES, 'GohuFont', 'DejaVu Sans Mono', 'Liberation Mono', 'Courier New']
     case 'cde':
-      return ['DejaVu Sans Mono', 'Liberation Mono', 'Courier New']
+      return ['Lucida Sans Typewriter', 'Liberation Mono', 'DejaVu Sans Mono', 'Courier New']
     case 'ubuntu-human':
-      return ['Ubuntu Mono', 'Ubuntu Sans Mono', 'DejaVu Sans Mono']
+      return ['DejaVu Sans Mono', 'Ubuntu Mono', 'Ubuntu Sans Mono']
     case 'gnome-tango':
       return ['DejaVu Sans Mono', 'Liberation Mono']
     default:
@@ -732,17 +777,17 @@ export function retroFontOf(theme: Theme, options: RetroFontOptions = {}): Retro
     case 'campbell':
       if (platform === 'windows') {
         if (options.installed?.has('Cascadia Mono')) {
-          return { face: 'Cascadia Mono', antialiasingMode: 'cleartype' }
+          return { face: 'Cascadia Mono', antialiasingMode: 'grayscale' }
         }
         const twin = pick(CASCADIA_NF_TWINS)
-        if (twin) return { face: twin, wtFace: 'Cascadia Mono', antialiasingMode: 'cleartype' }
+        if (twin) return { face: twin, wtFace: 'Cascadia Mono', antialiasingMode: 'grayscale' }
         return options.hasSystemCascadia === false
-          ? { face: 'Consolas', wtFace: 'Cascadia Mono', antialiasingMode: 'cleartype' }
-          : { face: 'Cascadia Mono', antialiasingMode: 'cleartype' }
+          ? { face: 'Consolas', wtFace: 'Cascadia Mono', antialiasingMode: 'grayscale' }
+          : { face: 'Cascadia Mono', antialiasingMode: 'grayscale' }
       }
       return {
         face: pick(['Cascadia Mono', ...CASCADIA_NF_TWINS]) ?? (platform === 'macos' ? 'Menlo' : 'DejaVu Sans Mono'),
-        antialiasingMode: 'cleartype',
+        antialiasingMode: 'grayscale',
       }
     case 'powershell':
     case 'windows-vista':
@@ -750,35 +795,25 @@ export function retroFontOf(theme: Theme, options: RetroFontOptions = {}): Retro
       if (platform === 'windows') {
         const winFace = !hasInstalled || options.installed?.has('Consolas')
           ? 'Consolas'
-          : pick(['Consolas', 'Cascadia Mono', ...CASCADIA_NF_TWINS]) ?? 'Consolas'
+          : pick(['Consolas', ...INCONSOLATA_FACES, 'Cascadia Mono', ...CASCADIA_NF_TWINS]) ?? 'Consolas'
         return { face: winFace, antialiasingMode: 'cleartype' }
       }
       return {
-        face: pick(['Consolas', 'Cascadia Mono', ...CASCADIA_NF_TWINS]) ?? (platform === 'macos' ? 'Menlo' : 'DejaVu Sans Mono'),
+        face: pick(['Consolas', ...INCONSOLATA_FACES, 'Cascadia Mono', ...CASCADIA_NF_TWINS]) ?? (platform === 'macos' ? 'Menlo' : 'DejaVu Sans Mono'),
         antialiasingMode: 'cleartype',
       }
     case 'command-prompt':
     case 'command-silver':
-      if (platform === 'windows') {
-        const winFace = !hasInstalled || options.installed?.has('Lucida Console')
-          ? 'Lucida Console'
-          : pick(['Lucida Console', 'Liberation Mono']) ?? stockFallback
-        return { face: winFace, antialiasingMode: 'aliased' }
-      }
-      return {
-        face: pick(['Lucida Console', 'Liberation Mono']) ?? stockFallback,
-        antialiasingMode: 'aliased',
-      }
     case 'windows-xp':
       if (platform === 'windows') {
         const winFace = !hasInstalled || options.installed?.has('Lucida Console')
           ? 'Lucida Console'
-          : pick(['Lucida Console', 'Liberation Mono']) ?? stockFallback
-        return { face: winFace, antialiasingMode: 'cleartype' }
+          : pick(['Lucida Console', ...DEJAVU_FACES, 'Liberation Mono']) ?? stockFallback
+        return { face: winFace, antialiasingMode: 'aliased' }
       }
       return {
-        face: pick(['Lucida Console', 'Liberation Mono']) ?? stockFallback,
-        antialiasingMode: 'cleartype',
+        face: pick(['Lucida Console', ...DEJAVU_FACES, 'Liberation Mono']) ?? stockFallback,
+        antialiasingMode: 'aliased',
       }
     case 'windows-3-1': {
       const fixedsys = pick(RETRO_FIXEDSYS_FACES)
@@ -817,26 +852,26 @@ export function retroFontOf(theme: Theme, options: RetroFontOptions = {}): Retro
       if (platform === 'windows') return { face: pick(PROFONT_FACES) ?? 'Courier New', antialiasingMode: 'aliased' }
       return { face: pick([...PROFONT_FACES, 'Courier New', 'Liberation Mono']) ?? 'DejaVu Sans Mono', antialiasingMode: 'aliased' }
     case 'mac-os-x-aqua':
-      if (platform === 'macos') return { face: pick([...PROFONT_FACES, 'Menlo']) ?? 'Monaco', antialiasingMode: 'grayscale' }
-      if (platform === 'windows') return { face: pick([...PROFONT_FACES, 'Menlo']) ?? 'Consolas', antialiasingMode: 'grayscale' }
-      return { face: pick([...PROFONT_FACES, 'Menlo', 'Liberation Mono']) ?? 'DejaVu Sans Mono', antialiasingMode: 'grayscale' }
+      if (platform === 'macos') return { face: pick([...ANONYMOUS_PRO_FACES, 'Menlo']) ?? 'Monaco', antialiasingMode: 'grayscale' }
+      if (platform === 'windows') return { face: pick([...ANONYMOUS_PRO_FACES, 'Menlo']) ?? 'Consolas', antialiasingMode: 'grayscale' }
+      return { face: pick([...ANONYMOUS_PRO_FACES, 'Menlo', 'DejaVu Sans Mono', 'Liberation Mono']) ?? 'DejaVu Sans Mono', antialiasingMode: 'grayscale' }
     case 'mac-os-x-pro':
       if (platform === 'macos') return { face: pick([...MESLO_FACES, 'Monaco']) ?? 'Menlo', antialiasingMode: 'grayscale' }
       if (platform === 'windows') return { face: pick([...MESLO_FACES, 'Monaco']) ?? 'Consolas', antialiasingMode: 'grayscale' }
       return { face: pick([...MESLO_FACES, 'Monaco', 'Liberation Mono']) ?? 'DejaVu Sans Mono', antialiasingMode: 'grayscale' }
     case 'linux-tty':
-      return { face: pick([...TERMINUS_FACES, ...RETRO_VGA_FACES]) ?? stockFallback, antialiasingMode: 'aliased' }
+      return { face: pick([...RETRO_VGA8_FACES, ...TERMINUS_FACES, ...RETRO_VGA9_FACES, ...RETRO_VGA_FALLBACK_FACES]) ?? stockFallback, antialiasingMode: 'aliased' }
     case 'xterm':
-      if (platform === 'windows') return { face: pick([...GOHU_FACES, 'DejaVu Sans Mono', 'Liberation Mono']) ?? 'Courier New', antialiasingMode: 'aliased' }
-      if (platform === 'macos') return { face: pick([...GOHU_FACES, 'DejaVu Sans Mono', 'Liberation Mono']) ?? 'Monaco', antialiasingMode: 'aliased' }
-      return { face: pick([...GOHU_FACES, 'DejaVu Sans Mono', 'Liberation Mono', 'Courier New']) ?? 'DejaVu Sans Mono', antialiasingMode: 'aliased' }
+      if (platform === 'windows') return { face: pick([...FIXED_6X13_FACES, ...GOHU_FACES, 'DejaVu Sans Mono', 'Liberation Mono']) ?? 'Courier New', antialiasingMode: 'aliased' }
+      if (platform === 'macos') return { face: pick([...FIXED_6X13_FACES, ...GOHU_FACES, 'DejaVu Sans Mono', 'Liberation Mono']) ?? 'Monaco', antialiasingMode: 'aliased' }
+      return { face: pick([...FIXED_6X13_FACES, ...GOHU_FACES, 'DejaVu Sans Mono', 'Liberation Mono', 'Courier New']) ?? 'DejaVu Sans Mono', antialiasingMode: 'aliased' }
     case 'cde':
       if (platform === 'windows') return { face: pick(['Lucida Sans Typewriter', 'Liberation Mono', 'DejaVu Sans Mono']) ?? 'Courier New', antialiasingMode: 'aliased' }
       if (platform === 'macos') return { face: pick(['Lucida Sans Typewriter', 'Liberation Mono', 'DejaVu Sans Mono']) ?? 'Monaco', antialiasingMode: 'aliased' }
       return { face: pick(['Lucida Sans Typewriter', 'Liberation Mono', 'DejaVu Sans Mono', 'Courier New']) ?? 'DejaVu Sans Mono', antialiasingMode: 'aliased' }
     case 'ubuntu-human':
       return {
-        face: pick([...UBUNTU_FACES, 'Ubuntu Sans Mono', 'DejaVu Sans Mono'])
+        face: pick([...DEJAVU_FACES, ...UBUNTU_FACES, 'Ubuntu Sans Mono'])
           ?? (platform === 'windows' ? 'Consolas' : platform === 'macos' ? 'Menlo' : 'DejaVu Sans Mono'),
         antialiasingMode: 'grayscale',
       }
@@ -1478,6 +1513,7 @@ const HERDR_12PX_FACES = new Set([
   'ProFontIIx Nerd Font',
   'ProFontIIx Nerd Font Mono',
 ])
+const HERDR_13PX_FACES = new Set(['Fixed 6x13', 'Fixed6x13'])
 const HERDR_14PX_FACES = new Set([
   'PxPlus IBM MDA',
   'Ac437 IBM MDA',
@@ -1537,6 +1573,7 @@ export type RetroFontMetrics = {
 /** Exact pixel font size in Herdr matching Windows Terminal (96 DPI) or 1:1 pixel-grid TrueType faces. */
 export function retroHerdrFontSizeOf(face: string, wtPointSize?: number): number {
   if (HERDR_12PX_FACES.has(face)) return 12
+  if (HERDR_13PX_FACES.has(face)) return 13
   if (HERDR_14PX_FACES.has(face)) return 14
   if (HERDR_20PX_FACES.has(face)) return 20
   if (HERDR_16PX_FACES.has(face)) return 16
@@ -1553,6 +1590,7 @@ export function retroMetricsOf(
 ): RetroFontMetrics {
   const fixedSize =
     HERDR_12PX_FACES.has(spec.face) ||
+    HERDR_13PX_FACES.has(spec.face) ||
     HERDR_14PX_FACES.has(spec.face) ||
     HERDR_20PX_FACES.has(spec.face) ||
     HERDR_16PX_FACES.has(spec.face)
@@ -1571,7 +1609,7 @@ export function retroMetricsOf(
   } else if (isModernWt) {
     herdrLineHeight = 1.03
     wtCellHeight = '1.2'
-    herdrBoldWeight = 600
+    herdrBoldWeight = 400
   } else if (options.themeSlug === 'powershell' || (!options.themeSlug && spec.face === 'Consolas')) {
     herdrLineHeight = 1
     wtCellHeight = '1.17'
@@ -1590,14 +1628,12 @@ export function retroMetricsOf(
   } else if (options.themeSlug === 'windows-vista' || options.themeSlug === 'windows-7') {
     herdrLineHeight = 1.02
     wtCellHeight = '1.16'
-    herdrBoldWeight = 600
   } else if (options.themeSlug === 'classic-mac-os') {
     herdrLineHeight = 1
     wtCellHeight = '1.05'
   } else if (options.themeSlug === 'system-7') {
     herdrLineHeight = 1.02
     wtCellHeight = '1.08'
-    herdrBoldWeight = 600
   } else if (
     options.themeSlug === 'mac-os-x-aqua' ||
     options.themeSlug === 'mac-os-x-pro' ||
@@ -1605,11 +1641,10 @@ export function retroMetricsOf(
   ) {
     herdrLineHeight = 1.05
     wtCellHeight = '1.15'
-    herdrBoldWeight = 600
+    herdrBoldWeight = 700
   } else if (options.themeSlug === 'linux-tty') {
     herdrLineHeight = 1
     wtCellHeight = '1.0'
-    herdrBoldWeight = 700
   } else if (options.themeSlug === 'xterm') {
     herdrLineHeight = 1
     wtCellHeight = '1.05'
@@ -1617,11 +1652,11 @@ export function retroMetricsOf(
   } else if (options.themeSlug === 'cde') {
     herdrLineHeight = 1.05
     wtCellHeight = '1.1'
-    herdrBoldWeight = 600
+    herdrBoldWeight = 700
   } else if (options.themeSlug === 'gnome-tango') {
     herdrLineHeight = 1.04
     wtCellHeight = '1.14'
-    herdrBoldWeight = 600
+    herdrBoldWeight = 700
   } else if (
     options.themeSlug === 'command-prompt' ||
     options.themeSlug === 'command-silver'
@@ -1642,6 +1677,11 @@ export function retroMetricsOf(
     wtCellHeight = '1.13'
   }
 
+  const isMonochromeNoBright =
+    options.themeSlug === 'apple-ii' ||
+    options.themeSlug === 'classic-mac-os' ||
+    options.themeSlug === 'system-7'
+
   return {
     fixedSize,
     herdrFontSize,
@@ -1653,7 +1693,9 @@ export function retroMetricsOf(
     herdrCellWidth: 1,
     wtCellHeight,
     wtCellWidth: '1.0ch',
-    ...(herdrBoldWeight < 600 ? { wtIntenseTextStyle: 'none' } : {}),
+    ...(!isModernWt && herdrBoldWeight < 600
+      ? { wtIntenseTextStyle: isMonochromeNoBright ? 'none' : 'bright' }
+      : {}),
   }
 }
 
@@ -2520,11 +2562,17 @@ const ITERM_POSTSCRIPT_NAMES: Record<string, string> = {
   'Fixedsys Excelsior 3.01': 'FixedsysExcelsiorIIIb',
   'Fixedsys Excelsior': 'FixedsysExcelsiorIIIb',
   'PxPlus IBM VGA8': 'PxPlus_IBM_VGA8',
+  'PxPlus IBM VGA 9x16': 'PxPlus_IBM_VGA_9x16',
+  'PxPlus IBM VGA9': 'PxPlus_IBM_VGA_9x16',
   'PxPlus IBM MDA': 'PxPlus_IBM_MDA',
   'Print Char 21': 'PrintChar21',
   'ProFontWindows': 'ProFontWindows',
   'ProFont': 'ProFontWindows',
+  'Anonymous Pro': 'AnonymousPro-Regular',
+  'Inconsolata': 'Inconsolata-Regular',
   'Meslo LG S': 'MesloLGS-Regular',
+  'Fixed 6x13': 'Fixed6x13-Regular',
+  'Fixed6x13': 'Fixed6x13-Regular',
   'Terminus (TTF)': 'TerminusTTF',
   'Terminus': 'TerminusTTF',
   'Terminus TTF': 'TerminusTTF',

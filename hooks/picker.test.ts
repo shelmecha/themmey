@@ -1741,7 +1741,7 @@ test('Windows themes apply era-specific fonts, detect installed retro TTFs, and 
   // Win10 fallback (consola.ttf present without CascadiaMono.ttf) -> WT gets Cascadia Mono, non-WT apps get Consolas
   await $.command.run({ ...RUN, args: 'campbell --font' })
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Cascadia Mono')
-  expect(JSON.parse(files.get(WT)!).profiles.list[0].antialiasingMode).toBe('cleartype')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].antialiasingMode).toBe('grayscale')
   expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBe('Consolas')
   expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({ font: 'Consolas', ui_font: 'Consolas' })
   expect(files.get(warpSettings)).toContain('font_name = "Consolas"')
@@ -1927,7 +1927,7 @@ test('Herdr dwrite.dll shim syncs render.json and crisp font metrics across Wind
   })
   expect(JSON.parse(files.get(WT)!).profiles.list[0]).toMatchObject({
     font: { face: 'Lucida Console', size: 10, weight: 'normal', cellHeight: '1.0', cellWidth: '1.0ch' },
-    intenseTextStyle: 'none',
+    intenseTextStyle: 'bright',
     antialiasingMode: 'aliased',
   })
 
@@ -1962,18 +1962,18 @@ test('Herdr dwrite.dll shim syncs render.json and crisp font metrics across Wind
   })
   expect(JSON.parse(files.get(WT)!).profiles.list[0]).toMatchObject({
     font: { face: 'Consolas', size: 10, weight: 'normal', cellHeight: '1.17', cellWidth: '1.0ch' },
-    intenseTextStyle: 'none',
+    intenseTextStyle: 'bright',
     antialiasingMode: 'cleartype',
   })
 
-  // Campbell --font (Cascadia Mono, cleartype) -> 1.03 / '1.2' spacing + 600 bold weight + no intenseTextStyle: 'none'
+  // Campbell --font (Cascadia Mono, grayscale) -> 1.03 / '1.2' spacing + 400 bold weight (WT bright-only default) + no intenseTextStyle: 'none'
   await $.command.run({ ...RUN, args: 'campbell --font' })
   expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({
     font: 'Consolas',
     ui_font: 'Consolas',
     font_size: 13.3333,
     font_weight: 400,
-    font_weight_bold: 600,
+    font_weight_bold: 400,
     terminal_line_height: 1.03,
     terminal_cell_width: 1,
   })
@@ -2269,7 +2269,7 @@ test('retroLock serializes concurrent session applies and recovers after crashed
   const otherWt = JSON.parse(files.get(WT)!)
   otherWt.profiles.list[0].colorScheme = scheme(list.find(t => t.slug === 'command-prompt')!)
   otherWt.profiles.list[0].antialiasingMode = 'aliased'
-  otherWt.profiles.list[0].intenseTextStyle = 'none'
+  otherWt.profiles.list[0].intenseTextStyle = 'bright'
   otherWt.profiles.list[0].font = {
     face: 'Lucida Console',
     size: 10,
@@ -2375,7 +2375,7 @@ test('exact WT_PROFILE_ID omitted font.size defaults to 12pt over Store size, an
   await $.command.run({ ...RUN, args: 'campbell --font' })
   // Exact WT_PROFILE_ID had omitted font.size -> defaults to 12pt (= 16px in Herdr) rather than Store's 10pt (= 13px).
   expect(JSON.parse(files.get(herdrSettings)!).font_size).toBe(16)
-  expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'cleartype', font: 'Cascadia Mono' })
+  expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'grayscale', font: 'Cascadia Mono' })
 })
 
 test('retroLock heals a late stale retro-state.json write after lease expiry', async ($, on) => {
@@ -2732,7 +2732,7 @@ test('Mac & Linux OS themes sync cursor/font/metrics across Ghostty, Kitty, Alac
   expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({
     font: 'Menlo',
     font_weight: 400,
-    font_weight_bold: 600,
+    font_weight_bold: 700,
     terminal_line_height: 1.05,
   })
   expect(files.get(warpSettings)).toContain('font_name = "Menlo"')
@@ -4062,7 +4062,7 @@ test('Linux fontDirs probes discover DejaVu, Ubuntu Mono, and Terminus directly 
   await $.session.start(posixStart(home))
 
   await $.command.run({ ...RUN, args: 'ubuntu-human --font' })
-  expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBe('Ubuntu Mono')
+  expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBe('DejaVu Sans Mono')
 
   await $.command.run({ ...RUN, args: 'linux-tty --font' })
   expect(JSON.parse(files.get(vsSettings)!)['terminal.integrated.fontFamily']).toBe('Terminus (TTF)')
@@ -4215,23 +4215,23 @@ test('OS picker preview renders Missing font badge, shrinks visibleRows by 1, an
   await $.ui.scroll({ ...pane, offset: 1, by: 1, bodyRows: 30, contentRows: 40, pointer: { column: 4, row: 8 }, origin: person })
   await clock.advance(TRY_ON_MS)
   await drained()
-  expect(await ui.find({ type: 'Text', text: 'Missing font: Liberation Mono' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Missing font: DejaVu Sans Mono' })).toBeDefined()
   expect(log.asked).toEqual([])
   const cardsWithBadge = (await ui.findAll({ type: 'Button' })).filter(b => String(b.props.key ?? '').startsWith('card-'))
   await ui.press({ key: 'font' })
-  expect(await ui.find({ type: 'Text', text: 'Missing font: Liberation Mono' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: 'Missing font: DejaVu Sans Mono' })).toBeUndefined()
   const cardsWithoutBadge = (await ui.findAll({ type: 'Button' })).filter(b => String(b.props.key ?? '').startsWith('card-'))
   expect(cardsWithBadge.length + 1).toBe(cardsWithoutBadge.length)
   await ui.press({ key: 'font' })
   await ui.unmount()
 
-  // Search for ms-dos on desktop surface: BigBlueTermPlus NF is a loose lookalike, so status is missing PxPlus IBM VGA8.
+  // Search for ms-dos on desktop surface: BigBlueTermPlus NF is a loose lookalike, so status is missing PxPlus IBM VGA 9x16.
   const desktop = await $.ui.mount({ ...pane, component: 'Pane', surface: 'desktop', props: paneProps(30) })
   await desktop.press({ key: 'search' })
   await desktop.input({ key: 'query', text: 'ms-dos', kind: 'change' })
   await clock.advance(TRY_ON_MS)
   await drained()
-  expect(await desktop.find({ type: 'Text', text: 'Missing font: PxPlus IBM VGA8' })).toBeDefined()
+  expect(await desktop.find({ type: 'Text', text: 'Missing font: PxPlus IBM VGA 9x16' })).toBeDefined()
   expect(log.asked).toEqual([])
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('BigBlueTermPlus Nerd Font Mono')
   await desktop.unmount()
@@ -4251,7 +4251,7 @@ test('commit triggers 4-choice Retro Font $.ui.ask across choices, FLIP_QUESTION
   await $.session.start(START)
 
   // Choice 1 via picker click: installs single font and applies it immediately.
-  const msDosOpts = FONT_PROMPT_OPTIONS('PxPlus IBM VGA8', 'MS-DOS')
+  const msDosOpts = FONT_PROMPT_OPTIONS('PxPlus IBM VGA 9x16', 'MS-DOS')
   log.fontAnswer = msDosOpts[0]
   await $.command.run({ ...RUN, args: '' })
   const ui = await $.ui.mount({ ...pane, component: 'Pane', surface: 'desktop', props: paneProps(30) })
@@ -4265,9 +4265,9 @@ test('commit triggers 4-choice Retro Font $.ui.ask across choices, FLIP_QUESTION
   await clock.advance(10)
   await drained()
   expect(log.asked).toHaveLength(1)
-  expect(log.asked[0]).toContain('PxPlus IBM VGA8')
-  expect(files.has('C:/local/Microsoft/Windows/Fonts/PxPlus_IBM_VGA8.ttf')).toBe(true)
-  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('PxPlus IBM VGA8')
+  expect(log.asked[0]).toContain('PxPlus IBM VGA 9x16')
+  expect(files.has('C:/local/Microsoft/Windows/Fonts/PxPlus_IBM_VGA_9x16.ttf')).toBe(true)
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('PxPlus IBM VGA 9x16')
 
   await ui.unmount()
 
@@ -4331,7 +4331,7 @@ test('commit triggers 4-choice Retro Font $.ui.ask across choices, FLIP_QUESTION
   const outsideInstall = await $.command.run({ ...RUN, args: 'fonts install qbasic' })
   expect(outsideInstall.text).toContain('re-applied QBasic')
   expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe('Themmey QBasic')
-  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('PxPlus IBM VGA8')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('PxPlus IBM VGA 9x16')
   const outsideUninstall = await $.command.run({ ...RUN, args: 'fonts uninstall' })
   expect(outsideUninstall.text).toContain('re-applied QBasic with fallback')
   expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe('Themmey QBasic')
@@ -4346,7 +4346,7 @@ test('commit triggers 4-choice Retro Font $.ui.ask across choices, FLIP_QUESTION
 
   // Even after --no-font + FLIP_NO (windowsFont === false), fonts uninstall refreshes outside QBasic back to JetBrains Mono without flipping brightness.
   await $.command.run({ ...RUN, args: 'fonts install qbasic' })
-  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('PxPlus IBM VGA8')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('PxPlus IBM VGA 9x16')
   log.asked.length = 0
   log.answer = FLIP_NO
   await $.command.run({ ...RUN, args: '--no-font' })
@@ -4432,25 +4432,25 @@ test('/themmey fonts CLI manages status, single/all install, non-OS errors, unin
   expect(bareStatus.exitCode).toBeUndefined()
   expect(bareStatus.text).toContain('Retro fonts: on')
   expect(bareStatus.text).toContain('command-prompt (windows): native (Lucida Console)')
-  expect(bareStatus.text).toContain('ms-dos (windows): missing -> PxPlus IBM VGA8')
+  expect(bareStatus.text).toContain('ms-dos (windows): missing -> PxPlus IBM VGA 9x16')
 
   // Non-OS theme error
   const nonOsErr = await $.command.run({ ...RUN, args: 'fonts install dracula' })
   expect(nonOsErr.exitCode).toBe(1)
   expect(nonOsErr.text).toContain('not an OS theme')
 
-  // Single install on OS theme even when native Lucida Console is on disk -> installs LiberationMono-Regular.ttf
+  // Single install on OS theme even when native Lucida Console is on disk -> installs DejaVuSansMono.ttf
   const cmdInst = await $.command.run({ ...RUN, args: 'fonts install command-prompt' })
   expect(cmdInst.exitCode).toBeUndefined()
-  expect(files.has('C:/local/Microsoft/Windows/Fonts/LiberationMono-Regular.ttf')).toBe(true)
+  expect(files.has('C:/local/Microsoft/Windows/Fonts/DejaVuSansMono.ttf')).toBe(true)
 
-  // Install ms-dos while ms-dos is active -> re-applies WT with PxPlus IBM VGA8
+  // Install ms-dos while ms-dos is active -> re-applies WT with PxPlus IBM VGA 9x16
   await $.command.run({ ...RUN, args: 'ms-dos' })
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
   const dosInst = await $.command.run({ ...RUN, args: 'fonts install ms-dos' })
   expect(dosInst.exitCode).toBeUndefined()
   expect(dosInst.text).toContain('re-applied MS-DOS')
-  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('PxPlus IBM VGA8')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('PxPlus IBM VGA 9x16')
 
   // Skipped already-present unowned font matching active outside theme must NOT reapply
   await $.command.run({ ...RUN, args: 'phosphor-amber' })
@@ -4466,16 +4466,16 @@ test('/themmey fonts CLI manages status, single/all install, non-OS errors, unin
   expect(allInst.exitCode).toBeUndefined()
   expect(files.get(preExistingMda)).toBe('USER_CUSTOM_MDA')
   expect(preExistingHkcu.has('PxPlus IBM MDA (TrueType)')).toBe(true)
-  expect(createdHkcu.has('PxPlus IBM VGA8 (TrueType)')).toBe(true)
+  expect(createdHkcu.has('PxPlus IBM VGA 9x16 (TrueType)')).toBe(true)
 
   // Uninstall -> removes only Themmey-owned fonts & HKCU entries, keeps pre-existing MDA, re-applies MS-DOS with fallback
   const uninst = await $.command.run({ ...RUN, args: 'fonts uninstall' })
   expect(uninst.exitCode).toBeUndefined()
-  expect(files.has('C:/local/Microsoft/Windows/Fonts/PxPlus_IBM_VGA8.ttf')).toBe(false)
+  expect(files.has('C:/local/Microsoft/Windows/Fonts/PxPlus_IBM_VGA_9x16.ttf')).toBe(false)
   expect(files.has(fontManifestPath(HOME))).toBe(false)
   expect(files.get(preExistingMda)).toBe('USER_CUSTOM_MDA')
   expect(preExistingHkcu.has('PxPlus IBM MDA (TrueType)')).toBe(true)
-  expect(createdHkcu.has('PxPlus IBM VGA8 (TrueType)')).toBe(false)
+  expect(createdHkcu.has('PxPlus IBM VGA 9x16 (TrueType)')).toBe(false)
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
 
   // Reset restores windowsFont = true after --no-font
@@ -4528,18 +4528,18 @@ test('fonts uninstall manifest failure still refreshes outside terminal and late
   await ui.press({ key: 'tab-os' })
   await ui.press({ key: 'search' })
   await ui.input({ key: 'query', text: 'ms-dos', kind: 'change' })
-  expect(await ui.find({ type: 'Text', text: 'Missing font: PxPlus IBM VGA8' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: 'Missing font: PxPlus IBM VGA 9x16' })).toBeUndefined()
   await ui.unmount()
 
-  // Uninstall manifest failure (EACCES) after deleting PxPlus_IBM_VGA8.ttf still refreshes WT off the deleted font.
+  // Uninstall manifest failure (EACCES) after deleting PxPlus_IBM_VGA_9x16.ttf still refreshes WT off the deleted font.
   await $.command.run({ ...RUN, args: 'ms-dos' })
-  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('PxPlus IBM VGA8')
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('PxPlus IBM VGA 9x16')
   log.removeFail = p => {
     if (norm(p) === norm(fontManifestPath(HOME))) throw new Error('EACCES removing manifest')
   }
   const failedUninstall = await $.command.run({ ...RUN, args: 'fonts uninstall' })
   expect(failedUninstall.exitCode).toBe(1)
-  expect(files.has('C:/local/Microsoft/Windows/Fonts/PxPlus_IBM_VGA8.ttf')).toBe(false)
+  expect(files.has('C:/local/Microsoft/Windows/Fonts/PxPlus_IBM_VGA_9x16.ttf')).toBe(false)
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
 })
 
