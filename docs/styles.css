@@ -1825,12 +1825,12 @@ html[data-os-slug="apple-ii"][data-win-font="true"] .install-cmd {
 
 /* Bundled PxPlus IBM MDA precedes Google-loaded VT323 so CRT typography stays crisp offline and online. */
 html[data-win-font="true"] .theme-card.is-windows[data-win-slug="phosphor-amber"] .term-body {
-  font-family: "PxPlus IBM MDA", "Glass TTY VT220", "3270 Nerd Font Mono", "IBM 3270", "VT323", var(--font-mono);
+  font-family: "PxPlus IBM MDA", "Ac437 IBM MDA", "Mx437 IBM MDA", "Glass TTY VT220", "3270 Nerd Font Mono", "IBM 3270", "VT323", var(--font-mono);
   font-size: 0.75rem;
 }
 
 html[data-windows="true"][data-win-font="true"][data-win-slug="phosphor-amber"] .install-cmd {
-  font-family: "PxPlus IBM MDA", "Glass TTY VT220", "3270 Nerd Font Mono", "IBM 3270", "VT323", var(--font-mono);
+  font-family: "PxPlus IBM MDA", "Ac437 IBM MDA", "Mx437 IBM MDA", "Glass TTY VT220", "3270 Nerd Font Mono", "IBM 3270", "VT323", var(--font-mono);
 }
 
 html[data-win-font="true"] .theme-card.is-windows[data-win-slug="windows-3-1"] .term-body,
@@ -1912,7 +1912,7 @@ html[data-os-slug="gnome-tango"][data-win-font="true"] .install-cmd {
 
 html[data-win-font="true"] .theme-card.is-windows[data-win-slug="phosphor-green"] .term-body,
 html[data-windows="true"][data-win-font="true"][data-win-slug="phosphor-green"] .install-cmd {
-  font-family: "PxPlus IBM MDA", "Glass TTY VT220", "3270 Nerd Font Mono", "IBM 3270", "VT323", var(--font-mono);
+  font-family: "PxPlus IBM MDA", "Ac437 IBM MDA", "Mx437 IBM MDA", "Glass TTY VT220", "3270 Nerd Font Mono", "IBM 3270", "VT323", var(--font-mono);
   font-size: 0.75rem;
 }
 
