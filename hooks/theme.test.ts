@@ -1879,8 +1879,8 @@ test('all 33 OS themes resolve era fonts, cursor specs, bold weights, WT window 
     ['windows-95', 'underline', 'vintage', true],
     ['windows-98', 'underline', 'vintage', true],
     ['windows-xp', 'underline', 'vintage', true],
-    ['windows-vista', 'bar', 'bar', true],
-    ['windows-7', 'bar', 'bar', true],
+    ['windows-vista', 'underline', 'vintage', true],
+    ['windows-7', 'underline', 'vintage', true],
     ['apple-ii', 'block', 'filledBox', true],
     ['classic-mac-os', 'block', 'filledBox', true],
     ['system-7', 'bar', 'bar', true],
@@ -1958,10 +1958,15 @@ test('all 33 OS themes resolve era fonts, cursor specs, bold weights, WT window 
   expect(herdrZoomedGridSize({ fixedSize: true, herdrFontSize: 16 }, 1)).toBe(16)
   expect(herdrZoomedGridSize({ fixedSize: true, herdrFontSize: 16 }, 'x')).toBe(16)
   expect(herdrZoomedGridSize({ fixedSize: false, herdrFontSize: 13.3333 }, 0.9)).toBe(13.3333)
+  expect(herdrZoomedGridSize({ fixedSize: false, herdrFontSize: 13.3333 }, 0.9, 'Anonymous Pro')).toBe(14.4444)
+  expect(herdrZoomedGridSize({ fixedSize: false, herdrFontSize: 13.3333 }, 1, 'Anonymous Pro')).toBe(13.3333)
   const amigaSpec = retroFontOf(bySlug('amiga-workbench'), { platform: 'windows', installed: new Set(['Topaz Unicode KS13']) })
   const amigaHerdrFonts = updateHerdrFonts(JSON.stringify({ zoom: 0.9, font: 'Cascadia Mono', ui_font: 'Geist' }), amigaSpec, {}, { themeSlug: 'amiga-workbench' })
   // Bitmap faces stay out of ui_font: mod text sizes never land on the pixel grid.
   expect(JSON.parse(amigaHerdrFonts.text)).toMatchObject({ font: 'Topaz Unicode KS13', ui_font: 'Geist', font_size: 17.7778 })
+  const aquaSpec = retroFontOf(bySlug('mac-os-x-aqua'), { platform: 'windows', installed: new Set(['Anonymous Pro']) })
+  const aquaHerdrFonts = updateHerdrFonts(JSON.stringify({ zoom: 0.9, font: 'Cascadia Mono', ui_font: 'Geist' }), aquaSpec, {}, { themeSlug: 'mac-os-x-aqua' })
+  expect(JSON.parse(aquaHerdrFonts.text)).toMatchObject({ font: 'Anonymous Pro', ui_font: 'Geist', font_size: 14.4444 })
   // Amiga Workbench chrome stays darker than #0055aa so Herdr preserves the vivid orange pen instead of bleaching it to pale peach.
   const amigaHerdr = toHerdrColors(bySlug('amiga-workbench'))
   expect(amigaHerdr.background).toBe('#0055aa')
@@ -1999,7 +2004,7 @@ test('VS Code retro state handles cursor, weights, line height, legacy migration
   const bySlug = (slug: string) => THEMES.find(t => t.slug === slug)!
   const ubuntu = bySlug('ubuntu-human')
   const xterm = bySlug('xterm')
-  const winVista = bySlug('windows-vista')
+  const barTheme = bySlug('system-7')
 
   // Legacy flat RetroSlot<string> normalizes cleanly and restores original fontFamily.
   expect(normalizeVscodeRetroState(undefined)).toBeUndefined()
@@ -2046,7 +2051,7 @@ test('VS Code retro state handles cursor, weights, line height, legacy migration
 
   // Manual fontFamily edit marks fontFamily.userOwned and releases fontWeight/fontWeightBold/lineHeight while keeping cursor independent!
   const userEdited = withFont.text.replace('"Ubuntu Mono"', '"JetBrains Mono"')
-  const afterUserEdit = updateVscodeSettingsWithState(userEdited, winVista, {
+  const afterUserEdit = updateVscodeSettingsWithState(userEdited, barTheme, {
     windowsFont: true,
     retroFont: { face: 'Consolas', antialiasingMode: 'cleartype' },
     slot: withFont.slot,

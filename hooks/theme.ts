@@ -563,7 +563,7 @@ export const RETRO_FONT_FILES: Readonly<Record<string, readonly string[]>> = {
   'Liberation Mono': ['LiberationMono-Regular.ttf'],
   'Print Char 21': ['PrintChar21.ttf'],
   'ProFontWindows': ['ProFontWindows.ttf'],
-  'ProFont': ['ProFontWindows.ttf', 'ProFontIIx.ttf'],
+  'ProFont': ['ProFontWindows.ttf'],
   'ProFontIIx': ['ProFontIIx.ttf'],
   'ProFont IIx NF': ['ProFontIIxNF-Regular.ttf', 'ProFontIIxNerdFontMono-Regular.ttf', 'ProFontIIxNerdFont-Regular.ttf', 'ProFont IIx NF Regular.ttf'],
   'ProFont IIx Nerd Font': ['ProFontIIxNerdFont-Regular.ttf', 'ProFontIIxNF-Regular.ttf'],
@@ -920,7 +920,7 @@ export function retroFontOf(theme: Theme, options: RetroFontOptions = {}): Retro
       return { face: pick(['Lucida Sans Typewriter', 'Liberation Mono', 'DejaVu Sans Mono', 'Courier New']) ?? 'DejaVu Sans Mono', antialiasingMode: 'aliased' }
     case 'ubuntu-human':
       return {
-        face: pick([...DEJAVU_FACES, ...UBUNTU_FACES, 'Ubuntu Sans Mono'])
+        face: pick([...DEJAVU_FACES, ...UBUNTU_FACES, 'Ubuntu Sans Mono', 'Liberation Mono'])
           ?? (platform === 'windows' ? 'Consolas' : platform === 'macos' ? 'Menlo' : 'DejaVu Sans Mono'),
         antialiasingMode: 'grayscale',
       }
@@ -989,8 +989,6 @@ export function retroCursorSpecOf(theme: Theme): RetroCursorSpec {
       return { shape: 'block', wtShape: 'filledBox', blink: false }
     case 'ibm-3270':
       return { shape: 'underline', wtShape: 'vintage', blink: false }
-    case 'windows-vista':
-    case 'windows-7':
     case 'system-7':
     case 'mac-os-x-aqua':
     case 'cde':
@@ -1809,18 +1807,29 @@ export function retroMetricsOf(
 
 /**
  * Sets Herdr's retro font in `font` and `ui_font` so the terminal, Linear views, and Markdown prose share the same face.
- * Fixed-grid bitmap faces stay out of `ui_font`: mods size their own text (about 13.5 px), which never lands on the
- * face's pixel grid, so columns drop and letters break (`m` reads as `n`).
+ * Fixed-grid bitmap faces, and faces that break below a minimum screen size, stay out of `ui_font`: mods size their own
+ * text (about 12 px on screen at zoom 0.9), which Themmey cannot move onto a safe size, so letters break (`m` reads as `n`).
  * Also syncs terminal ligatures, sizing, weights, and cell spacing. Snapshots each setting's original value or absence,
  * preserves manual edits as `userOwned`, and restores managed settings on non-OS themes or `--no-font`.
  */
+// Anonymous Pro hand-tunes 10-13 ppem as embedded bitmaps; DirectWrite draws its outline at 12 ppem with `c` closed into `o`.
+const HERDR_MIN_SCREEN_PX: Readonly<Record<string, number>> = { 'Anonymous Pro': 13 }
+
 /**
  * Herdr multiplies `font_size` by its app-wide `zoom`, so a bitmap face at 16 px and zoom 0.9 lands on 14.4 screen
  * pixels, off its pixel grid: rows drop and glyphs break. Fixed-grid faces get the size that lands on the nearest
  * whole multiple of their native strike after zoom.
  */
-export function herdrZoomedGridSize(metrics: Pick<RetroFontMetrics, 'fixedSize' | 'herdrFontSize'>, zoom: unknown): number {
+export function herdrZoomedGridSize(
+  metrics: Pick<RetroFontMetrics, 'fixedSize' | 'herdrFontSize'>,
+  zoom: unknown,
+  face?: string,
+): number {
   const z = typeof zoom === 'number' && Number.isFinite(zoom) && zoom > 0 ? zoom : 1
+  const minPx = face ? HERDR_MIN_SCREEN_PX[face] : undefined
+  if (!metrics.fixedSize && minPx !== undefined && metrics.herdrFontSize * z < minPx - 1e-3) {
+    return Math.round((minPx / z) * 10000) / 10000
+  }
   if (!metrics.fixedSize || Math.abs(z - 1) < 1e-6) return metrics.herdrFontSize
   const multiple = Math.max(1, Math.round(z))
   return Math.round(((metrics.herdrFontSize * multiple) / z) * 10000) / 10000
@@ -1836,7 +1845,7 @@ export function updateHerdrFonts(
   const spec = typeof want === 'object' && want !== null ? want : undefined
   const wantFace = typeof want === 'string' ? want : spec?.face
   const fontSync = syncSlot(Object.hasOwn(settings, 'font'), settings.font, wantFace, state.font)
-  const uiWant = spec && retroMetricsOf(spec, options).fixedSize ? undefined : wantFace
+  const uiWant = spec && (retroMetricsOf(spec, options).fixedSize || HERDR_MIN_SCREEN_PX[spec.face] !== undefined) ? undefined : wantFace
   const uiSync = syncSlot(Object.hasOwn(settings, 'ui_font'), settings.ui_font, uiWant, state.ui_font)
   const ligSync = syncSlot(Object.hasOwn(settings, 'font_ligatures'), settings.font_ligatures, wantFace ? false : undefined, state.font_ligatures)
   const nextState: HerdrRetroState = {}
@@ -1863,7 +1872,7 @@ export function updateHerdrFonts(
     const sizeSync = syncSlot(
       Object.hasOwn(settings, 'font_size'),
       settings.font_size,
-      metrics ? herdrZoomedGridSize(metrics, settings.zoom) : undefined,
+      metrics ? herdrZoomedGridSize(metrics, settings.zoom, spec!.face) : undefined,
       state.font_size,
       keepMetricOwnership,
     )
@@ -2704,6 +2713,9 @@ const ITERM_POSTSCRIPT_NAMES: Record<string, string> = {
   '3270 Nerd Font Mono': '3270NFM',
   'BigBlueTerm437 Nerd Font Mono': 'BigBlueTerm437NFM',
   'BigBlueTermPlus Nerd Font Mono': 'BigBlueTermPlusNFM',
+  'Glass TTY VT220': 'Glass_TTY_VT220',
+  'IBM 3270': '3270-Regular',
+  'VT323': 'VT323-Regular',
 }
 
 function itermFontName(face: string): string {
