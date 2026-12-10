@@ -3,7 +3,7 @@
 ## 0.9.5
 
 - IBM 3270 scales (`hooks/theme.ts`): its outline font sits on no pixel grid, so Herdr no longer snaps it to the zoom grid and uses it as the UI font; it keeps 16 px (12 pt in Windows Terminal).
-- IBM 3270 bright green and bright cyan use the x3270 values `PaleGreen` (#98FB98) and `PaleTurquoise` (#AEEEEE) (`hooks/themes.ts`).
+- IBM 3270 bright green and bright cyan use the x3270 values `PaleGreen` (#98FB98) and `PaleTurquoise2` (#AEEEEE) (`hooks/themes.ts`).
 
 ## 0.9.4
 
