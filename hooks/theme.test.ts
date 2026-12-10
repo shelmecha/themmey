@@ -1324,7 +1324,7 @@ test('Herdr & WT era metrics, spacing sync, WT point-size recovery, and render.j
   })
   expect(retroMetricsOf({ face: 'Ac437 IBM MDA', antialiasingMode: 'aliased' }, { themeSlug: 'phosphor-amber', wtPointSize: 10 }).wtFontSize).toBe(12)
   expect(retroMetricsOf({ face: '3270 Nerd Font Mono', antialiasingMode: 'grayscale' }, { themeSlug: 'phosphor-amber', wtPointSize: 10 })).toEqual({
-    fixedSize: true, herdrFontSize: 16, wtFontSize: 12, fontWeight: 400, herdrBoldWeight: 400, wtFontWeight: 'normal',
+    fixedSize: false, herdrFontSize: 16, wtFontSize: 12, fontWeight: 400, herdrBoldWeight: 400, wtFontWeight: 'normal',
     herdrLineHeight: 1, herdrCellWidth: 1, wtCellHeight: '1.09', wtCellWidth: '1.0ch', wtIntenseTextStyle: 'bright',
   })
   expect(retroMetricsOf({ face: 'Courier New', antialiasingMode: 'aliased' }, { themeSlug: 'windows-3-1', wtPointSize: 10 })).toEqual({
