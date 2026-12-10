@@ -72,6 +72,7 @@ import {
   invalidateFontInventoryCache,
   resolveFontDirs,
   resolveThemeFontStatus,
+  syncBundledFonts,
   uninstallFonts,
 } from './fonts'
 import type { FontDirs, FontInventory } from './fonts'
@@ -183,7 +184,11 @@ let pick: Picking | undefined // the open picker
 let settling: { slug: string; outside?: string } | undefined // the theme a keep or an undo still writes: a picker that opens now opens on it
 
 /** Resolves when no apply runs or waits. */
+/** The font sync a session start began; settled before idle() returns. */
+let fontSyncing: Promise<void> = Promise.resolve()
+
 export const idle = async () => {
+  await fontSyncing
   let last: unknown
   do {
     last = applying
@@ -3398,6 +3403,35 @@ export const openPicker = async ($: EngineInterface) => {
   return $.ui.open({ id: PANE, title: 'Themes', focus: true, closeOnEscape: true, columns: 48 })
 }
 
+/** Re-applies the terminals' OS theme when a newly installed font belongs to it. Returns the theme label. */
+async function reapplyForInstalledFonts($: EngineInterface, root: string, fontIds: readonly string[]): Promise<string | undefined> {
+  const installedSlugs = new Set(fontIds.flatMap(id => findBundledFont(id)?.themeSlugs ?? []))
+  if (installedSlugs.size === 0) return undefined
+  return queue(async () => {
+    const activeTheme = findTheme((await read($, current)) || (await currentSlug($)))
+    const outsideTheme = findTheme(await read($, outside))
+    const winFont = (await $.store.get('windowsFont')) !== false
+    if (outsideTheme && isOsTheme(outsideTheme) && winFont && installedSlugs.has(outsideTheme.slug)) {
+      const res = await applyOutside($, root, outsideTheme, undefined, true, winFont)
+      if (outsideTheme.slug === activeTheme?.slug) await update($, appliedFont, () => res.appliedFont)
+      return outsideTheme.label
+    }
+    return undefined
+  })
+}
+
+/** After a Themmey update, installs new bundled fonts and refreshes changed ones without blocking startup. */
+async function syncFontsAfterUpdate($: EngineInterface): Promise<void> {
+  try {
+    const root = await home($)
+    const report = await syncBundledFonts($, root)
+    if (report.installed.length || report.updated.length) clearPickerInv()
+    if (report.installed.length) await reapplyForInstalledFonts($, root, report.installed)
+  } catch {
+    // Font sync retries on the next session start.
+  }
+}
+
 export async function pickerKey($: EngineInterface, e: UiKeyInput, next: (event: UiKeyInput) => Promise<UiKeyResult>) {
   if (e.ctrl || e.meta) return next(e)
   const key = e.key
@@ -3444,6 +3478,7 @@ export const register: Register = on => {
     const startWinFont = (await $.store.get('windowsFont')) !== false
     const atStartTheme = findTheme(atStart)
     await update($, appliedFont, () => Boolean(atStartTheme && isOsTheme(atStartTheme) && startWinFont))
+    fontSyncing = syncFontsAfterUpdate($)
     await $.command.register({
       name: COMMAND,
       description: 'Pick a color theme for Claude Code, IDEs, and terminals (↑↓ try on, Enter keep)',
@@ -3526,30 +3561,12 @@ export const register: Register = on => {
           } finally {
             clearPickerInv()
           }
-          const installedSlugs = new Set(report.installed.flatMap(id => findBundledFont(id)?.themeSlugs ?? []))
           let reapplied = ''
-          if (installedSlugs.size > 0) {
-            try {
-              const label = await queue(async () => {
-                const activeTheme = findTheme((await read($, current)) || (await currentSlug($)))
-                const outsideTheme = findTheme(await read($, outside))
-                const winFont = (await $.store.get('windowsFont')) !== false
-                if (
-                  outsideTheme &&
-                  isOsTheme(outsideTheme) &&
-                  winFont &&
-                  installedSlugs.has(outsideTheme.slug)
-                ) {
-                  const res = await applyOutside($, root, outsideTheme, undefined, true, winFont)
-                  if (outsideTheme.slug === activeTheme?.slug) await update($, appliedFont, () => res.appliedFont)
-                  return outsideTheme.label
-                }
-                return undefined
-              })
-              if (label) reapplied = `; re-applied ${label}`
-            } catch (err) {
-              reapplied = `; re-apply failed (${String(err).slice(0, 80)})`
-            }
+          try {
+            const label = await reapplyForInstalledFonts($, root, report.installed)
+            if (label) reapplied = `; re-applied ${label}`
+          } catch (err) {
+            reapplied = `; re-apply failed (${String(err).slice(0, 80)})`
           }
           const parts: string[] = []
           if (report.installed.length) parts.push(`installed ${report.installed.length} (${report.installed.join(', ')})`)
@@ -3560,6 +3577,30 @@ export const register: Register = on => {
           return report.ok ? { text } : { text, exitCode: 1 }
         } catch (err) {
           return { text: `Could not install fonts: ${String(err)}`, exitCode: 1 }
+        }
+      }
+      if (sub === 'sync') {
+        try {
+          await fontSyncing
+          clearPickerInv()
+          const report = await syncBundledFonts($, root)
+          clearPickerInv()
+          let reapplied = ''
+          try {
+            const label = await reapplyForInstalledFonts($, root, report.installed)
+            if (label) reapplied = `; re-applied ${label}`
+          } catch (err) {
+            reapplied = `; re-apply failed (${String(err).slice(0, 80)})`
+          }
+          const parts: string[] = []
+          if (!report.optedIn) parts.push('no Themmey fonts installed yet, nothing to sync')
+          if (report.installed.length) parts.push(`installed ${report.installed.length} (${report.installed.join(', ')})`)
+          if (report.updated.length) parts.push(`updated ${report.updated.length} (${report.updated.join(', ')})`)
+          if (report.failed.length) parts.push(`failed: ${report.failed.map(f => `${f.id}: ${f.error}`).join('; ')}`)
+          const text = `Retro fonts sync: ${parts.join('; ') || 'up to date'}${reapplied}`
+          return report.ok ? { text } : { text, exitCode: 1 }
+        } catch (err) {
+          return { text: `Could not sync fonts: ${String(err)}`, exitCode: 1 }
         }
       }
       if (sub === 'uninstall') {
@@ -3612,7 +3653,7 @@ export const register: Register = on => {
           return { text: `Could not uninstall fonts: ${String(err)}`, exitCode: 1 }
         }
       }
-      return { text: `Unknown fonts subcommand "${sub}". Use /${COMMAND} fonts [status | install [slug|all] | uninstall | reset].`, exitCode: 1 }
+      return { text: `Unknown fonts subcommand "${sub}". Use /${COMMAND} fonts [status | install [slug|all] | sync | uninstall | reset].`, exitCode: 1 }
     }
     if (query) {
       const theme = findTheme(query)

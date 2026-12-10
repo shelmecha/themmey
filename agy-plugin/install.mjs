@@ -2,6 +2,7 @@
 // Installs or uninstalls Themmey's Antigravity CLI plugin (~/.gemini/config/plugins/themmey)
 // and optional native Herdr GPUI overlay mod (~/.config/herdr-app/mods/themmey).
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { stripTypeScriptTypes } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -36,6 +37,7 @@ export function parseInstallArgs(argv) {
     herdrHome: process.env.HERDR_APP_HOME || join(home, '.config', 'herdr-app'),
     herdrExplicit: false,
     skipHerdr: false,
+    syncFonts: true,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -43,6 +45,7 @@ export function parseInstallArgs(argv) {
     else if (a === '--uninstall') opts.action = 'uninstall';
     else if (a === '--status') opts.action = 'status';
     else if (a === '--skip-herdr') opts.skipHerdr = true;
+    else if (a === '--skip-font-sync') opts.syncFonts = false;
     else if (a === '--agy-config-dir') {
       const val = argv[++i];
       if (!val) throw new Error('--agy-config-dir requires a path');
@@ -282,6 +285,12 @@ export function main(argv = process.argv.slice(2)) {
   }
   const res = installAgyAndHerdr(opts);
   console.log(`Installed agy plugin at ${res.pluginDir}${res.herdrModDir ? ` and Herdr mod at ${res.herdrModDir}` : ''}`);
+  // An update ships new or replaced bundled fonts: bring the user's Themmey fonts up to date with it.
+  if (opts.syncFonts) {
+    const sync = spawnSync(process.execPath, [join(res.pluginDir, 'themmey-cli.mjs'), 'fonts', 'sync'], { encoding: 'utf8' });
+    const line = (sync.stdout || sync.stderr || '').trim().split(/\r?\n/).filter((l) => l && !/ExperimentalWarning|trace-warnings/.test(l)).at(-1);
+    if (line) console.log(line);
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

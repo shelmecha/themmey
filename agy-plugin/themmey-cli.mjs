@@ -1306,6 +1306,32 @@ export async function runThemmeyCli(argv, opts = {}) {
       };
     }
 
+    if (fontSub === 'sync') {
+      const report = await fontsMod.syncBundledFonts(host.$, home);
+      const activeTheme = themeMod.findTheme(activeSlug);
+      const activeFontId = activeTheme && themeMod.isOsTheme(activeTheme)
+        ? fontsMod.THEME_FONT_TARGETS[activeTheme.slug]?.bundledId
+        : undefined;
+      if (activeTheme && activeFontId && report.installed.includes(activeFontId) && store.get('windowsFont') !== false) {
+        const reArgs = supportsSkipFontPrompt ? `${activeTheme.slug} --font --skip-font-prompt` : `${activeTheme.slug} --font`;
+        await runCommandViaHost({ root, env, store, regMod, home, commandArgs: reArgs, skipFontPrompt: true }).catch(() => {});
+      }
+      const parts = [];
+      if (!report.optedIn) parts.push('no Themmey fonts installed yet, nothing to sync');
+      if (report.installed.length) parts.push(`installed ${report.installed.join(', ')}`);
+      if (report.updated.length) parts.push(`updated ${report.updated.join(', ')}`);
+      if (report.failed.length) parts.push(`failed: ${report.failed.map((f) => `${f.id} (${f.error})`).join('; ')}`);
+      return {
+        ok: report.ok,
+        action: 'fonts',
+        subcommand: 'sync',
+        ...report,
+        ...(report.ok ? {} : { error: report.failed.map((f) => `${f.id}: ${f.error}`).join('; ') }),
+        message: `Fonts sync: ${parts.join(' · ') || 'up to date'}`,
+        json,
+      };
+    }
+
     if (fontSub === 'uninstall') {
       const report = await fontsMod.uninstallFonts(host.$, home);
       const activeTheme = themeMod.findTheme(activeSlug);

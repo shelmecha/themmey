@@ -4443,6 +4443,60 @@ test('commit triggers 4-choice Retro Font $.ui.ask across choices, FLIP_QUESTION
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Fixedsys Excelsior')
 })
 
+test('session start after an update installs new bundled fonts and refreshes changed owned files for opted-in users', async ($, on) => {
+  const { files } = mockFontInstallerWorld(on)
+  const fontsDir = 'C:/local/Microsoft/Windows/Fonts'
+  // Installed font files report their size, so the sync can spot an outdated one.
+  on('fs.stat', async (_$, e) => {
+    const text = /[\\/]Microsoft[\\/]Windows[\\/]Fonts[\\/]/.test(e.path) ? files.get(e.path) : undefined
+    if (text === undefined) throw new TypeError(`stat not mocked for ${e.path}`)
+    return { value: { kind: 'file' as const, size: text.length, mtimeMs: 0, isLink: false } }
+  })
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  // A 0.8.4 user who installed one Themmey font, now outdated; three fonts were added since.
+  const vga8 = `${fontsDir}/PxPlus_IBM_VGA8.ttf`
+  files.set(vga8, 'OLD')
+  files.set(fontManifestPath(HOME), JSON.stringify({
+    version: 1,
+    manifestRev: 1,
+    fonts: {
+      'pxplus-ibm-vga8': {
+        id: 'pxplus-ibm-vga8', family: 'PxPlus IBM VGA8', fileName: 'PxPlus_IBM_VGA8.ttf', dstPath: vga8,
+        platform: 'windows', ownedFile: true, ownedRegistry: true, registryName: 'PxPlus IBM VGA8 (TrueType)',
+        loadedCount: 1, loadedResource: true, installedAt: '2026-12-01T00:00:00.000Z',
+      },
+    },
+  }))
+  await $.session.start(START)
+  // The sync runs in the background; this command waits for it, then finds nothing new to add.
+  const again = await $.command.run({ ...RUN, args: 'fonts sync' })
+  expect(again.exitCode).toBeUndefined()
+  expect(again.text).toContain('Retro fonts sync:')
+  expect(again.text).not.toContain('installed')
+
+  expect(files.get(vga8)).toBe('TTF_BYTES:PxPlus_IBM_VGA8.ttf')
+  for (const name of ['Glass_TTY_VT220.ttf', '3270-Regular.ttf', 'topaz_unicode_ks13_regular.ttf']) {
+    expect(files.get(`${fontsDir}/${name}`)).toBe(`TTF_BYTES:${name}`)
+  }
+  // Fonts the user skipped before the update stay skipped.
+  expect(files.has(`${fontsDir}/FSEX302.ttf`)).toBe(false)
+  const manifest = JSON.parse(files.get(fontManifestPath(HOME))!) as { fonts: Record<string, unknown> }
+  expect(Object.keys(manifest.fonts).sort()).toEqual(['glass-tty-vt220', 'ibm-3270', 'pxplus-ibm-vga8', 'topaz-unicode-ks13'])
+})
+
+test('font sync leaves users with no Themmey fonts on the install prompt', async ($, on) => {
+  const { files } = mockFontInstallerWorld(on)
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  await $.session.start(START)
+  const res = await $.command.run({ ...RUN, args: 'fonts sync' })
+  expect(res.exitCode).toBeUndefined()
+  expect(res.text).toContain('no Themmey fonts installed yet')
+  expect([...files.keys()].some(p => /[\\/]Microsoft[\\/]Windows[\\/]Fonts[\\/]/.test(p))).toBe(false)
+  expect(files.has(fontManifestPath(HOME))).toBe(false)
+})
+
 test('/themmey fonts CLI manages status, single/all install, non-OS errors, uninstall manifest safety, and reset', async ($, on) => {
   const preExistingMda = 'C:/local/Microsoft/Windows/Fonts/PxPlus_IBM_MDA.ttf'
   const installedFiles = new Set<string>([norm('C:/Windows/Fonts/lucon.ttf')])

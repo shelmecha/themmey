@@ -967,6 +967,18 @@ test('Milestone 4: offline font bundle, CLI fonts/queue, agy-hook Herdr prompt/r
     const stAfterInst = await runThemmeyCli(['state', '--json'], { env: linuxEnv, root: join(installed.pluginDir, 'runtime') });
     assert.equal(stAfterInst.fontStatuses['apple-ii'].status, 'bundled');
 
+    // fonts sync (run by install.mjs after an update): adds fonts bundled since 0.8.4 and leaves current files alone.
+    const sync1 = await runThemmeyCli(['fonts', 'sync', '--json'], { env: linuxEnv, root: join(installed.pluginDir, 'runtime') });
+    assert.equal(sync1.ok, true);
+    assert.equal(sync1.optedIn, true);
+    assert.deepEqual([...sync1.installed].sort(), ['glass-tty-vt220', 'ibm-3270', 'topaz-unicode-ks13']);
+    assert.deepEqual(sync1.updated, []);
+    assert.equal(existsSync(join(xdgData, 'fonts', 'themmey', 'Glass_TTY_VT220.ttf')), true);
+    assert.equal(existsSync(join(xdgData, 'fonts', 'themmey', 'FSEX302.ttf')), false);
+    const sync2 = await runThemmeyCli(['fonts', 'sync', '--json'], { env: linuxEnv, root: join(installed.pluginDir, 'runtime') });
+    assert.deepEqual(sync2.installed, []);
+    assert.match(sync2.message, /Fonts sync: up to date/);
+
     const uninst = await runThemmeyCli(['fonts', 'uninstall', '--json'], { env: linuxEnv, root: join(installed.pluginDir, 'runtime') });
     assert.equal(uninst.ok, true);
     assert.equal(uninst.removed.includes('print-char-21'), true);

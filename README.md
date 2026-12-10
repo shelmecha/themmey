@@ -82,6 +82,7 @@ Manage the bundled offline retro font pack at the user level (tracked in `~/.cla
 
 - `/themmey fonts` or `/themmey fonts status` — show native, bundled, Nerd Font twin, or missing status across the 33 OS themes and 16 bundled fonts
 - `/themmey fonts install [slug|all]` — install a single OS theme's font (by theme slug or font id) or `all` 16 bundled fonts to your user fonts folder
+- `/themmey fonts sync` — install bundled fonts added since your last update and refresh outdated Themmey font files. This runs on its own at session start and after `node agy-plugin/install.mjs` once you have installed any Themmey font
 - `/themmey fonts uninstall` — remove only Themmey-installed font files and user registry entries, restoring fallback fonts on the active OS theme
 - `/themmey fonts reset` — reset `"Don't ask again"` and restore retro fonts to default **on**
 
