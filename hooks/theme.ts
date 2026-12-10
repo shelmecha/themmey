@@ -1010,7 +1010,7 @@ function wtWindowColors(theme: Theme): { titlebar: string; frame: string } {
     case 'campbell': return { titlebar: '#1F1F1F', frame: '#333333' }
     case 'ms-dos': return { titlebar: '#000000', frame: '#555555' }
     case 'phosphor-amber': return { titlebar: '#000000', frame: '#805500' }
-    case 'phosphor-green': return { titlebar: '#000000', frame: '#1F6B1F' }
+    case 'phosphor-green': return { titlebar: '#000000', frame: '#006C32' }
     case 'ibm-3270': return { titlebar: '#000000', frame: '#1F7A3A' }
     case 'qbasic': return { titlebar: '#AAAAAA', frame: '#00AAAA' }
     case 'windows-95': return { titlebar: '#000080', frame: '#C0C0C0' }

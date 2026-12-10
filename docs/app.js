@@ -610,7 +610,7 @@
         case "campbell": return { bar: "#1f1f1f", fg: "#f2f2f2" };
         case "ms-dos": return { bar: "#000000", fg: "#aaaaaa" };
         case "phosphor-amber": return { bar: "#000000", fg: "#ffb000" };
-        case "phosphor-green": return { bar: "#000000", fg: "#33ff33" };
+        case "phosphor-green": return { bar: "#000000", fg: "#00ff7c" };
         case "ibm-3270": return { bar: "#000000", fg: "#00ff00" };
         case "qbasic": return { bar: "#aaaaaa", fg: "#000000" };
         case "windows-95": return { bar: "#000080", fg: "#ffffff" };

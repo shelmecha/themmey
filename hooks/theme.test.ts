@@ -1937,7 +1937,7 @@ test('all 33 OS themes resolve era fonts, cursor specs, bold weights, WT window 
   expect(toWtWindowTheme(bySlug('windows-xp')).tabRow.background).toBe('#0054E3')
   expect(toWtWindowTheme(bySlug('windows-vista')).tabRow.background).toBe('#102436')
   expect(toWtWindowTheme(bySlug('windows-7')).tabRow.background).toBe('#B9D1EA')
-  expect(toWtWindowTheme(bySlug('phosphor-green')).window.frame).toBe('#1F6B1F')
+  expect(toWtWindowTheme(bySlug('phosphor-green')).window.frame).toBe('#006C32')
   expect(toWtWindowTheme(bySlug('ibm-3270')).window.frame).toBe('#1F7A3A')
   // Bundled era fonts win once installed: Topaz for the Amiga, Glass TTY for the VT220, IBM 3270 for the mainframe.
   expect(retroFontOf(bySlug('amiga-workbench'), { platform: 'windows', installed: new Set(['Topaz Unicode KS13', 'PxPlus IBM VGA8']) }).face).toBe('Topaz Unicode KS13')
