@@ -1950,6 +1950,11 @@ test('all 33 OS themes resolve era fonts, cursor specs, bold weights, WT window 
   expect(retroFontOf(bySlug('mac-os-x-homebrew'), { platform: 'macos', installed: new Set(['Andale Mono', 'Monaco']) }).face).toBe('Andale Mono')
   expect(retroHerdrFontSizeOf('Topaz Unicode KS13')).toBe(16)
   expect(retroHerdrFontSizeOf('Pet Me 64')).toBe(16)
+  // Amiga Workbench chrome stays darker than #0055aa so Herdr preserves the vivid orange pen instead of bleaching it to pale peach.
+  const amigaHerdr = toHerdrColors(bySlug('amiga-workbench'))
+  expect(amigaHerdr.background).toBe('#0055aa')
+  expect(amigaHerdr.accent).toBe('#ff9d2e')
+  expect(contrast(amigaHerdr.background!, amigaHerdr.accent!)).toBeGreaterThanOrEqual(TERMINAL_CONTRAST)
 
   // WT accepts non-Windows OS themes for cursorShape + retro font without writing WT window chrome.
   const wtBase = JSON.stringify({

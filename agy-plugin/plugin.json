@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "themmey",
   "displayName": "Themmey",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "/themmey: preview and apply 200 dark, light, and vintage OS (Windows, Mac, Linux) terminal and IDE color themes.",
   "logo": "assets/logo.svg",
   "author": {

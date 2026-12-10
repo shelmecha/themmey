@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.2
+
+- Herdr renders new bundled fonts without a restart (`agy-plugin/install.mjs`, `hooks/fonts.ts`): Herdr reads system fonts only at launch, so Topaz Unicode KS13, Glass TTY VT220 and IBM 3270 installed afterwards fell back to JetBrains Mono in terminals while the sidebar used the real face. Bundled fonts are now copied into Herdr's live-loaded `mods/themmey/fonts/` (and `herdr-app/fonts/` on font install, tracked in the manifest and removed on uninstall, never overwriting a user's own file).
+- Amiga Workbench Herdr chrome (`hooks/themes.ts`): darker navy surfaces keep the orange pen vivid instead of being lightened to pale peach.
+
 ## 0.9.1
 
 - Herdr picker favorites (`herdr-mod/main.js`): unfavoriting a theme in the Favorites tab now previews the theme the cursor lands on, so Enter never applies a theme you have not seen; a favorite that fails to save rolls back and shows `Favorite not saved`.
