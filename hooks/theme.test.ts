@@ -96,6 +96,7 @@ import {
   isOsTheme,
   retroCursorSpecOf,
   retroCursorOf,
+  RETRO_FONT_FILES,
   retroFontOf,
   retroFontProbesFor,
   retroMetricsOf,
@@ -3180,4 +3181,54 @@ test('updateHerdrFonts tolerates Rust f32 serialization without falsely marking 
   const parsedRestored = JSON.parse(restored.text) as Record<string, unknown>
   expect(parsedRestored.font_size).toBe(18)
   expect(parsedRestored.terminal_line_height).toBe(1.05)
+})
+
+test('every OS theme obeys historical contract across THEME_FONT_TARGETS, RETRO_FONT_FILES, retroFontOf, retroMetricsOf, and retroCursorSpecOf', () => {
+  const osThemes = THEMES.filter(isOsTheme)
+  expect(osThemes.length).toBeGreaterThanOrEqual(23)
+
+  for (const theme of osThemes) {
+    const os = themeOs(theme)
+    expect(os === 'windows' || os === 'mac' || os === 'linux', theme.slug).toBe(true)
+    expect(Boolean(theme.windows), theme.slug).toBe(os === 'windows')
+
+    const req = THEME_FONT_TARGETS[theme.slug]
+    expect(req, `${theme.slug} missing THEME_FONT_TARGETS`).toBeDefined()
+    expect(req!.os, theme.slug).toBe(os)
+
+    const bundled = BUNDLED_FONTS.find(f => f.id === req!.bundledId)
+    expect(bundled, `${theme.slug} missing BUNDLED_FONTS[${req!.bundledId}]`).toBeDefined()
+    expect(bundled!.themeSlugs.includes(theme.slug), `${bundled!.id}.themeSlugs must include ${theme.slug}`).toBe(true)
+    expect(
+      RETRO_FONT_FILES[bundled!.family]?.includes(bundled!.fileName),
+      `RETRO_FONT_FILES[${bundled!.family}] must include ${bundled!.fileName}`,
+    ).toBe(true)
+
+    const allowedFaces = new Set([
+      ...(req!.nativeFaces ?? []),
+      bundled!.family,
+      ...bundled!.aliases,
+    ])
+    for (const platform of ['windows', 'macos', 'linux'] as const) {
+      const spec = retroFontOf(theme, { platform, installed: allowedFaces, hasSystemCascadia: true })
+      expect(
+        allowedFaces.has(spec.face),
+        `${theme.slug} on ${platform} resolved to unexpected face "${spec.face}"`,
+      ).toBe(true)
+      expect(['aliased', 'grayscale', 'cleartype']).toContain(spec.antialiasingMode)
+
+      const metrics = retroMetricsOf(spec, { themeSlug: theme.slug, wtPointSize: 10 })
+      expect(metrics.fontWeight, `${theme.slug} fontWeight`).toBe(400)
+      expect([400, 700]).toContain(metrics.herdrBoldWeight)
+      expect(metrics.herdrLineHeight).toBeGreaterThanOrEqual(1)
+      expect(metrics.herdrLineHeight).toBeLessThanOrEqual(1.15)
+      if (metrics.fixedSize) {
+        expect(Number.isInteger(metrics.herdrFontSize), `${theme.slug} fixed bitmap size must be integer px`).toBe(true)
+      }
+    }
+
+    const cursor = retroCursorSpecOf(theme)
+    expect(['block', 'bar', 'underline']).toContain(cursor.shape)
+    expect(typeof cursor.blink).toBe('boolean')
+  }
 })
