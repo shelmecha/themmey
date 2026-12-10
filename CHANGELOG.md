@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.6
+
+- IBM 3270 bright black uses the x3270 `grey` (#BEBEBE) (`hooks/themes.ts`).
+- The palette notes in `CREDITS.md` and the 0.9.4 entry state the bright-black 3:1 threshold and that ANSI black always takes the upstream value.
+
 ## 0.9.5
 
 - IBM 3270 scales (`hooks/theme.ts`): its outline font sits on no pixel grid, so Herdr no longer snaps it to the zoom grid and uses it as the UI font; it keeps 16 px (12 pt in Windows Terminal).
@@ -8,7 +13,7 @@
 ## 0.9.4
 
 - Era cursors from primary sources (`hooks/theme.ts`, `docs/app.js`): MS-DOS and QBasic use the BIOS blinking underline; Windows Vista and 7 use the conhost blinking underline; CDE (dtterm) and GNOME Tango (gnome-terminal) use a blinking block; Campbell uses the Windows Terminal bar.
-- Upstream palettes where readable (`hooks/themes.ts`, `CREDITS.md`): Campbell, Command Prompt, MS-DOS, QBasic, Linux TTY, GNOME Tango, Mac OS X Pro and IBM 3270 take their upstream ANSI, foreground and background values, keeping the earlier lighter value only where the original falls below 3.5:1.
+- Upstream palettes where readable (`hooks/themes.ts`, `CREDITS.md`): Campbell, Command Prompt, MS-DOS, QBasic, Linux TTY, GNOME Tango, Mac OS X Pro and IBM 3270 take their upstream ANSI, foreground and background values, keeping the earlier lighter value only where the original falls below 3.5:1 (3:1 for bright black) on the theme background; ANSI black always takes the upstream value.
 - IBM MDA renders on its real grid (`hooks/theme.ts`, `herdr-render/src/lib.rs`): the 9x14 MDA recreations are drawn at 16 px (12 pt in Windows Terminal), not 14 px, so Phosphor Amber and Phosphor Green no longer drop pixel rows; an installed MDA recreation now wins over Glass TTY VT220.
 - Font fixes (`hooks/theme.ts`): Anonymous Pro (Mac OS X Aqua) stays at 13 px or more on screen and out of Herdr's UI font, because DirectWrite closes its `c` into `o` at 12 px; `ProFontIIx.ttf` resolves as `ProFontIIx`; Ubuntu Human falls back to Liberation Mono before Consolas; iTerm2 gets the PostScript names for Glass TTY VT220, IBM 3270 and VT323.
 
