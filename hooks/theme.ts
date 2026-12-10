@@ -643,9 +643,9 @@ const RETRO_VGA_FACES = [
 
 const RETRO_CRT_FACES = [
   'PxPlus IBM MDA',
-  'Glass TTY VT220',
   'Ac437 IBM MDA',
   'Mx437 IBM MDA',
+  'Glass TTY VT220',
   'VT323',
   '3270 Nerd Font Mono',
   'IBM 3270',
@@ -970,11 +970,11 @@ export function retroFontOf(theme: Theme, options: RetroFontOptions = {}): Retro
 
 export function retroCursorSpecOf(theme: Theme): RetroCursorSpec {
   switch (theme.slug) {
-    case 'ms-dos':
-    case 'qbasic':
     case 'apple-ii':
     case 'classic-mac-os':
     case 'ubuntu-human':
+    case 'cde':
+    case 'gnome-tango':
     case 'commodore-64':
     case 'atari-st':
     case 'dec-vt220':
@@ -989,10 +989,9 @@ export function retroCursorSpecOf(theme: Theme): RetroCursorSpec {
       return { shape: 'block', wtShape: 'filledBox', blink: false }
     case 'ibm-3270':
       return { shape: 'underline', wtShape: 'vintage', blink: false }
+    case 'campbell':
     case 'system-7':
     case 'mac-os-x-aqua':
-    case 'cde':
-    case 'gnome-tango':
       return { shape: 'bar', wtShape: 'bar', blink: true }
     default:
       return { shape: 'underline', wtShape: 'vintage', blink: true }
@@ -1606,9 +1605,6 @@ const HERDR_12PX_FACES = new Set([
 ])
 const HERDR_13PX_FACES = new Set(['Fixed 6x13', 'Fixed6x13'])
 const HERDR_14PX_FACES = new Set([
-  'PxPlus IBM MDA',
-  'Ac437 IBM MDA',
-  'Mx437 IBM MDA',
   'GohuFont',
   'GohuFont 14',
   'GohuFont 14 NF',
@@ -1623,7 +1619,11 @@ const HERDR_14PX_FACES = new Set([
 ])
 const HERDR_20PX_FACES = new Set(['Glass TTY VT220'])
 // Topaz Unicode KS13 ships an 8x16 strike; Kreative Pet Me 64 and Style64 C64 Pro Mono use an 8px grid drawn at 2x like Print Char 21.
+// IBM MDA recreations draw a 9x14 cell on a 1600-unit em (100 units per pixel), so their native size is 16 px.
 const HERDR_16PX_FACES = new Set([
+  'PxPlus IBM MDA',
+  'Ac437 IBM MDA',
+  'Mx437 IBM MDA',
   'PxPlus IBM VGA8',
   'PxPlus IBM VGA9',
   'PxPlus IBM VGA 8x16',

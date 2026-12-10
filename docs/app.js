@@ -21,11 +21,11 @@
 
   function osCursorSpec(theme) {
     switch (theme.slug) {
-      case "ms-dos":
-      case "qbasic":
       case "apple-ii":
       case "classic-mac-os":
       case "ubuntu-human":
+      case "cde":
+      case "gnome-tango":
       case "commodore-64":
       case "atari-st":
       case "dec-vt220":
@@ -40,10 +40,9 @@
         return { shape: "block", blink: false };
       case "ibm-3270":
         return { shape: "underline", blink: false };
+      case "campbell":
       case "system-7":
       case "mac-os-x-aqua":
-      case "cde":
-      case "gnome-tango":
         return { shape: "bar", blink: true };
       default:
         return { shape: "underline", blink: true };
