@@ -40,8 +40,6 @@
         return { shape: "block", blink: false };
       case "ibm-3270":
         return { shape: "underline", blink: false };
-      case "windows-vista":
-      case "windows-7":
       case "system-7":
       case "mac-os-x-aqua":
       case "cde":
