@@ -772,6 +772,17 @@ export function resolveThemeFontStatus(
     }
   }
   const bundled = BUNDLED_FONT_BY_ID[req.bundledId]!
+  const bundledFace = findMatchingFace([bundled.family, ...bundled.aliases], opts.installed)
+  // Report the face the theme applies: an installed bundled face that retroFontOf picks wins over a native one.
+  if (bundledFace && bundledFace.toLowerCase() === activeFallback.face.toLowerCase()) {
+    return {
+      status: 'bundled',
+      targetFontId: bundled.id,
+      targetFont: bundled.displayName,
+      installedFace: bundledFace,
+      activeFallback,
+    }
+  }
   const nativeFace = findMatchingFace(req.nativeFaces, opts.installed)
   if (nativeFace) {
     return {
@@ -782,7 +793,6 @@ export function resolveThemeFontStatus(
       activeFallback,
     }
   }
-  const bundledFace = findMatchingFace([bundled.family, ...bundled.aliases], opts.installed)
   if (bundledFace) {
     return {
       status: 'bundled',

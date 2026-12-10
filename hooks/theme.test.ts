@@ -3032,6 +3032,10 @@ test('hooks/fonts macOS, Linux fc-cache, getFontStatusSummary, and stale-lock PI
     expect(bundled.status, `${osTheme.slug} bundled`).toBe('bundled')
     expect(bundled.installedFace, `${osTheme.slug} installedFace`).toBe(bundledSpec.family)
   }
+  // With both C64 faces installed, the status reports Pet Me 64, the face the theme applies.
+  const c64Both = resolveThemeFontStatus(THEMES.find(t => t.slug === 'commodore-64')!, { platform: 'windows', installed: new Set(['Pet Me 64', 'C64 Pro Mono']) })
+  expect(c64Both).toMatchObject({ status: 'bundled', installedFace: 'Pet Me 64' })
+  expect(c64Both.activeFallback.face).toBe('Pet Me 64')
 
   // Now simulate synthetic host without $.process (falls back to ifVersion: 0)
   const noProcHost = createMockFontHost({
