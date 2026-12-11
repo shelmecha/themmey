@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Installs or uninstalls Themmey's Antigravity CLI plugin (~/.gemini/config/plugins/themmey)
-// and optional native Herdr GPUI overlay mod (~/.config/herdr-app/mods/themmey).
+// and optional native Herdr GPUI mods: the theme picker (~/.config/herdr-app/mods/themmey) and the pane header
+// (~/.config/herdr-app/mods/themmey-pane).
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { stripTypeScriptTypes } from 'node:module';
@@ -12,6 +14,29 @@ import { readThemes } from '../scripts/build-site-data.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, '..');
 const HERDR_MOD_SRC = join(REPO_ROOT, 'herdr-mod');
+const HERDR_PANE_SRC = join(HERDR_MOD_SRC, 'pane-header');
+// Herdr replaces only the mods and layouts it ships. A mod under Themmey's own name and a layout the user
+// duplicated stay as they are across app updates, so the pane header is wired through those two.
+export const HERDR_PANE_MOD = 'themmey-pane';
+// The shipped header that herdr-mod/pane-header/main.js starts from (sha256 of its main.js with LF line ends).
+// `--status` compares it with the installed app, to show when Herdr's own header has moved on.
+const HERDR_PANE_BASE = {
+  mod: 'sheet-pane',
+  version: '0.1.21',
+  sha256: '3f4fc6b041338fd9511d61dee305f0a7e5e01e1ac0f8b7b68c533f8bde7e64ae',
+};
+// Settings > Look > Pane header, read by the mod through layoutOptions().pane_header.
+export const HERDR_PANE_OPTION = {
+  kind: 'choice',
+  label: 'Pane header',
+  description: "What each pane's header shows. Right-click the name to copy the path.",
+  default: 'path',
+  choices: [
+    { value: 'path', label: 'Name and path' },
+    { value: 'name', label: 'Name only' },
+    { value: 'color', label: 'Colored name' },
+  ],
+};
 
 const RUNTIME_FILES = [
   'hooks/theme.ts',
@@ -38,6 +63,7 @@ export function parseInstallArgs(argv) {
     herdrExplicit: false,
     skipHerdr: false,
     syncFonts: true,
+    paneHeaderLayout: null,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -60,6 +86,13 @@ export function parseInstallArgs(argv) {
     } else if (a.startsWith('--herdr-home=')) {
       opts.herdrHome = resolve(a.slice('--herdr-home='.length));
       opts.herdrExplicit = true;
+    } else if (a === '--herdr-pane-header') {
+      const val = argv[++i];
+      if (!val || val.startsWith('--')) throw new Error('--herdr-pane-header requires a Herdr layout name');
+      opts.paneHeaderLayout = val;
+    } else if (a.startsWith('--herdr-pane-header=')) {
+      opts.paneHeaderLayout = a.slice('--herdr-pane-header='.length);
+      if (!opts.paneHeaderLayout) throw new Error('--herdr-pane-header requires a Herdr layout name');
     } else {
       throw new Error(`Unknown option: ${a}`);
     }
@@ -200,7 +233,140 @@ function compileRuntimeModules(runtimeDir) {
   }
 }
 
+function writeTextAtomic(path, text) {
+  const tmp = `${path}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    writeFileSync(tmp, text, 'utf8');
+    renameSync(tmp, path);
+  } catch (err) {
+    try { unlinkSync(tmp); } catch {}
+    throw err;
+  }
+}
+
+// Every `pane.header.content` in a layout, including the ones an option's `set` block swaps in.
+function paneHeaderContents(node, found = []) {
+  if (Array.isArray(node)) {
+    for (const item of node) paneHeaderContents(item, found);
+    return found;
+  }
+  if (!node || typeof node !== 'object') return found;
+  const content = node.pane?.header?.content;
+  if (content && typeof content === 'object' && typeof content.mod === 'string') found.push(content);
+  for (const value of Object.values(node)) paneHeaderContents(value, found);
+  return found;
+}
+
+function readHerdrLayout(path) {
+  const raw = readFileSync(path, 'utf8');
+  const layout = JSON.parse(raw);
+  if (!layout || typeof layout !== 'object' || Array.isArray(layout)) throw new Error('not a JSON object');
+  return { raw, layout };
+}
+
+function writeHerdrLayout(path, raw, layout) {
+  writeTextAtomic(path, JSON.stringify(layout, null, 2) + (raw.endsWith('\n') ? '\n' : ''));
+}
+
+function herdrLayoutNames(herdrHome) {
+  const dir = join(herdrHome, 'layouts');
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -'.json'.length));
+}
+
+/**
+ * Points a duplicated Herdr layout's pane header to Themmey's header mod and adds the Settings > Look option.
+ * A layout that Herdr ships is refused: Herdr restores its own layouts when they are edited.
+ */
+export function wireHerdrPaneHeader(herdrHome, layoutName) {
+  // A layout name is a file name in Herdr's layouts folder, never a path.
+  if (!layoutName || /[\\/:*?"<>|]/.test(layoutName) || /^\.+$/.test(layoutName)) throw new Error(`Invalid Herdr layout name: ${layoutName}`);
+  const path = join(herdrHome, 'layouts', `${layoutName}.json`);
+  if (!existsSync(path)) throw new Error(`Herdr layout not found: ${path}`);
+  let raw;
+  let layout;
+  try {
+    ({ raw, layout } = readHerdrLayout(path));
+  } catch (err) {
+    throw new Error(`Cannot read Herdr layout ${path}: ${err.message}`);
+  }
+  if (!layout.cloned_from) {
+    throw new Error(`"${layoutName}" is not a duplicated layout. Herdr restores its own layouts when they are edited: duplicate the layout in Herdr (palette: Duplicate layout), then pass the duplicate's name.`);
+  }
+  const headers = paneHeaderContents(layout).filter((content) => content.mod === HERDR_PANE_BASE.mod || content.mod === HERDR_PANE_MOD);
+  if (headers.length === 0) throw new Error(`"${layoutName}" has no ${HERDR_PANE_BASE.mod} pane header to replace.`);
+  if (layout.options !== undefined && (!layout.options || typeof layout.options !== 'object' || Array.isArray(layout.options))) {
+    throw new Error(`"${layoutName}" has options that are not an object.`);
+  }
+  let changed = false;
+  for (const content of headers) {
+    if (content.mod === HERDR_PANE_MOD) continue;
+    content.mod = HERDR_PANE_MOD;
+    changed = true;
+  }
+  if (!layout.options) layout.options = {};
+  if (!layout.options.pane_header) {
+    layout.options.pane_header = structuredClone(HERDR_PANE_OPTION);
+    changed = true;
+  }
+  if (changed) writeHerdrLayout(path, raw, layout);
+  return { layout: layoutName, path, changed };
+}
+
+/** Layouts whose pane header is Themmey's mod. Unreadable layout files are skipped. */
+export function herdrPaneHeaderLayouts(herdrHome) {
+  return herdrLayoutNames(herdrHome).filter((name) => {
+    try {
+      const { layout } = readHerdrLayout(join(herdrHome, 'layouts', `${name}.json`));
+      return paneHeaderContents(layout).some((content) => content.mod === HERDR_PANE_MOD);
+    } catch {
+      return false;
+    }
+  });
+}
+
+// Uninstall: a layout must not keep a header mod that is gone, so it goes back to the header Herdr ships.
+function unwireHerdrPaneHeader(herdrHome) {
+  const restored = [];
+  for (const name of herdrPaneHeaderLayouts(herdrHome)) {
+    const path = join(herdrHome, 'layouts', `${name}.json`);
+    const { raw, layout } = readHerdrLayout(path);
+    let changed = false;
+    for (const content of paneHeaderContents(layout)) {
+      if (content.mod !== HERDR_PANE_MOD) continue;
+      content.mod = HERDR_PANE_BASE.mod;
+      changed = true;
+    }
+    if (!changed) continue;
+    // The option goes only when it is still the one Themmey added.
+    if (layout.options && JSON.stringify(layout.options.pane_header) === JSON.stringify(HERDR_PANE_OPTION)) {
+      delete layout.options.pane_header;
+    }
+    writeHerdrLayout(path, raw, layout);
+    restored.push(name);
+  }
+  return restored;
+}
+
+// 'current': Herdr still ships the header Themmey's was built from. 'changed': Herdr's header has moved on, and
+// Themmey's keeps working from its own copy until it is rebuilt on the new one. 'unknown': no shipped header found.
+function herdrPaneBaseState(herdrHome) {
+  const shipped = join(herdrHome, 'mods', HERDR_PANE_BASE.mod, 'main.js');
+  try {
+    const text = readFileSync(shipped, 'utf8').replace(/\r\n/g, '\n');
+    return createHash('sha256').update(text, 'utf8').digest('hex') === HERDR_PANE_BASE.sha256 ? 'current' : 'changed';
+  } catch {
+    return 'unknown';
+  }
+}
+
 export function installAgyAndHerdr(opts = parseInstallArgs([])) {
+  // Checked before anything is written: a pane header request that cannot be met installs nothing.
+  if (opts.paneHeaderLayout && (opts.skipHerdr || !(opts.herdrExplicit || existsSync(opts.herdrHome)))) {
+    throw new Error(opts.skipHerdr
+      ? '--herdr-pane-header cannot be used with --skip-herdr.'
+      : `--herdr-pane-header needs the Herdr app: ${opts.herdrHome} was not found (pass --herdr-home <path>).`);
+  }
   const commitConfig = prepareAgyConfigUpdate(join(opts.agyConfigDir, 'config.json'), true);
   const pluginDir = join(opts.agyConfigDir, 'plugins', 'themmey');
   mkdirSync(join(pluginDir, 'assets'), { recursive: true });
@@ -248,18 +414,28 @@ export function installAgyAndHerdr(opts = parseInstallArgs([])) {
         cpSync(join(fontsSrc, name), join(herdrFontsDst, name), { force: true });
       }
     }
+    // The pane header is rewritten from the repo at every install, so a lost or edited copy comes back.
+    const herdrPaneDir = join(opts.herdrHome, 'mods', HERDR_PANE_MOD);
+    mkdirSync(herdrPaneDir, { recursive: true });
+    cpSync(join(HERDR_PANE_SRC, 'mod.json'), join(herdrPaneDir, 'mod.json'), { force: true });
+    cpSync(join(HERDR_PANE_SRC, 'main.js'), join(herdrPaneDir, 'main.js'), { force: true });
     herdrInstalled = true;
   }
 
-  return { pluginDir, herdrModDir: herdrInstalled ? herdrModDir : null };
+  let paneHeader = null;
+  if (opts.paneHeaderLayout) paneHeader = wireHerdrPaneHeader(opts.herdrHome, opts.paneHeaderLayout);
+
+  return { pluginDir, herdrModDir: herdrInstalled ? herdrModDir : null, paneHeader };
 }
 
 export function uninstallAgyAndHerdr(opts = parseInstallArgs(['--uninstall'])) {
   const commitConfig = prepareAgyConfigUpdate(join(opts.agyConfigDir, 'config.json'), null);
   const pluginDir = join(opts.agyConfigDir, 'plugins', 'themmey');
   const herdrModDir = join(opts.herdrHome, 'mods', 'themmey');
+  const herdrPaneDir = join(opts.herdrHome, 'mods', HERDR_PANE_MOD);
   let removedPlugin = false;
   let removedHerdr = false;
+  let restoredLayouts = [];
   if (existsSync(pluginDir)) {
     rmSync(pluginDir, { recursive: true, force: true });
     removedPlugin = true;
@@ -269,17 +445,29 @@ export function uninstallAgyAndHerdr(opts = parseInstallArgs(['--uninstall'])) {
     rmSync(herdrModDir, { recursive: true, force: true });
     removedHerdr = true;
   }
-  return { removedPlugin, removedHerdr, pluginDir, herdrModDir };
+  if (!opts.skipHerdr) {
+    // Layouts go back to Herdr's header even when the mod folder is already gone.
+    restoredLayouts = unwireHerdrPaneHeader(opts.herdrHome);
+    if (existsSync(herdrPaneDir)) {
+      rmSync(herdrPaneDir, { recursive: true, force: true });
+      removedHerdr = true;
+    }
+  }
+  return { removedPlugin, removedHerdr, restoredLayouts, pluginDir, herdrModDir };
 }
 
 export function statusAgyAndHerdr(opts = parseInstallArgs(['--status'])) {
   const pluginDir = join(opts.agyConfigDir, 'plugins', 'themmey');
   const herdrModDir = join(opts.herdrHome, 'mods', 'themmey');
+  const herdrPaneDir = join(opts.herdrHome, 'mods', HERDR_PANE_MOD);
   return {
     agyInstalled: existsSync(join(pluginDir, 'plugin.json')) && existsSync(join(pluginDir, 'themmey-cli.mjs')),
     pluginDir,
     herdrInstalled: existsSync(join(herdrModDir, 'mod.json')) && existsSync(join(herdrModDir, 'main.js')),
     herdrModDir,
+    herdrPaneInstalled: existsSync(join(herdrPaneDir, 'mod.json')) && existsSync(join(herdrPaneDir, 'main.js')),
+    herdrPaneLayouts: herdrPaneHeaderLayouts(opts.herdrHome),
+    herdrPaneBase: herdrPaneBaseState(opts.herdrHome),
   };
 }
 
@@ -295,7 +483,12 @@ export function main(argv = process.argv.slice(2)) {
     return;
   }
   const res = installAgyAndHerdr(opts);
-  console.log(`Installed agy plugin at ${res.pluginDir}${res.herdrModDir ? ` and Herdr mod at ${res.herdrModDir}` : ''}`);
+  console.log(`Installed agy plugin at ${res.pluginDir}${res.herdrModDir ? ` and Herdr mods at ${res.herdrModDir} and ${HERDR_PANE_MOD}` : ''}`);
+  if (res.paneHeader) {
+    console.log(res.paneHeader.changed
+      ? `Herdr layout "${res.paneHeader.layout}" now uses the Themmey pane header (Settings > Look > Pane header)`
+      : `Herdr layout "${res.paneHeader.layout}" already uses the Themmey pane header`);
+  }
   // An update ships new or replaced bundled fonts: bring the user's Themmey fonts up to date with it.
   if (opts.syncFonts) {
     const sync = spawnSync(process.execPath, [join(res.pluginDir, 'themmey-cli.mjs'), 'fonts', 'sync'], { encoding: 'utf8' });

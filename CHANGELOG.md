@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.9
+
+- Herdr pane header (`herdr-mod/pane-header`, `agy-plugin/install.mjs`): `node agy-plugin/install.mjs` installs `mods/themmey-pane`, Herdr's sheet header with three looks under Settings → Look → Pane header (name and path, name only, colored name that fills the focused pane's header with the theme accent), a right-click on the name that copies the pane's path, a hover highlight, and a line below unfilled headers. `--herdr-pane-header <layout>` puts it on a duplicated layout. The mod and the layout are outside what a Herdr update replaces, each install writes the mod again, `--status` reports the layouts that use it and whether Herdr's own header has changed, and `--uninstall` puts Herdr's header back.
+
 ## 0.9.8
 
 - Font status reports the face the theme applies (`hooks/fonts.ts`): with both Pet Me 64 and C64 Pro Mono installed, the Herdr picker previews Pet Me 64 and `/themmey fonts status` lists it as bundled, as the theme uses it. `docs/fonts/PetMe64.LICENSE.txt` is stored byte-for-byte as shipped in `petme.zip` (`.gitattributes`).

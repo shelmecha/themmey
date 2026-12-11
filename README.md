@@ -138,6 +138,23 @@ Set `THEMMEY_ORCA_SYNC_DIR` to use your own copy of the worker. While Orca is op
 </details>
 
 <details>
+<summary><b>Herdr pane header</b></summary>
+
+<br>
+
+`node agy-plugin/install.mjs` also installs a pane header for Herdr (`mods/themmey-pane`): Herdr's own sheet header with three looks under **Settings → Look → Pane header**. `Name and path` is Herdr's look, `Name only` drops the path, and `Colored name` also fills the focused pane's header with the applied theme's accent. A right-click on the pane name copies the pane's path, and every unfilled header has a thin line below it.
+
+Herdr restores the layouts it ships, so the header goes on a layout you duplicated (Herdr palette: **Duplicate layout**):
+
+```powershell
+node agy-plugin/install.mjs --herdr-pane-header <layout name>
+```
+
+A Herdr update keeps the header: Herdr replaces only its own mods and layouts, and each later `node agy-plugin/install.mjs` writes the mod again. `node agy-plugin/install.mjs --status` lists the layouts that use it (`herdrPaneLayouts`) and reports `herdrPaneBase: "changed"` when Herdr's own header differs from the one Themmey's was built from. `node agy-plugin/install.mjs --uninstall` puts Herdr's header back on those layouts.
+
+</details>
+
+<details>
 <summary><b>Herdr &amp; Orca DirectWrite proxy (Windows)</b></summary>
 
 <br>
