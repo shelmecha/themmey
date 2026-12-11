@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { extractThemmeyCommand, handlePreInvocation, unwrapAgyUserPrompt } from './agy-hook.mjs';
-import { buildCatalogModule, installAgyAndHerdr, statusAgyAndHerdr, uninstallAgyAndHerdr } from './install.mjs';
+import { HERDR_PANE_OPTION, buildCatalogModule, installAgyAndHerdr, parseInstallArgs, statusAgyAndHerdr, uninstallAgyAndHerdr, wireHerdrPaneHeader } from './install.mjs';
 import {
   FONT_PROMPT_MAX,
   FONT_PROMPT_TTL_MS,
@@ -239,6 +239,234 @@ test('install.mjs stages standalone agy plugin and Herdr mod, validates strictly
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
+});
+
+test('install.mjs keeps the Herdr pane header: restores the mod, wires a duplicated layout once, and unwires on uninstall', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'themmey-pane-header-test-'));
+  try {
+    const agyCfg = join(dir, 'gemini-config');
+    const herdrHome = join(dir, 'herdr-app');
+    const layouts = join(herdrHome, 'layouts');
+    const paneDir = join(herdrHome, 'mods', 'themmey-pane');
+    const repoMain = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'herdr-mod', 'pane-header', 'main.js'), 'utf8');
+    mkdirSync(layouts, { recursive: true });
+    mkdirSync(agyCfg, { recursive: true });
+    const pane = (mod) => ({ tab: 'active', pane: { gap: 1, header: { content: { mod }, program_background: true, height: 32 } } });
+    const shipped = { id: 'root', type: 'row', children: [{ id: 'main', type: 'block', content: pane('sheet-pane') }] };
+    const mine = {
+      id: 'root',
+      cloned_from: { name: 'main', version: '0.1.18' },
+      type: 'row',
+      options: {
+        pane_gaps: { kind: 'choice', default: 'off', choices: [{ value: 'off', label: 'Off' }, { value: '4', label: '4' }], set: { 4: { main: { content: pane('sheet-pane') } } } },
+      },
+      children: [{ id: 'main', type: 'block', content: pane('sheet-pane') }],
+    };
+    const own = { id: 'root', cloned_from: { name: 'main', version: '0.1.18' }, type: 'row', children: [{ id: 'main', type: 'block', content: pane('my-pane') }] };
+    writeFileSync(join(layouts, 'main.json'), JSON.stringify(shipped, null, 2) + '\n');
+    writeFileSync(join(layouts, 'mine.json'), JSON.stringify(mine, null, 2) + '\n');
+    writeFileSync(join(layouts, 'own.json'), JSON.stringify(own, null, 2) + '\n');
+    writeFileSync(join(layouts, 'broken.json'), '{ not json');
+    const read = (name) => JSON.parse(readFileSync(join(layouts, `${name}.json`), 'utf8'));
+    const base = { agyConfigDir: agyCfg, herdrHome, herdrExplicit: true, skipHerdr: false };
+
+    assert.equal(parseInstallArgs(['--herdr-pane-header', 'mine']).paneHeaderLayout, 'mine');
+    assert.equal(parseInstallArgs(['--herdr-pane-header=mine']).paneHeaderLayout, 'mine');
+    assert.throws(() => parseInstallArgs(['--herdr-pane-header']), /layout name/);
+    assert.throws(() => parseInstallArgs(['--herdr-pane-header', '--uninstall']), /layout name/);
+
+    // A pane header request that cannot be met installs nothing.
+    assert.throws(() => installAgyAndHerdr({ ...base, action: 'install', skipHerdr: true, paneHeaderLayout: 'mine' }), /--skip-herdr/);
+    assert.throws(() => installAgyAndHerdr({ ...base, action: 'install', herdrHome: join(dir, 'no-herdr'), herdrExplicit: false, paneHeaderLayout: 'mine' }), /needs the Herdr app/);
+    assert.equal(existsSync(join(agyCfg, 'plugins')), false);
+    assert.equal(existsSync(join(agyCfg, 'config.json')), false);
+
+    // A plain install adds the mod and leaves every layout as it was.
+    const plain = installAgyAndHerdr({ ...base, action: 'install' });
+    assert.equal(plain.paneHeader, null);
+    assert.equal(readFileSync(join(paneDir, 'main.js'), 'utf8'), repoMain);
+    assert.equal(JSON.parse(readFileSync(join(paneDir, 'mod.json'), 'utf8')).place, 'none');
+    assert.deepEqual(read('mine'), mine);
+    assert.deepEqual(statusAgyAndHerdr(base).herdrPaneLayouts, []);
+    assert.equal(statusAgyAndHerdr(base).herdrPaneInstalled, true);
+    assert.equal(statusAgyAndHerdr(base).herdrPaneBase, 'unknown');
+
+    // Herdr's own layouts, layouts with another header, and bad names are refused with nothing written.
+    assert.throws(() => wireHerdrPaneHeader(herdrHome, 'main'), /not a duplicated layout/);
+    assert.throws(() => wireHerdrPaneHeader(herdrHome, 'own'), /no sheet-pane pane header/);
+    assert.throws(() => wireHerdrPaneHeader(herdrHome, 'missing'), /not found/);
+    assert.throws(() => wireHerdrPaneHeader(herdrHome, 'broken'), /Cannot read Herdr layout/);
+    assert.throws(() => wireHerdrPaneHeader(herdrHome, '../mine'), /Invalid Herdr layout name/);
+    assert.throws(() => wireHerdrPaneHeader(herdrHome, '..'), /Invalid Herdr layout name/);
+    assert.throws(() => wireHerdrPaneHeader(herdrHome, 'my layout'), /not found/);
+    assert.deepEqual(read('main'), shipped);
+    assert.deepEqual(read('own'), own);
+
+    // Wiring a duplicated layout swaps every sheet-pane header (also inside an option's set block) and adds the option.
+    const wired = installAgyAndHerdr({ ...base, action: 'install', paneHeaderLayout: 'mine' });
+    assert.equal(wired.paneHeader.changed, true);
+    const after = read('mine');
+    assert.equal(after.children[0].content.pane.header.content.mod, 'themmey-pane');
+    assert.equal(after.options.pane_gaps.set['4'].main.content.pane.header.content.mod, 'themmey-pane');
+    assert.deepEqual(after.options.pane_header, HERDR_PANE_OPTION);
+    assert.deepEqual(Object.keys(after.options), ['pane_gaps', 'pane_header']);
+    assert.equal(after.children[0].content.pane.header.height, 32);
+    assert.deepEqual(statusAgyAndHerdr(base).herdrPaneLayouts, ['mine']);
+
+    // A second run changes nothing: the file keeps its bytes.
+    const bytes = readFileSync(join(layouts, 'mine.json'), 'utf8');
+    assert.equal(wireHerdrPaneHeader(herdrHome, 'mine').changed, false);
+    assert.equal(readFileSync(join(layouts, 'mine.json'), 'utf8'), bytes);
+
+    // A lost or edited mod comes back at the next install, and the layout stays wired.
+    rmSync(paneDir, { recursive: true, force: true });
+    assert.equal(statusAgyAndHerdr(base).herdrPaneInstalled, false);
+    installAgyAndHerdr({ ...base, action: 'install' });
+    assert.equal(readFileSync(join(paneDir, 'main.js'), 'utf8'), repoMain);
+    assert.equal(readFileSync(join(layouts, 'mine.json'), 'utf8'), bytes);
+
+    // Status compares Herdr's shipped header with the one Themmey's header was built from.
+    mkdirSync(join(herdrHome, 'mods', 'sheet-pane'), { recursive: true });
+    writeFileSync(join(herdrHome, 'mods', 'sheet-pane', 'main.js'), 'export default class Pane {}\n');
+    assert.equal(statusAgyAndHerdr(base).herdrPaneBase, 'changed');
+
+    // Uninstall hands the layout back to Herdr's header and removes only the option Themmey added,
+    // also when the mod folder is already gone. Other layouts keep their bytes.
+    const ownBytes = readFileSync(join(layouts, 'own.json'), 'utf8');
+    rmSync(paneDir, { recursive: true, force: true });
+    const removed = uninstallAgyAndHerdr(base);
+    assert.deepEqual(removed.restoredLayouts, ['mine']);
+    assert.equal(existsSync(paneDir), false);
+    assert.deepEqual(read('mine'), mine);
+    assert.equal(readFileSync(join(layouts, 'own.json'), 'utf8'), ownBytes);
+    assert.equal(readFileSync(join(layouts, 'broken.json'), 'utf8'), '{ not json');
+
+    // With the mod installed, uninstall removes it too.
+    installAgyAndHerdr({ ...base, action: 'install', paneHeaderLayout: 'mine' });
+    const again = uninstallAgyAndHerdr(base);
+    assert.deepEqual(again.restoredLayouts, ['mine']);
+    assert.equal(again.removedHerdr, true);
+    assert.equal(existsSync(paneDir), false);
+    assert.deepEqual(read('mine'), mine);
+    assert.deepEqual(uninstallAgyAndHerdr(base).restoredLayouts, []);
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test('herdr-mod/pane-header: modes, accent fill on the focused pane, line below, and right-click path copy', () => {
+  const mainUrl = new URL(`file:///${join(dirname(fileURLToPath(import.meta.url)), '..', 'herdr-mod', 'pane-header', 'main.js').replace(/\\/g, '/')}`).href;
+  const probeScript = `
+    import assert from 'node:assert/strict';
+    import { registerHooks } from 'node:module';
+
+    const makeEl = (tag) => {
+      const node = { tag, childrenList: [], handlers: {}, attrs: {} };
+      const proxy = new Proxy(node, {
+        get(target, prop) {
+          if (prop in target) return target[prop];
+          if (prop === 'when') return (cond, fn) => (cond ? fn(proxy) : proxy);
+          if (prop === 'child') return (c) => { target.childrenList.push(c); return proxy; };
+          if (prop === 'hover') return () => { target.attrs.hover = true; return proxy; };
+          if (prop === 'on_mouse_down') return (button, fn) => { target.handlers['mouse_' + button] = fn; return proxy; };
+          if (typeof prop === 'string' && prop.startsWith('on_')) return (fn) => { target.handlers[prop] = fn; return proxy; };
+          return (...args) => { target.attrs[prop] = args.length <= 1 ? args[0] : args; return proxy; };
+        },
+      });
+      return proxy;
+    };
+    globalThis.__makeEl = makeEl;
+    globalThis.__state = {
+      options: {},
+      panes: [],
+      theme: { background: '#0c0c0c', foreground: '#cccccc', muted: '#999999', dim: '#767676', hover: '#1f1f1f', border: '#333333', accent: '#61d6d6', working: '#61d6d6', blocked: '#e74856', done: '#16c60c' },
+    };
+    const gpuiKit = "export class View {} export const div = () => globalThis.__makeEl('div'); export const svg = () => globalThis.__makeEl('svg'); export const image = () => globalThis.__makeEl('image');";
+    const gpuiBase = "export const h_flex = () => globalThis.__makeEl('h_flex');";
+    const herdr = "export const panes = () => globalThis.__state.panes; export const props = () => ({ pane: 'p1' }); export const run = () => {}; export const theme = () => globalThis.__state.theme; export const home = () => 'C:/Users/me'; export const layoutOptions = () => globalThis.__state.options;";
+    registerHooks({
+      resolve(spec, ctx, next) {
+        if (spec === 'gpui-kit') return { url: 'data:text/javascript,' + encodeURIComponent(gpuiKit), shortCircuit: true };
+        if (spec === 'gpui-base') return { url: 'data:text/javascript,' + encodeURIComponent(gpuiBase), shortCircuit: true };
+        if (spec === 'herdr') return { url: 'data:text/javascript,' + encodeURIComponent(herdr), shortCircuit: true };
+        return next(spec, ctx);
+      },
+    });
+
+    const { default: Pane } = await import(${JSON.stringify(mainUrl)});
+    const texts = (el) => (typeof el === 'string' ? [el] : (el?.childrenList ?? []).flatMap(texts));
+    const find = (el, id) => {
+      if (!el || typeof el === 'string') return null;
+      if (el.attrs.id === id) return el;
+      for (const c of el.childrenList) { const hit = find(c, id); if (hit) return hit; }
+      return null;
+    };
+    const render = (mode, pane) => {
+      globalThis.__state.options = mode ? { pane_header: mode } : {};
+      globalThis.__state.panes = [{ pane: 'p1', tab: 't1', name: 'BUILD', cwd: 'C:/Users/me/code/app', branch: 'main', focused: true, ...pane }];
+      const view = new Pane();
+      view.init();
+      return { view, root: view.render() };
+    };
+
+    // No saved choice: Herdr's own look (name and path), on the theme background, with a border line below.
+    const plain = render(null).root;
+    assert.deepEqual(texts(plain), ['BUILD', '~/code/app · main']);
+    assert.equal(plain.attrs.bg, '#0c0c0c');
+    assert.equal(plain.attrs.border_b, 1);
+    assert.equal(plain.attrs.border_color, '#333333');
+    assert.equal(find(plain, 'ph-name-p1').attrs.tooltip, 'Right-click to copy the path');
+    assert.equal(find(plain, 'ph-name-p1').attrs.hover, true);
+
+    // Name only: the path leaves the header and moves to the tooltip.
+    const nameOnly = render('name').root;
+    assert.deepEqual(texts(nameOnly), ['BUILD', '']);
+    assert.match(find(nameOnly, 'ph-name-p1').attrs.tooltip, /^~\\/code\\/app · main — right-click/);
+    assert.equal(nameOnly.attrs.bg, '#0c0c0c');
+
+    // Colored name: only the focused pane fills with the theme accent, with black ink on a light accent and no visible line.
+    const filled = render('color').root;
+    assert.equal(filled.attrs.bg, '#61d6d6');
+    assert.equal(filled.attrs.border_color, '#61d6d6');
+    assert.equal(find(filled, 'ph-name-p1').childrenList.at(-1).attrs.text_color, '#000000');
+    const unfocused = render('color', { focused: false }).root;
+    assert.equal(unfocused.attrs.bg, '#0c0c0c');
+    assert.equal(unfocused.attrs.border_color, '#333333');
+    assert.deepEqual(texts(unfocused), ['BUILD', '']);
+
+    // A theme with no usable accent keeps the plain header.
+    globalThis.__state.theme = { ...globalThis.__state.theme, accent: undefined };
+    assert.equal(render('color').root.attrs.bg, '#0c0c0c');
+    globalThis.__state.theme = { ...globalThis.__state.theme, accent: '#61d6d6' };
+
+    // A program that paints its own header colour keeps it, with a line in that colour's hover shade.
+    const program = render('path', { program_background: '#202020' }).root;
+    assert.equal(program.attrs.bg, undefined);
+    assert.notEqual(program.attrs.border_color, '#333333');
+
+    // Right-click on the name copies the path, says so, and the click does not reach the pane.
+    const { view, root } = render('name');
+    const calls = [];
+    let later;
+    const cx = {
+      stop_propagation: () => calls.push('stop'),
+      write_to_clipboard: (text) => calls.push(text),
+      notify: () => calls.push('notify'),
+      spawn: (fn) => { later = fn; },
+      sleep: async () => {},
+    };
+    find(root, 'ph-name-p1').handlers.mouse_right({}, cx);
+    assert.deepEqual(calls, ['stop', 'C:/Users/me/code/app', 'notify']);
+    assert.deepEqual(texts(view.render()), ['BUILD', 'Path copied']);
+    await later(cx);
+    assert.deepEqual(texts(view.render()), ['BUILD', '']);
+
+    // A pane with no folder has nothing to copy: no handler, no pointer.
+    const bare = find(render('name', { cwd: '' }).root, 'ph-name-p1');
+    assert.equal(bare.handlers.mouse_right, undefined);
+    assert.equal(bare.attrs.cursor_pointer, undefined);
+  `;
+  execFileSync(process.execPath, ['--input-type=module', '-e', probeScript], { encoding: 'utf8' });
 });
 
 test('Pass-1 regressions: collision suffix dedup, stale lock protection, fav CAS failure, malformed config.json refusal', async () => {
