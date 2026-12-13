@@ -122,7 +122,7 @@ function labelOf(line: string): string | undefined {
   return label.length <= MAX ? label : undefined
 }
 
-const STATUS_LEAD = /^\*\*((Done|In progress|Blocked on you|Blocked)(?:(?:\s*[—–]|\s+-)\s*[^*\r\n]+?|\s*[:.]))\*\*(?=\s|$)/
+const STATUS_LEAD = /^\*\*((Done|In progress|Blocked on you|Blocked)(?:(?:\s*[\u2014\u2013]|\s+-)\s*[^*\r\n]+?|\s*[:.]))\*\*(?=\s|$)/
 const STATUS_TONE: Record<string, LabelTone> = {
   done: 'success',
   'in progress': 'warning',
@@ -137,7 +137,7 @@ function statusLeadOf(line: string): { label: string; labelTone: LabelTone } | u
   const labelTone = STATUS_TONE[hit[2].toLowerCase()]
   if (!labelTone) return undefined
   if (hit[1].length <= MAX) return { label: hit[1], labelTone }
-  const pref = /^(?:Done|In progress|Blocked on you|Blocked)(?:\s*[—–]|\s+-|[:.])/.exec(hit[1])?.[0]
+  const pref = /^(?:Done|In progress|Blocked on you|Blocked)(?:\s*[\u2014\u2013]|\s+-|[:.])/.exec(hit[1])?.[0]
   return pref && pref.length <= MAX ? { label: pref, labelTone } : undefined
 }
 
