@@ -32,6 +32,8 @@ jobs:
         run: node --test orca-settings/sync-orca.test.mjs
       - name: Test the site data
         run: node --test scripts/build-site-data.test.mjs
+      - name: Test Codex syntax theme installation
+        run: node --test scripts/install-codex-themes.test.mjs
       - name: Check Windows, Linux, and macOS terminal glyphs
         run: node --test scripts/icons.test.mjs
       - name: Test Herdr DirectWrite shim installer

@@ -50,6 +50,16 @@ Themmey is a theme picker for Claude Code on Windows, macOS, and Linux. Browse 2
 
 ## Install
 
+### Codex CLI
+
+From a checkout of this repository with Node.js 22.18+ or 24+, run `node scripts/install-codex-themes.mjs`. Open `/theme` in Codex and look for `themmey-` (for example, `themmey-sakura-fog`). Preview and confirm to save your choice. Run `node scripts/install-codex-themes.mjs --check` to verify the files.
+
+The installer adds 200 syntax themes under `$CODEX_HOME/themes` (default `~/.codex/themes`). It leaves your selection and fonts alone. If an earlier version or a personal edit differs, it lists the conflicting files and stops before writing. To upgrade, move those files to a backup folder outside `themes` and rerun the installer.
+
+Choose the matching terminal palette separately for the intended background and contrast. Codex's picker changes syntax highlighting only. The `/themmey` commands below are for Claude Code.
+
+### Claude Code
+
 In Claude Code, run these commands and restart Claude Code.
 
 ```text

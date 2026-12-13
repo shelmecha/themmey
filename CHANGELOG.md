@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.0
+
+- Install all 200 Themmey syntax palettes for the Codex CLI with `node scripts/install-codex-themes.mjs`. Choose one in `/theme`. The installer preserves the active selection, terminal settings, fonts and existing custom files.
+
 ## 0.10.0
 
 - Semantic status-lead and bold lead-in coloring (`hooks/labels.ts`, `hooks/register.tsx`): bold STE status leads (`Done`, `In progress`, `Blocked` / `Blocked on you`) now paint in semantic theme tones (`success`, `warning`, `error`) with a 60-char prefix fallback, and short bold inline paragraph lead-ins (such as `**Verification:**`) paint in the active theme accent without affecting code fences, streaming fragments, or existing ALL-CAPS labels.
