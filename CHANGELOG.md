@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.0
+
+- Semantic status-lead and bold lead-in coloring (`hooks/labels.ts`, `hooks/register.tsx`): bold STE status leads (`Done`, `In progress`, `Blocked` / `Blocked on you`) now paint in semantic theme tones (`success`, `warning`, `error`) with a 60-char prefix fallback, and short bold inline paragraph lead-ins (such as `**Verification:**`) paint in the active theme accent without affecting code fences, streaming fragments, or existing ALL-CAPS labels.
+
 ## 0.9.9
 
 - Herdr pane header (`herdr-mod/pane-header`, `agy-plugin/install.mjs`): `node agy-plugin/install.mjs` installs `mods/themmey-pane`, Herdr's sheet header with three looks under Settings → Look → Pane header (name and path, name only, colored name that fills the focused pane's header with the theme accent), a right-click on the name that copies the pane's path, a hover highlight, and a line below unfilled headers. `--herdr-pane-header <layout>` puts it on a duplicated layout. The mod and the layout are outside what a Herdr update replaces, each install writes the mod again, `--status` reports the layouts that use it and whether Herdr's own header has changed, and `--uninstall` puts Herdr's header back.

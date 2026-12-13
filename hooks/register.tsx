@@ -3799,7 +3799,8 @@ export const register: Register = on => {
     )
   })
 
-  // Capital label or heading words (FYI:, WAITS ON YOU) that open a paragraph: bold in the theme's Claude color.
+  // Capital label or heading words (FYI:, WAITS ON YOU) and bold paragraph lead-ins (**Verification:**)
+  // that open a paragraph: bold in the theme's Claude color (or semantic status tone for STE status leads).
   // Category words that open a top-level bullet (- Done): underlined capitals in the HEADING_COLOR.
   // A callout block (`★ FYI ───` … `───`): a box with a single border, its title on the top border.
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
@@ -3811,7 +3812,7 @@ export const register: Register = on => {
       // The overlays of a piece: its label or heading words, and a blank over its dash.
       const marks = (piece: Piece, top: number, left: number): RenderNode[] => {
         const mark = piece.label
-          ? Box({ position: 'absolute', top, left, children: [Text({ color: 'claude', weight: 'bold', ...(INVERSE_LABELS.has(piece.label.replace(/:$/, '')) ? { inverse: true } : {}), children: [piece.label] })] })
+          ? Box({ position: 'absolute', top, left, children: [Text({ color: piece.labelTone ?? 'claude', weight: 'bold', ...(INVERSE_LABELS.has(piece.label.replace(/:$/, '')) ? { inverse: true } : {}), children: [piece.label] })] })
           : piece.heading
             ? Box({ position: 'absolute', top, left: left + (piece.bare ? 0 : HEADING_INDENT) + (piece.headingAt ?? 0), children: [Text({ color: HEADING_COLOR, underline: HEADING_UNDERLINE, children: [HEADING_CAPS ? piece.heading.toUpperCase() : piece.heading] })] })
             : undefined
