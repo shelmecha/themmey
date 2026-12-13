@@ -71,8 +71,9 @@ const introOf = (words: number) => {
  * mark ("1. " is 3 cells, "10. " 4); absent for none. `under` is the cells a piece under a
  * numbered heading ("## 2. Tracking") moves right, so its lines start under the title.
  */
-export type Piece = { text: string; label?: string; heading?: string; headingAt?: number; under?: number; bare?: true; tight?: true }
-type Start = { at: number; label?: string; heading?: string; headingAt?: number; under?: number; numbered?: boolean; bare?: boolean; number?: string; tight: boolean }
+export type LabelTone = 'success' | 'warning' | 'error'
+export type Piece = { text: string; label?: string; labelTone?: LabelTone; heading?: string; headingAt?: number; under?: number; bare?: true; tight?: true }
+type Start = { at: number; label?: string; labelTone?: LabelTone; heading?: string; headingAt?: number; under?: number; numbered?: boolean; bare?: boolean; number?: string; tight: boolean }
 
 /**
  * The words of a group heading on `line` (no hashes, no last colon), or undefined. `next` is
@@ -119,6 +120,36 @@ function labelOf(line: string): string | undefined {
   if (colon ? !/^(?:\s|$)/.test(rest) : !AFTER.test(rest)) return undefined
   const label = hit[1] + colon
   return label.length <= MAX ? label : undefined
+}
+
+const STATUS_LEAD = /^\*\*((Done|In progress|Blocked on you|Blocked)(?:(?:\s*[—–]|\s+-)\s*[^*\r\n]+?|\s*[:.]))\*\*(?=\s|$)/
+const STATUS_TONE: Record<string, LabelTone> = {
+  done: 'success',
+  'in progress': 'warning',
+  'blocked on you': 'error',
+  blocked: 'error',
+}
+
+/** Semantic tone for bold STE status leads (`**Done — ...**`, `**In progress — ...**`, `**Blocked...**`). */
+function statusLeadOf(line: string): { label: string; labelTone: LabelTone } | undefined {
+  const hit = STATUS_LEAD.exec(line)
+  if (!hit?.[1] || !hit[2]) return undefined
+  const labelTone = STATUS_TONE[hit[2].toLowerCase()]
+  if (!labelTone) return undefined
+  if (hit[1].length <= MAX) return { label: hit[1], labelTone }
+  const pref = /^(?:Done|In progress|Blocked on you|Blocked)(?:\s*[—–]|\s+-|[:.])/.exec(hit[1])?.[0]
+  return pref && pref.length <= MAX ? { label: pref, labelTone } : undefined
+}
+
+const BOLD_LEAD_IN = /^\*\*([A-Z][A-Za-z0-9-]*(?: [A-Za-z0-9-]+){0,2}:)\*\*[ \t]+\S/
+
+/** Short bold inline paragraph lead-in (`**Verification:** ...`) painted in theme accent. */
+function boldLeadInOf(line: string): string | undefined {
+  const hit = BOLD_LEAD_IN.exec(line)
+  if (!hit?.[1] || hit[1].length > MAX) return undefined
+  const words = hit[1].slice(0, -1).split(' ')
+  if (words.some(w => SENTENCE.has(w.toLowerCase()))) return undefined
+  return hit[1]
 }
 
 /**
@@ -224,6 +255,12 @@ function split(text: string, headings: boolean, words: number): Piece[] | undefi
     const label = tight ? undefined : labelOf(line)
     if (label) return void starts.push({ at: i, label, tight })
     if (!headings) return
+    if (!tight) {
+      const status = statusLeadOf(line)
+      if (status) return void starts.push({ at: i, label: status.label, labelTone: status.labelTone, tight })
+      const leadIn = boldLeadInOf(line)
+      if (leadIn) return void starts.push({ at: i, label: leadIn, tight })
+    }
     const group = tight ? undefined : groupOf(line, lines[i + 1] ?? '')
     if (group) {
       const start: Start = { at: i, heading: group.heading, bare: true, tight }
@@ -272,6 +309,7 @@ function split(text: string, headings: boolean, words: number): Piece[] | undefi
     if (!part.trim()) return
     const piece: Piece = { text: part }
     if (start?.label) piece.label = start.label
+    if (start?.labelTone) piece.labelTone = start.labelTone
     if (start?.heading) piece.heading = start.heading
     if (start?.headingAt) piece.headingAt = start.headingAt
     if (start?.under) piece.under = start.under

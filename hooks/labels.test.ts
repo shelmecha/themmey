@@ -818,3 +818,66 @@ test('a plain DONE line label draws in inverse video', async ($, on) => {
   expect((await ui.find({ type: 'Text', text: 'DONE' }))?.props).toMatchObject({ inverse: true })
   await ui.unmount()
 })
+test('STE status leads get semantic tones (success, warning, error) and fallback prefix when >60 chars', async ($, on) => {
+  expect(splitReply('**Done — nothing left for you.** Full access worked.')).toEqual([
+    { text: '**Done — nothing left for you.** Full access worked.', label: 'Done — nothing left for you.', labelTone: 'success' },
+  ])
+  expect(splitReply('**Done — 2 items for you:** Next.')).toEqual([
+    { text: '**Done — 2 items for you:** Next.', label: 'Done — 2 items for you:', labelTone: 'success' },
+  ])
+  expect(splitReply('**In progress — nothing on you yet:** Checking.')).toEqual([
+    { text: '**In progress — nothing on you yet:** Checking.', label: 'In progress — nothing on you yet:', labelTone: 'warning' },
+  ])
+  expect(splitReply('**Blocked on you — need sign-in.**')).toEqual([
+    { text: '**Blocked on you — need sign-in.**', label: 'Blocked on you — need sign-in.', labelTone: 'error' },
+  ])
+  expect(splitReply('**Blocked — port closed.**')).toEqual([
+    { text: '**Blocked — port closed.**', label: 'Blocked — port closed.', labelTone: 'error' },
+  ])
+  const longBlocked = '**Blocked on you — this blocker description is definitely longer than sixty characters total.**'
+  expect(splitReply(longBlocked)).toEqual([
+    { text: longBlocked, label: 'Blocked on you —', labelTone: 'error' },
+  ])
+
+  const { ui } = await mount($, on, {
+    text: [
+      '**Done — nothing left for you.** Shipped.',
+      '**In progress — nothing on you yet:** Running.',
+      '**Blocked on you — need sign-in.**',
+    ].join('\n\n'),
+    isFirstOfReply: true,
+  })
+  for (const [label, color] of [
+    ['Done — nothing left for you.', 'success'],
+    ['In progress — nothing on you yet:', 'warning'],
+    ['Blocked on you — need sign-in.', 'error'],
+  ] as const) {
+    const node = await ui.find({ type: 'Text', text: label })
+    expect(node?.props).toMatchObject({ color, weight: 'bold' })
+    expect(node?.props.inverse).toBeUndefined()
+  }
+  await ui.unmount()
+})
+test('bold paragraph lead-ins paint in theme accent without breaking splitLabels, bare headings, or sentence words', async ($, on) => {
+  expect(splitReply('**Verification:** 30 automated tests passed.')).toEqual([
+    { text: '**Verification:** 30 automated tests passed.', label: 'Verification:' },
+  ])
+  const { ui } = await mount($, on, { text: '**Verification:** 30 automated tests passed.', isFirstOfReply: true })
+  expect((await ui.find({ type: 'Text', text: 'Verification:' }))?.props).toMatchObject({ color: 'claude', weight: 'bold' })
+  await ui.unmount()
+
+  expect(splitLabels('**Done — nothing left for you.** x')).toBeUndefined()
+  expect(splitLabels('**Verification:** x')).toBeUndefined()
+  expect(splitReply('Done — nothing left for you.')).toBeUndefined()
+  expect(splitReply('**Done-ish** x')).toBeUndefined()
+  expect(splitReply('**Blocked-up queue** x')).toBeUndefined()
+  expect(splitReply('Verification: x')).toBeUndefined()
+  expect(splitReply('**This is:** x')).toBeUndefined()
+  expect(splitReply('**Still open:**\n- item')).toEqual([
+    { text: '**Still open:**\n- item', heading: 'Still open', bare: true },
+  ])
+  expect(splitReply('```\n**Done — nothing left for you.**\n**Verification:** x\n```')).toBeUndefined()
+  for (const frag of ['**Done', '**Done —', '**Verification:', '**Verification:**']) {
+    expect(() => splitReply(frag)).not.toThrow()
+  }
+})
