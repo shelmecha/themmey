@@ -7,7 +7,7 @@ import { View, div, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { panes, props, closeOverlay, theme, shared, setShared } from "herdr";
 import { HEADER_THEMES } from "./header-themes.js";
-import { PANE_COLORS_KEY, SLOT_ACTIVE, SLOT_NONE, readPicks, resolveSlot, updatePicks, setFor } from "./header-colors.js";
+import { PANE_COLORS_KEY, PANE_OUTLINE_KEY, OUTLINE_ROW_H, SLOT_ACTIVE, SLOT_NONE, readOutline, readPicks, resolveSlot, updatePicks, setFor } from "./header-colors.js";
 
 // A left-to-right gradient fill for a chip (a flat chip takes its color from the element itself).
 function gradient(from, to) {
@@ -62,6 +62,19 @@ export default class PaneColors extends View {
       .children(set.rows.map((row) => v_flex().id(`pc-row-${row.id}`).mb(10)
         .child(div().h(16).mb(4).text_size(11).text_color(t.dim).child(row.label))
         .child(h_flex().h(34).gap(8)
-          .children(row.chips.map((c) => this.swatch(`pc-${c.slot}`, c, current === c.slot, t, 38))))));
+          .children(row.chips.map((c) => this.swatch(`pc-${c.slot}`, c, current === c.slot, t, 38))))))
+      .child(this.outlineRow(t));
+  }
+
+  // "Line under header": the theme's border line below every colored header, on by default; stays open on toggle.
+  outlineRow(t) {
+    const on = readOutline(shared(PANE_OUTLINE_KEY));
+    return h_flex().id("pc-outline").h(OUTLINE_ROW_H).items_center().gap(8).border_t(1).border_color(t.border).cursor_pointer()
+      .tooltip("Line under header\nThe theme's border line below colored headers, for every pane")
+      .on_click(() => setShared(PANE_OUTLINE_KEY, !on))
+      .child(div().flex_1().text_size(12).text_color(t.muted).child("Line under header"))
+      .child(h_flex().w(30).h(16).p(2).rounded(8).flex_none().bg(on ? t.accent : t.raised).border_1().border_color(on ? t.accent : t.border)
+        .when(on, (el) => el.justify_end())
+        .child(div().size(10).rounded(5).bg(on ? t.accent_foreground : t.dim)));
   }
 }

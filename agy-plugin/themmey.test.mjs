@@ -754,7 +754,12 @@ test('herdr-mod/pane-header: modes, accent fill, click to copy, right-click rena
     globalThis.__state.shared = { 'themmey.pane-colors': { p1: chip.slot, p2: 'muted-1' } };
     const picked = render('path').root;
     assert.equal(picked.attrs.bg, chip.look.from);
-    assert.equal(picked.attrs.border_color, chip.look.to);
+    // The line under a colored header is the theme's border line by default, and blends into the fill when turned off.
+    assert.equal(picked.attrs.border_color, '#333333');
+    assert.equal(H.readOutline(undefined), true);
+    globalThis.__state.shared['themmey.pane-outline'] = false;
+    assert.equal(render('path').root.attrs.border_color, chip.look.to);
+    delete globalThis.__state.shared['themmey.pane-outline'];
     assert.equal(find(picked, 'ph-name-p1').childrenList.at(-1).attrs.text_color, chip.look.text);
     assert.equal(hasPaint(picked), false, 'a flat chip needs no gradient layer');
     const pickedIdle = render('path', { focused: false }).root;
@@ -788,7 +793,7 @@ test('herdr-mod/pane-header: modes, accent fill, click to copy, right-click rena
     globalThis.__state.shared = { 'themmey.pane-colors': { p1: 'active' } };
     const aero = render('path', { status: 'blocked' });
     assert.equal(aero.root.attrs.bg, '#000080');
-    assert.equal(aero.root.attrs.border_color, '#1084D0');
+    assert.equal(aero.root.attrs.border_color, globalThis.__state.theme.border);
     assert.equal(hasPaint(aero.root), true);
     assert.equal('font_bold' in find(aero.root, 'ph-name-p1').childrenList.at(-1).attrs, true);
     assert.equal(find(aero.root, 'ph-name-p1').childrenList.at(-1).attrs.text_color, '#FFFFFF');
