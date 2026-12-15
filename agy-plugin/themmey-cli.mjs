@@ -616,7 +616,7 @@ export function removePendingFontPrompt(home, id, now = Date.now()) {
   });
 }
 
-function createHost({ root, env, store, pickerSessionId, tryOn, skipFontPrompt }) {
+function createHost({ root, env, store, pickerSessionId, tryOn, skipFontPrompt, herdrPreview }) {
   const home = (env.USERPROFILE || env.HOME || homedir()).replace(/\\/g, '/').replace(/\/+$/, '');
   const states = new Map();
   const handlers = new Map();
@@ -810,7 +810,11 @@ function createHost({ root, env, store, pickerSessionId, tryOn, skipFontPrompt }
               return { isSet: false, version: curVer };
             }
           }
-          writeFileSync(path, payload, isBytes ? undefined : 'utf8');
+          if (!isBytes && (herdrPreview || path === `${home}/.claude/themmey/retro-state.json`)) {
+            writeAtomic(path, payload);
+          } else {
+            writeFileSync(path, payload, isBytes ? undefined : 'utf8');
+          }
           const version = bumpFileVersion(path);
           return { isSet: true, version };
         };
@@ -1040,7 +1044,7 @@ async function runCommandViaHost({ root, env, store, regMod, home, commandArgs, 
   return { host, cmdRes };
 }
 
-async function applyHerdrPreviewFast({ root, env, home, theme, windowsFont, themeMod, fontsMod, store }) {
+async function applyHerdrPreviewFast({ root, env, home, theme, windowsFont, themeMod, fontsMod, regMod, store }) {
   const norm = (p) => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '');
   const local = norm(env.LOCALAPPDATA || '');
   const appData = norm(env.APPDATA || '');
@@ -1049,36 +1053,12 @@ async function applyHerdrPreviewFast({ root, env, home, theme, windowsFont, them
   const userProfile = norm(env.USERPROFILE || '');
   const homeEnv = norm(env.HOME || '');
 
+  const host = createHost({ root, env, store, tryOn: true, skipFontPrompt: true, herdrPreview: true });
   let wantRetroFont;
   if (themeMod.isOsTheme(theme) && windowsFont) {
-    const host = createHost({ root, env, store, tryOn: true, skipFontPrompt: true });
     const dirs = await fontsMod.resolveFontDirs(host.$, home);
     const inv = await fontsMod.detectFontInventory(host.$, dirs, false);
     wantRetroFont = themeMod.retroFontOf(theme, inv);
-  }
-
-  let wtPointSize;
-  if (local) {
-    const wtCandidates = [
-      'Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json',
-      'Packages/Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe/LocalState/settings.json',
-      'Microsoft/Windows Terminal/settings.json',
-    ];
-    const wtProfileId = env.WT_PROFILE_ID;
-    const retroPathProbe = `${home}/.claude/themmey/retro-state.json`;
-    const retroProbe = existsSync(retroPathProbe) ? readJsonObj(retroPathProbe) : {};
-    for (const rel of wtCandidates) {
-      const wtPath = `${local}/${rel}`;
-      if (!existsSync(wtPath)) continue;
-      try {
-        const wtText = readFileSync(wtPath, 'utf8');
-        const sz = themeMod.extractWtActiveFontSize(wtText, wtProfileId, retroProbe.wt?.[wtPath]);
-        if (sz !== undefined) {
-          wtPointSize = sz;
-          break;
-        }
-      } catch {}
-    }
   }
 
   const herdrDirs = [...new Set([
@@ -1102,75 +1082,91 @@ async function applyHerdrPreviewFast({ root, env, home, theme, windowsFont, them
   }
 
   const retroPath = `${home}/.claude/themmey/retro-state.json`;
-  const retroState = existsSync(retroPath) ? readJsonObj(retroPath) : {};
-  const nextHerdrSlots = { ...(retroState.herdr && typeof retroState.herdr === 'object' ? retroState.herdr : {}) };
-  let retroDirty = false;
+  // A preview can be interrupted between any two files. Share the apply lock and
+  // record both the old and intended values before enabling or releasing OS styling.
+  await regMod.withRetroState(host.$, retroPath, async ({ state, save, assertHeld, readProtected, fencedWrite }) => {
+    const read = (path) => readProtected(path, async () => existsSync(path) ? readFileSync(path, 'utf8') : undefined);
+    const write = async (path, before, after, absentText) => {
+      if (after === undefined || before === after) return;
+      await assertHeld();
+      const wrote = await fencedWrite(path, after, { hadBaseline: true, baselineText: before, absentText });
+      if (!wrote) throw new Error('Herdr preview write was interrupted');
+    };
+    const saveSlot = async (path, slot) => {
+      if (JSON.stringify(state.herdr?.[path]) === JSON.stringify(slot)) return;
+      const herdr = { ...state.herdr };
+      if (slot) herdr[path] = slot;
+      else delete herdr[path];
+      if (Object.keys(herdr).length) state.herdr = herdr;
+      else delete state.herdr;
+      await save(state);
+    };
 
-  for (const dir of herdrDirs) {
-    const settingsPath = `${dir}/settings.json`;
-    const renderPath = `${dir}/render.json`;
-    const themePath = `${dir}/themes/${themeMod.HERDR_THEME}.json`;
-
-    const oldSettings = existsSync(settingsPath) ? readFileSync(settingsPath, 'utf8') : undefined;
-    const oldRender = existsSync(renderPath) ? readFileSync(renderPath, 'utf8') : undefined;
-    const prevState = nextHerdrSlots[settingsPath];
-    const manageRender = shimInstalled || oldRender !== undefined || Boolean(prevState?.antialiasingMode || prevState?.renderFont);
-
-    const nextHerdrTheme = themeMod.toHerdrTheme(theme);
-    mkdirSync(dirname(themePath), { recursive: true });
-    if (!existsSync(themePath) || readFileSync(themePath, 'utf8') !== nextHerdrTheme) {
-      writeAtomic(themePath, nextHerdrTheme);
-    }
-
-    const baseNext = themeMod.updateHerdrSettings(oldSettings, theme);
-    const fontRes = wantRetroFont
-      ? themeMod.updateHerdrFonts(baseNext, wantRetroFont, prevState, { wtPointSize, themeSlug: theme.slug })
-      : prevState
-        ? themeMod.updateHerdrFonts(baseNext, undefined, prevState, { wtPointSize, themeSlug: theme.slug })
-        : { text: baseNext, state: {} };
-
-    const nextSlot = { ...fontRes.state };
-    if (manageRender) {
-      const renderWant = wantRetroFont
-        ? { antialiasingMode: wantRetroFont.antialiasingMode, font: wantRetroFont.face }
-        : undefined;
-      const renderRes = wantRetroFont || prevState?.antialiasingMode || prevState?.renderFont
-        ? themeMod.updateHerdrRender(oldRender, renderWant, prevState, Boolean(fontRes.state.font?.userOwned))
-        : { text: oldRender };
-      if (renderRes.antialiasingMode) nextSlot.antialiasingMode = renderRes.antialiasingMode;
-      if (renderRes.renderFont) nextSlot.renderFont = renderRes.renderFont;
-      if (renderRes.text !== undefined && renderRes.text !== oldRender) {
-        writeAtomic(renderPath, renderRes.text);
+    let wtPointSize;
+    if (local && wantRetroFont) {
+      const wtCandidates = [
+        'Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json',
+        'Packages/Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe/LocalState/settings.json',
+        'Microsoft/Windows Terminal/settings.json',
+      ];
+      const wtProfileId = env.WT_PROFILE_ID;
+      for (const rel of wtCandidates) {
+        const wtPath = `${local}/${rel}`;
+        if (!existsSync(wtPath)) continue;
+        try {
+          const wtText = readFileSync(wtPath, 'utf8');
+          const sz = themeMod.extractWtActiveFontSize(wtText, wtProfileId, state.wt?.[wtPath]);
+          if (sz !== undefined) {
+            wtPointSize = sz;
+            break;
+          }
+        } catch {}
       }
     }
 
-    const hasSlotKeys = Object.keys(nextSlot).length > 0;
-    const prevJson = JSON.stringify(prevState ?? null);
-    const nextJson = JSON.stringify(hasSlotKeys ? nextSlot : null);
-    if (prevJson !== nextJson) {
-      if (hasSlotKeys) nextHerdrSlots[settingsPath] = nextSlot;
-      else delete nextHerdrSlots[settingsPath];
-      retroDirty = true;
+    for (const dir of herdrDirs) {
+      const settingsPath = `${dir}/settings.json`;
+      const renderPath = `${dir}/render.json`;
+      const themePath = `${dir}/themes/${themeMod.HERDR_THEME}.json`;
+      const oldSettings = await read(settingsPath);
+      const oldRender = await read(renderPath);
+      const prev = state.herdr?.[settingsPath];
+      const base = themeMod.updateHerdrSettings(oldSettings, theme);
+      const fonts = themeMod.updateHerdrFonts(base, wantRetroFont, prev, { wtPointSize, themeSlug: theme.slug });
+      const next = { ...fonts.state };
+      let nextRender = oldRender;
+      if (shimInstalled || oldRender !== undefined || prev?.antialiasingMode || prev?.renderFont) {
+        const want = themeMod.herdrRenderTarget(theme, wantRetroFont, shimInstalled);
+        const render = themeMod.updateHerdrRender(oldRender, want, prev, Boolean(fonts.state.font?.userOwned));
+        if (render.antialiasingMode) next.antialiasingMode = render.antialiasingMode;
+        if (render.renderFont) next.renderFont = render.renderFont;
+        nextRender = render.text;
+      }
+
+      const finalSlot = Object.keys(next).length ? next : undefined;
+      await saveSlot(settingsPath, themeMod.mergeRestoring(prev, finalSlot));
+      const defaultRender = themeMod.DEFAULT_HERDR_RENDER;
+      await write(renderPath, oldRender, nextRender, defaultRender);
+      try {
+        await write(settingsPath, oldSettings, fonts.text, '{}\n');
+      } catch (error) {
+        // Restore the old renderer if settings failed and nobody else has changed it.
+        // The staged record remains recoverable even if this rollback fails.
+        if (nextRender !== oldRender && await read(renderPath) === nextRender) {
+          await write(renderPath, nextRender, oldRender ?? defaultRender, defaultRender);
+        }
+        throw error;
+      }
+      await write(themePath, await read(themePath), themeMod.toHerdrTheme(theme), '{}\n');
+      await saveSlot(settingsPath, finalSlot);
     }
 
-    if (retroDirty) {
-      const updatedRetro = { ...retroState };
-      if (Object.keys(nextHerdrSlots).length > 0) updatedRetro.herdr = nextHerdrSlots;
-      else delete updatedRetro.herdr;
-      writeAtomic(retroPath, JSON.stringify(updatedRetro, null, 2) + '\n');
-      retroDirty = false;
+    const liveDir = `${home}/.claude/themes`;
+    if (existsSync(liveDir)) {
+      const livePath = `${liveDir}/${themeMod.LIVE_SLUG}.json`;
+      await write(livePath, await read(livePath), JSON.stringify(themeMod.toLiveTheme(theme), null, 2) + '\n', '{}\n');
     }
-
-    if (fontRes.text !== oldSettings) {
-      writeAtomic(settingsPath, fontRes.text);
-    }
-  }
-
-  const liveDir = `${home}/.claude/themes`;
-  if (existsSync(liveDir)) {
-    const livePath = `${liveDir}/${themeMod.LIVE_SLUG}.json`;
-    writeAtomic(livePath, JSON.stringify(themeMod.toLiveTheme(theme), null, 2) + '\n');
-  }
+  });
 }
 
 export async function runThemmeyCli(argv, opts = {}) {
@@ -1557,6 +1553,7 @@ export async function runThemmeyCli(argv, opts = {}) {
       windowsFont: previewFont,
       themeMod,
       fontsMod,
+      regMod,
       store,
     });
     return {

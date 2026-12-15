@@ -4,10 +4,11 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
+import { readThemes } from '../scripts/build-site-data.mjs';
 import { extractThemmeyCommand, handlePreInvocation, unwrapAgyUserPrompt } from './agy-hook.mjs';
-import { HERDR_PANE_OPTION, buildCatalogModule, installAgyAndHerdr, parseInstallArgs, statusAgyAndHerdr, uninstallAgyAndHerdr, wireHerdrPaneHeader } from './install.mjs';
+import { HERDR_COLORS_MOD, HERDR_PANE_OPTION, buildCatalogModule, buildHeaderThemesModule, installAgyAndHerdr, parseInstallArgs, statusAgyAndHerdr, uninstallAgyAndHerdr, wireHerdrPaneHeader } from './install.mjs';
 import {
   FONT_PROMPT_MAX,
   FONT_PROMPT_TTL_MS,
@@ -63,10 +64,172 @@ test('unwrapAgyUserPrompt strips SYSTEM_MESSAGE/metadata before reading USER_REQ
   assert.equal(unwrapAgyUserPrompt(spoofed), '/themmey qbasic --font');
   assert.equal(extractThemmeyCommand(spoofed), 'qbasic --font');
   assert.equal(extractThemmeyCommand('<USER_REQUEST>/themmey:themmey dracula</USER_REQUEST>'), 'dracula');
+  assert.equal(extractThemmeyCommand('/plan /themmey:themmey'), '');
+  assert.equal(extractThemmeyCommand('/plan /themmey fonts install all'), null);
+  assert.equal(extractThemmeyCommand('/plan /themmey dracula'), null);
   assert.equal(extractThemmeyCommand('<!-- agy-themmey-skill -->\nRun `node x`\n/themmey nord'), null);
   assert.equal(extractThemmeyCommand('<!-- agy-themmey-skill -->\nRun `node x`\n/themmey nord', { trustedSkill: true }), 'nord');
   assert.equal(extractThemmeyCommand('Please explain <!-- agy-themmey-skill --> in prose'), null);
   assert.equal(extractThemmeyCommand('normal prompt mentioning /themmey in middle'), null);
+});
+
+test('agy completes repeated picker commands while a lagging transcript still shows the previous turn', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'themmey-agy-picker-'));
+  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 5 }));
+  const herdr = join(home, '.config', 'herdr-app');
+  mkdirSync(join(herdr, 'mods', 'themmey'), { recursive: true });
+  writeFileSync(join(herdr, 'mods', 'themmey', 'main.js'), '// stub');
+  const transcriptPath = join(home, 'steps.jsonl');
+  writeFileSync(transcriptPath, [
+    { source: 'USER_EXPLICIT', step_index: 261 }, { source: 'MODEL', step_index: 262 },
+  ].map((step) => JSON.stringify(step)).join('\n'));
+  const request = { conversationId: 'picker', transcriptPath, invocationNum: 0, lastUserInput: '/themmey:themmey' };
+  const calls = [];
+  let open = false;
+  const options = {
+    home, root: REPO_ROOT, env: { HOME: home, USERPROFILE: home, HERDR_APP_HOME: herdr, PATH: '' },
+    herdrExec: (args) => {
+      calls.push(args[0]);
+      if (args[0] === 'status') return { status: 0, stdout: JSON.stringify({ overlays: open ? [{ name: 'themmey' }] : [] }) };
+      open = !open;
+      return { status: 0 };
+    },
+  };
+  for (const initialNumSteps of [262, 264]) {
+    const input = { ...request, initialNumSteps };
+    const reply = await handlePreInvocation(input, options);
+    assert.equal(reply.terminationBehavior, 'terminate');
+    assert.match(reply.injectSteps[0].systemMessage.systemMessage, /picker opened in Herdr/);
+    assert.deepEqual(await handlePreInvocation(input, options), {}, 'same invocation must not toggle the overlay');
+  }
+  assert.deepEqual(calls, ['status', 'do', 'status']);
+  assert.equal(open, true);
+  for (const response of [{ status: 1 }, { status: 0, stdout: '{}' }]) {
+    const attempted = [];
+    const reply = await handlePreInvocation({ lastUserInput: '/themmey' }, {
+      ...options, herdrExec: (args) => { attempted.push(args[0]); return response; },
+    });
+    assert.deepEqual(attempted, ['status'], 'do not toggle the picker when its state is unknown');
+    assert.match(reply.injectSteps[0].systemMessage.systemMessage, /Catalog/);
+  }
+  for (const cmd of ['/themmey open', '/themmey picker', '/themmey']) {
+    const reply = await handlePreInvocation({ lastUserInput: cmd }, { ...options, openHerdrPicker: () => false });
+    assert.match(reply.injectSteps[0].systemMessage.systemMessage, /Catalog/);
+  }
+  assert.deepEqual(await handlePreInvocation({ lastUserInput: 'Explain /themmey' }, options), {});
+  const hook = spawn(process.execPath, [join(HERE, 'agy-hook.mjs')], {
+    env: { ...process.env, ...options.env, THEMMEY_ROOT: REPO_ROOT },
+    windowsHide: true, timeout: 10_000,
+  });
+  const exit = new Promise((resolve, reject) => {
+    hook.once('error', reject);
+    hook.once('close', resolve);
+  });
+  let stdout = '';
+  hook.stdout.setEncoding('utf8').on('data', (chunk) => { stdout += chunk; });
+  // The host can wait for the hook to exit before closing its end of stdin.
+  hook.stdin.write(JSON.stringify({ lastUserInput: '/themmey --inline' }) + '\n');
+  assert.equal(await exit, 0);
+  const output = JSON.parse(stdout);
+  assert.equal(output.terminationBehavior, 'terminate');
+  assert.match(output.injectSteps[0].systemMessage.systemMessage, /Catalog/);
+});
+
+test('an interrupted OS preview recovers on the next regular preview or full apply without losing pane colors', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'themmey-interrupted-'));
+  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 5 }));
+  const herdr = join(home, '.config', 'herdr-app');
+  const settings = join(herdr, 'settings.json');
+  const render = join(herdr, 'render.json');
+  const journal = join(home, '.claude', 'themmey', 'retro-state.json');
+  const local = join(home, 'local');
+  const env = { USERPROFILE: home, HOME: home, LOCALAPPDATA: local, APPDATA: join(home, 'roam'), SYSTEMROOT: join(home, 'win'), PATH: '' };
+  const original = { font: 'Personal Mono', ui_font: 'Personal UI', layouts: { 'main-editor': { pane_header: 'color' } } };
+  const read = (path) => JSON.parse(readFileSync(path, 'utf8'));
+  mkdirSync(herdr, { recursive: true });
+  mkdirSync(join(home, '.claude'), { recursive: true });
+  mkdirSync(join(local, 'Programs', 'herdr-app'), { recursive: true });
+  writeFileSync(join(local, 'Programs', 'herdr-app', 'dwrite.dll'), 'DUMMY');
+  writeFileSync(join(home, '.claude', 'settings.json'), '{"theme":"dark"}');
+  writeFileSync(settings, JSON.stringify(original));
+  writeFileSync(render, '{"antialiasingMode":"cleartype","custom":123}');
+  const disk = createCliStore(home);
+  for (const [stopAt, recovery] of [
+    [settings, ['nord', '--try-on', '--herdr-preview']],
+    [join(herdr, 'themes', 'themmey.json'), ['sakura-fog']],
+  ]) {
+    // Exit after recording the in-flight write so no finally block releases the lock or repairs the files.
+    const script = `
+      import { createCliStore, runThemmeyCli } from './agy-plugin/themmey-cli.mjs';
+      const disk = createCliStore(${JSON.stringify(home)});
+      const store = { ...disk, set(key, value, options) {
+        const saved = disk.set(key, value, options);
+        if (saved.isSet && key === 'retroLock' && Object.values(value?.inflights ?? {}).some(w => w.path === ${JSON.stringify(stopAt.replaceAll('\\', '/'))})) process.exit(73);
+        return saved;
+      } };
+      await runThemmeyCli(['apply','command-prompt','--font','--try-on','--herdr-preview'], { env: ${JSON.stringify(env)}, store, root: process.cwd() });
+    `;
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+      cwd: REPO_ROOT, windowsHide: true, encoding: 'utf8', timeout: 15_000,
+    });
+    assert.ifError(child.error);
+    assert.equal(child.status, 73, child.stderr);
+    assert.equal(read(render).antialiasingMode, 'aliased');
+    assert.equal(read(settings).font === original.font, stopAt === settings);
+    assert.ok(read(journal).herdr);
+    const { value, version } = disk.get('retroLock', { isVersioned: true });
+    assert.equal(Object.values(value.inflights)[0].path, stopAt.replaceAll('\\', '/'));
+    assert.equal(disk.set('retroLock', { ...value, at: Date.now() - 60_000 }, { ifVersion: version }).isSet, true);
+    const result = await runThemmeyCli(['apply', ...recovery, '--font', '--skip-font-prompt'], { env, root: REPO_ROOT });
+    assert.equal(result.ok, true);
+    assert.deepEqual(read(render), { antialiasingMode: 'grayscale', custom: 123 });
+    for (const [key, val] of Object.entries(original)) assert.deepEqual(read(settings)[key], val);
+    assert.equal(disk.get('retroLock')?.owner ?? null, null);
+    assert.equal(disk.get('retroLock')?.inflights, undefined);
+  }
+});
+
+test('Herdr fast preview journals OS rendering first and restores normal themes even with the font toggle on', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'themmey-render-'));
+  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 5 }));
+  const herdr = join(home, '.config', 'herdr-app');
+  const settings = join(herdr, 'settings.json');
+  const render = join(herdr, 'render.json');
+  const journal = join(home, '.claude', 'themmey', 'retro-state.json');
+  const original = { font: 'Personal Mono', ui_font: 'Personal UI', font_size: 12, font_weight: 300 };
+  const smooth = { antialiasingMode: 'cleartype', custom: 123 };
+  mkdirSync(herdr, { recursive: true });
+  mkdirSync(journal, { recursive: true }); // Not a writable file, as on a failed journal save.
+  writeFileSync(settings, JSON.stringify(original));
+  writeFileSync(render, JSON.stringify(smooth));
+  writeFileSync(join(home, '.claude', 'settings.json'), '{"theme":"dark"}');
+  const env = { USERPROFILE: home, HOME: home, LOCALAPPDATA: join(home, 'local'), APPDATA: join(home, 'roaming'), SYSTEMROOT: join(home, 'win'), PATH: '' };
+  const read = (path) => JSON.parse(readFileSync(path, 'utf8'));
+  const run = (...args) => runThemmeyCli(['apply', ...args, '--skip-font-prompt'], { env, root: REPO_ROOT });
+  const preview = (slug, font = '--font') => run(slug, font, '--try-on', '--herdr-preview');
+  await assert.rejects(preview('command-prompt'));
+  assert.deepEqual(read(render), smooth);
+  assert.deepEqual(read(settings), original);
+  rmSync(journal, { recursive: true });
+
+  for (const [slug, end] of [
+    ['command-prompt', () => preview('nord')],
+    ['campbell', () => run('sakura-fog', '--font')],
+    ['qbasic', () => preview('qbasic', '--no-font')],
+  ]) {
+    assert.equal((await preview(slug)).ok, true);
+    assert.equal(read(render).antialiasingMode, slug === 'campbell' ? 'grayscale' : 'aliased');
+    assert.ok(read(journal).herdr);
+    assert.equal((await end()).ok, true);
+    assert.deepEqual(read(render), smooth);
+    for (const [key, val] of Object.entries(original)) assert.equal(read(settings)[key], val);
+    assert.equal(read(journal).herdr, undefined);
+  }
+  await preview('qbasic');
+  const manual = { ...smooth, antialiasingMode: 'grayscale', font: 'Personal Mono' };
+  writeFileSync(render, JSON.stringify(manual));
+  await preview('dracula');
+  assert.deepEqual(read(render), manual, 'preserve a manual change made during an OS preview');
 });
 
 test('themmey-cli applies themes, syncs Herdr/WT/agy/Claude, deduplicates picker backups, and reads Claude store read-only', async () => {
@@ -137,9 +300,9 @@ test('themmey-cli applies themes, syncs Herdr/WT/agy/Claude, deduplicates picker
     assert.equal(t2.ok, true);
     assert.equal(t2.slug, 'dracula');
 
-    // Non-Windows restore reverted Herdr's original font & render.json cleartype mode.
+    // A regular theme restores Herdr's original font and smooths glyph edges across the UI.
     assert.equal(JSON.parse(readFileSync(herdrSettings, 'utf8')).font, 'JetBrains Mono');
-    assert.equal(JSON.parse(readFileSync(herdrRender, 'utf8')).antialiasingMode, 'cleartype');
+    assert.deepEqual(JSON.parse(readFileSync(herdrRender, 'utf8')), { antialiasingMode: 'grayscale' });
 
     // A third try-on in the same session adds zero duplicate backups for any file.
     const backupsAfter2 = collectBackups(join(home, '.claude', 'backups')).length;
@@ -231,11 +394,24 @@ test('install.mjs stages standalone agy plugin and Herdr mod, validates strictly
     const st1 = statusAgyAndHerdr({ agyConfigDir: agyCfg, herdrHome });
     assert.equal(st1.agyInstalled, true);
     assert.equal(st1.herdrInstalled, true);
+    // Both pane header mods land under names Herdr does not ship, each with the shared color files and the generated themes.
+    for (const file of ['main.js', 'header-colors.js', 'os-chips.js', 'header-themes.js', 'palette.svg']) {
+      assert.equal(existsSync(join(herdrHome, 'mods', 'themmey-pane', file)), true, `themmey-pane/${file}`);
+    }
+    for (const file of ['mod.json', 'main.js', 'header-colors.js', 'os-chips.js', 'header-themes.js']) {
+      assert.equal(existsSync(join(herdrHome, 'mods', HERDR_COLORS_MOD, file)), true, `${HERDR_COLORS_MOD}/${file}`);
+    }
+    assert.equal(st1.herdrPaneInstalled, true);
+    assert.equal(st1.herdrPaneColorsInstalled, true);
+    assert.equal(readFileSync(join(herdrHome, 'mods', 'themmey-pane', 'header-themes.js'), 'utf8'), buildHeaderThemesModule());
 
     uninstallAgyAndHerdr({ agyConfigDir: agyCfg, herdrHome, skipHerdr: false });
     const st2 = statusAgyAndHerdr({ agyConfigDir: agyCfg, herdrHome });
     assert.equal(st2.agyInstalled, false);
     assert.equal(st2.herdrInstalled, false);
+    assert.equal(st2.herdrPaneInstalled, false);
+    assert.equal(st2.herdrPaneColorsInstalled, false);
+    assert.equal(existsSync(join(herdrHome, 'mods', HERDR_COLORS_MOD)), false);
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
@@ -248,6 +424,7 @@ test('install.mjs keeps the Herdr pane header: restores the mod, wires a duplica
     const herdrHome = join(dir, 'herdr-app');
     const layouts = join(herdrHome, 'layouts');
     const paneDir = join(herdrHome, 'mods', 'themmey-pane');
+    const colorsDir = join(herdrHome, 'mods', HERDR_COLORS_MOD);
     const repoMain = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'herdr-mod', 'pane-header', 'main.js'), 'utf8');
     mkdirSync(layouts, { recursive: true });
     mkdirSync(agyCfg, { recursive: true });
@@ -289,7 +466,12 @@ test('install.mjs keeps the Herdr pane header: restores the mod, wires a duplica
     assert.deepEqual(read('mine'), mine);
     assert.deepEqual(statusAgyAndHerdr(base).herdrPaneLayouts, []);
     assert.equal(statusAgyAndHerdr(base).herdrPaneInstalled, true);
+    assert.equal(statusAgyAndHerdr(base).herdrPaneColorsInstalled, true);
     assert.equal(statusAgyAndHerdr(base).herdrPaneBase, 'unknown');
+    assert.equal(readFileSync(join(colorsDir, 'main.js'), 'utf8'), readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'herdr-mod', 'pane-colors', 'main.js'), 'utf8'));
+    const colorsMod = JSON.parse(readFileSync(join(colorsDir, 'mod.json'), 'utf8'));
+    assert.equal(colorsMod.place, 'none');
+    assert.equal(colorsMod.palette.some((entry) => entry.action?.args?.name === HERDR_COLORS_MOD || JSON.stringify(entry).includes(HERDR_COLORS_MOD)), true);
 
     // Herdr's own layouts, layouts with another header, and bad names are refused with nothing written.
     assert.throws(() => wireHerdrPaneHeader(herdrHome, 'main'), /not a duplicated layout/);
@@ -318,12 +500,29 @@ test('install.mjs keeps the Herdr pane header: restores the mod, wires a duplica
     assert.equal(wireHerdrPaneHeader(herdrHome, 'mine').changed, false);
     assert.equal(readFileSync(join(layouts, 'mine.json'), 'utf8'), bytes);
 
+    // Pane colors live in Herdr's shared state, outside both mod folders: a reinstall, a lost mod or an uninstall leaves them.
+    const sharedPath = join(herdrHome, 'shared.json');
+    const picks = JSON.stringify({ 'themmey.pane-colors': { p1: 'theme-2' } });
+    writeFileSync(sharedPath, picks);
+
     // A lost or edited mod comes back at the next install, and the layout stays wired.
     rmSync(paneDir, { recursive: true, force: true });
+    rmSync(colorsDir, { recursive: true, force: true });
     assert.equal(statusAgyAndHerdr(base).herdrPaneInstalled, false);
+    assert.equal(statusAgyAndHerdr(base).herdrPaneColorsInstalled, false);
     installAgyAndHerdr({ ...base, action: 'install' });
     assert.equal(readFileSync(join(paneDir, 'main.js'), 'utf8'), repoMain);
+    assert.equal(statusAgyAndHerdr(base).herdrPaneColorsInstalled, true);
     assert.equal(readFileSync(join(layouts, 'mine.json'), 'utf8'), bytes);
+    // A half-restored mod (a shared file lost) counts as missing, and the next install fills it in.
+    rmSync(join(paneDir, 'header-colors.js'));
+    assert.equal(statusAgyAndHerdr(base).herdrPaneInstalled, false);
+    rmSync(join(colorsDir, 'os-chips.js'));
+    assert.equal(statusAgyAndHerdr(base).herdrPaneColorsInstalled, false);
+    installAgyAndHerdr({ ...base, action: 'install' });
+    assert.equal(statusAgyAndHerdr(base).herdrPaneInstalled, true);
+    assert.equal(statusAgyAndHerdr(base).herdrPaneColorsInstalled, true);
+    assert.equal(readFileSync(sharedPath, 'utf8'), picks);
 
     // Status compares Herdr's shipped header with the one Themmey's header was built from.
     mkdirSync(join(herdrHome, 'mods', 'sheet-pane'), { recursive: true });
@@ -337,6 +536,8 @@ test('install.mjs keeps the Herdr pane header: restores the mod, wires a duplica
     const removed = uninstallAgyAndHerdr(base);
     assert.deepEqual(removed.restoredLayouts, ['mine']);
     assert.equal(existsSync(paneDir), false);
+    assert.equal(existsSync(colorsDir), false);
+    assert.equal(readFileSync(sharedPath, 'utf8'), picks);
     assert.deepEqual(read('mine'), mine);
     assert.equal(readFileSync(join(layouts, 'own.json'), 'utf8'), ownBytes);
     assert.equal(readFileSync(join(layouts, 'broken.json'), 'utf8'), '{ not json');
@@ -348,15 +549,54 @@ test('install.mjs keeps the Herdr pane header: restores the mod, wires a duplica
     assert.equal(again.removedHerdr, true);
     assert.equal(existsSync(paneDir), false);
     assert.deepEqual(read('mine'), mine);
+    assert.equal(existsSync(colorsDir), false);
+    assert.equal(readFileSync(sharedPath, 'utf8'), picks);
     assert.deepEqual(uninstallAgyAndHerdr(base).restoredLayouts, []);
+
+    // A layout wired by an earlier Themmey (older option wording) gets the new wording at the next wire, and is still unwired.
+    const OLD_WORDING = "What each pane's header shows. Right-click the name to copy the path.";
+    installAgyAndHerdr({ ...base, action: 'install', paneHeaderLayout: 'mine' });
+    const oldLayout = read('mine');
+    oldLayout.options.pane_header.description = OLD_WORDING;
+    writeFileSync(join(layouts, 'mine.json'), JSON.stringify(oldLayout, null, 2) + '\n');
+    assert.equal(wireHerdrPaneHeader(herdrHome, 'mine').changed, true);
+    assert.deepEqual(read('mine').options.pane_header, HERDR_PANE_OPTION);
+    assert.match(HERDR_PANE_OPTION.description, /Click the name to copy the path, right-click it to rename/);
+    const again2 = read('mine');
+    again2.options.pane_header.description = OLD_WORDING;
+    writeFileSync(join(layouts, 'mine.json'), JSON.stringify(again2, null, 2) + '\n');
+    assert.deepEqual(uninstallAgyAndHerdr(base).restoredLayouts, ['mine']);
+    assert.deepEqual(read('mine'), mine);
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
 });
 
-test('herdr-mod/pane-header: modes, accent fill on the focused pane, line below, and right-click path copy', () => {
-  const mainUrl = new URL(`file:///${join(dirname(fileURLToPath(import.meta.url)), '..', 'herdr-mod', 'pane-header', 'main.js').replace(/\\/g, '/')}`).href;
-  const probeScript = `
+// Installs Themmey into a temporary agy config and Herdr home; the pane header mods are then read back from there.
+function installPaneFixture() {
+  const dir = mkdtempSync(join(tmpdir(), 'themmey-pane-colors-'));
+  const agyCfg = join(dir, 'gemini-config');
+  const herdrHome = join(dir, 'herdr-app');
+  mkdirSync(herdrHome, { recursive: true });
+  mkdirSync(agyCfg, { recursive: true });
+  const res = installAgyAndHerdr({ action: 'install', agyConfigDir: agyCfg, herdrHome, herdrExplicit: true, skipHerdr: false });
+  return {
+    dir,
+    pluginDir: res.pluginDir,
+    paneDir: join(herdrHome, 'mods', 'themmey-pane'),
+    colorsDir: join(herdrHome, 'mods', HERDR_COLORS_MOD),
+  };
+}
+const fileUrl = (path) => pathToFileURL(path).href;
+
+test('herdr-mod/pane-header: modes, accent fill, click to copy, right-click rename, and per-pane colors', async () => {
+  const fx = installPaneFixture();
+  try {
+    const runtime = join(fx.pluginDir, 'runtime', 'compiled');
+    const { toHerdrColors } = await import(fileUrl(join(runtime, 'theme.mjs')));
+    const { THEMES } = await import(fileUrl(join(runtime, 'themes.mjs')));
+    const liveColors = (slug) => toHerdrColors(THEMES.find((t) => t.slug === slug));
+    const probeScript = `
     import assert from 'node:assert/strict';
     import { registerHooks } from 'node:module';
 
@@ -376,14 +616,12 @@ test('herdr-mod/pane-header: modes, accent fill on the focused pane, line below,
       return proxy;
     };
     globalThis.__makeEl = makeEl;
-    globalThis.__state = {
-      options: {},
-      panes: [],
-      theme: { background: '#0c0c0c', foreground: '#cccccc', muted: '#999999', dim: '#767676', hover: '#1f1f1f', border: '#333333', accent: '#61d6d6', working: '#61d6d6', blocked: '#e74856', done: '#16c60c' },
-    };
-    const gpuiKit = "export class View {} export const div = () => globalThis.__makeEl('div'); export const svg = () => globalThis.__makeEl('svg'); export const image = () => globalThis.__makeEl('image');";
+    globalThis.window = { paint_path: (path, background) => { const el = makeEl('paint'); el.attrs.paint = background; return el; } };
+    const baseTheme = { background: '#0c0c0c', foreground: '#cccccc', muted: '#999999', dim: '#767676', hover: '#1f1f1f', border: '#333333', accent: '#61d6d6', working: '#61d6d6', blocked: '#e74856', done: '#16c60c', selection: '#123456', ansi1: '#e74856', ansi2: '#16c60c', ansi3: '#f9f1a5', ansi4: '#3b78ff', ansi5: '#b4009e', ansi6: '#61d6d6' };
+    globalThis.__state = { options: {}, panes: [], theme: baseTheme, shared: {}, overlays: [], runs: [] };
+    const gpuiKit = "export class View {} export const div = () => globalThis.__makeEl('div'); export const svg = () => globalThis.__makeEl('svg'); export const image = () => globalThis.__makeEl('image'); export class PathBuilder { static fill() { return new PathBuilder(); } move_to() { return this; } line_to() { return this; } close() { return this; } build() { return { path: true }; } } export const Background = { linear_gradient: (angle, from, to) => ({ angle, from, to }) };";
     const gpuiBase = "export const h_flex = () => globalThis.__makeEl('h_flex');";
-    const herdr = "export const panes = () => globalThis.__state.panes; export const props = () => ({ pane: 'p1' }); export const run = () => {}; export const theme = () => globalThis.__state.theme; export const home = () => 'C:/Users/me'; export const layoutOptions = () => globalThis.__state.options;";
+    const herdr = "export const panes = () => globalThis.__state.panes; export const props = () => ({ pane: 'p1' }); export const run = (name, args) => { globalThis.__state.runs.push([name, args]); }; export const theme = () => globalThis.__state.theme; export const home = () => 'C:/Users/me'; export const layoutOptions = () => globalThis.__state.options; export const shared = (key) => globalThis.__state.shared[key]; export const setShared = (key, value) => { globalThis.__state.shared[key] = value; }; export const openOverlay = (spec) => { globalThis.__state.overlays.push(spec); return 'ov1'; }; export const closeOverlay = () => {};";
     registerHooks({
       resolve(spec, ctx, next) {
         if (spec === 'gpui-kit') return { url: 'data:text/javascript,' + encodeURIComponent(gpuiKit), shortCircuit: true };
@@ -393,7 +631,9 @@ test('herdr-mod/pane-header: modes, accent fill on the focused pane, line below,
       },
     });
 
-    const { default: Pane } = await import(${JSON.stringify(mainUrl)});
+    const { default: Pane } = await import(${JSON.stringify(fileUrl(join(fx.paneDir, 'main.js')))});
+    const H = await import(${JSON.stringify(fileUrl(join(fx.paneDir, 'header-colors.js')))});
+    const { HEADER_THEMES } = await import(${JSON.stringify(fileUrl(join(fx.paneDir, 'header-themes.js')))});
     const texts = (el) => (typeof el === 'string' ? [el] : (el?.childrenList ?? []).flatMap(texts));
     const find = (el, id) => {
       if (!el || typeof el === 'string') return null;
@@ -401,6 +641,7 @@ test('herdr-mod/pane-header: modes, accent fill on the focused pane, line below,
       for (const c of el.childrenList) { const hit = find(c, id); if (hit) return hit; }
       return null;
     };
+    const hasPaint = (el) => !!el && typeof el !== 'string' && (el.tag === 'paint' || el.childrenList.some(hasPaint));
     const render = (mode, pane) => {
       globalThis.__state.options = mode ? { pane_header: mode } : {};
       globalThis.__state.panes = [{ pane: 'p1', tab: 't1', name: 'BUILD', cwd: 'C:/Users/me/code/app', branch: 'main', focused: true, ...pane }];
@@ -415,36 +656,51 @@ test('herdr-mod/pane-header: modes, accent fill on the focused pane, line below,
     assert.equal(plain.attrs.bg, '#0c0c0c');
     assert.equal(plain.attrs.border_b, 1);
     assert.equal(plain.attrs.border_color, '#333333');
-    assert.equal(find(plain, 'ph-name-p1').attrs.tooltip, 'Right-click to copy the path');
+    assert.equal(find(plain, 'ph-name-p1').attrs.tooltip, 'BUILD\\nClick to copy the path · right-click to rename');
     assert.equal(find(plain, 'ph-name-p1').attrs.hover, true);
+    assert.equal(find(plain, 'ph-name-p1').attrs.max_w, '65%');
+    assert.equal(find(render('path', { cwd: '', branch: '' }).root, 'ph-name-p1').attrs.max_w, undefined);
 
     // Name only: the path leaves the header and moves to the tooltip.
     const nameOnly = render('name').root;
     assert.deepEqual(texts(nameOnly), ['BUILD', '']);
-    assert.match(find(nameOnly, 'ph-name-p1').attrs.tooltip, /^~\\/code\\/app · main — right-click/);
+    assert.match(find(nameOnly, 'ph-name-p1').attrs.tooltip, /^BUILD\\n~\\/code\\/app · main — click to copy the path · right-click to rename$/);
     assert.equal(nameOnly.attrs.bg, '#0c0c0c');
+    const namePill = find(nameOnly, 'ph-name-p1');
+    assert.equal('flex_initial' in namePill.attrs, true);
+    assert.equal(namePill.attrs.min_w, 0);
+    assert.equal(namePill.attrs.max_w, undefined);
+    const nameText = namePill.childrenList.at(-1);
+    assert.equal('flex_initial' in nameText.attrs, true);
+    assert.equal(nameText.attrs.min_w, 0);
+    assert.equal('truncate' in nameText.attrs, true);
+    assert.equal(nameText.attrs.max_w, undefined);
 
     // Colored name: only the focused pane fills with the theme accent, with black ink on a light accent and no visible line.
     const filled = render('color').root;
     assert.equal(filled.attrs.bg, '#61d6d6');
     assert.equal(filled.attrs.border_color, '#61d6d6');
-    assert.equal(find(filled, 'ph-name-p1').childrenList.at(-1).attrs.text_color, '#000000');
+    const filledPill = find(filled, 'ph-name-p1');
+    assert.equal('flex_initial' in filledPill.attrs, true);
+    assert.equal(filledPill.attrs.min_w, 0);
+    assert.equal(filledPill.attrs.max_w, undefined);
+    assert.equal(filledPill.childrenList.at(-1).attrs.text_color, '#000000');
     const unfocused = render('color', { focused: false }).root;
     assert.equal(unfocused.attrs.bg, '#0c0c0c');
     assert.equal(unfocused.attrs.border_color, '#333333');
     assert.deepEqual(texts(unfocused), ['BUILD', '']);
 
     // A theme with no usable accent keeps the plain header.
-    globalThis.__state.theme = { ...globalThis.__state.theme, accent: undefined };
+    globalThis.__state.theme = { ...baseTheme, accent: undefined };
     assert.equal(render('color').root.attrs.bg, '#0c0c0c');
-    globalThis.__state.theme = { ...globalThis.__state.theme, accent: '#61d6d6' };
+    globalThis.__state.theme = baseTheme;
 
     // A program that paints its own header colour keeps it, with a line in that colour's hover shade.
     const program = render('path', { program_background: '#202020' }).root;
     assert.equal(program.attrs.bg, undefined);
     assert.notEqual(program.attrs.border_color, '#333333');
 
-    // Right-click on the name copies the path, says so, and the click does not reach the pane.
+    // Left-click on the name copies the path and says so; the click still reaches the header, which focuses the pane.
     const { view, root } = render('name');
     const calls = [];
     let later;
@@ -453,20 +709,234 @@ test('herdr-mod/pane-header: modes, accent fill on the focused pane, line below,
       write_to_clipboard: (text) => calls.push(text),
       notify: () => calls.push('notify'),
       spawn: (fn) => { later = fn; },
-      sleep: async () => {},
+      sleep: async (ms) => { calls.push('sleep ' + ms); },
     };
-    find(root, 'ph-name-p1').handlers.mouse_right({}, cx);
-    assert.deepEqual(calls, ['stop', 'C:/Users/me/code/app', 'notify']);
-    assert.deepEqual(texts(view.render()), ['BUILD', 'Path copied']);
+    find(root, 'ph-name-p1').handlers.on_click({}, cx);
+    assert.deepEqual(calls, ['C:/Users/me/code/app', 'notify']);
+    const copiedRoot = view.render();
+    assert.deepEqual(texts(copiedRoot), ['BUILD', 'Path copied', '']);
+    assert.equal('flex_none' in find(copiedRoot, 'ph-copied-p1').attrs, true);
     await later(cx);
+    assert.equal(calls.includes('sleep 1400'), true);
     assert.deepEqual(texts(view.render()), ['BUILD', '']);
+    assert.equal(typeof root.handlers.on_click, 'function');
 
-    // A pane with no folder has nothing to copy: no handler, no pointer.
+    // Right-click on the name renames the pane through Herdr, and the click does not reach the pane.
+    const rightCalls = [];
+    globalThis.__state.runs.length = 0;
+    find(root, 'ph-name-p1').handlers.mouse_right({}, { stop_propagation: () => rightCalls.push('stop'), write_to_clipboard: () => rightCalls.push('copy') });
+    assert.deepEqual(rightCalls, ['stop']);
+    assert.deepEqual(globalThis.__state.runs, [['pane.rename', { pane: 'p1' }]]);
+
+    // Hover buttons never squish when a long title fills the header; the palette button comes first and opens the popup.
+    view.hovered = true;
+    const hoveredRoot = view.render();
+    for (const id of ['ph-c-p1', 'ph-r-p1', 'ph-d-p1', 'ph-z-p1', 'ph-x-p1']) {
+      assert.equal('flex_none' in find(hoveredRoot, id).attrs, true, id + ' should have flex_none');
+    }
+    assert.equal(find(hoveredRoot, 'ph-c-p1').attrs.tooltip, 'Pane color');
+    const buttons = hoveredRoot.childrenList.map((c) => c?.attrs?.id).filter((id) => /^ph-[crdzx]-p1$/.test(id ?? ''));
+    assert.deepEqual(buttons, ['ph-c-p1', 'ph-r-p1', 'ph-d-p1', 'ph-z-p1', 'ph-x-p1']);
+    find(hoveredRoot, 'ph-c-p1').handlers.on_click({}, { stop_propagation: () => {} });
+    const size = H.popupSize(H.setFor(HEADER_THEMES, baseTheme));
+    assert.deepEqual(globalThis.__state.overlays, [{ mod: 'themmey-pane-colors', kind: 'popup', width: size.width, height: size.height, props: { pane: 'p1' } }]);
+
+    // A pane with no folder has nothing to copy: no click handler, no pointer, but the tooltip says how to rename.
     const bare = find(render('name', { cwd: '' }).root, 'ph-name-p1');
-    assert.equal(bare.handlers.mouse_right, undefined);
+    assert.equal(bare.attrs.tooltip, 'BUILD\\nRight-click to rename');
+    assert.equal(bare.handlers.on_click, undefined);
     assert.equal(bare.attrs.cursor_pointer, undefined);
+    assert.equal(typeof bare.handlers.mouse_right, 'function');
+
+    // A color picked for this pane only: stored as a slot, full strength while focused, the same hue muted when not.
+    const set = H.setFor(HEADER_THEMES, baseTheme);
+    const chip = set.rows[0].chips[1];
+    globalThis.__state.shared = { 'themmey.pane-colors': { p1: chip.slot, p2: 'muted-1' } };
+    const picked = render('path').root;
+    assert.equal(picked.attrs.bg, chip.look.from);
+    assert.equal(picked.attrs.border_color, chip.look.to);
+    assert.equal(find(picked, 'ph-name-p1').childrenList.at(-1).attrs.text_color, chip.look.text);
+    assert.equal(hasPaint(picked), false, 'a flat chip needs no gradient layer');
+    const pickedIdle = render('path', { focused: false }).root;
+    assert.equal(pickedIdle.attrs.bg, chip.idle.from);
+    assert.notEqual(pickedIdle.attrs.bg, chip.look.from);
+    assert.equal(find(pickedIdle, 'ph-name-p1').childrenList.at(-1).attrs.text_color, chip.idle.text);
+    assert.equal(H.contrast(chip.look.text, chip.look.from) >= 4.5 && H.contrast(chip.idle.text, chip.idle.from) >= 4.5, true);
+
+    // The Active chip: the theme's active bar while the pane is focused, the inactive bar otherwise.
+    globalThis.__state.shared = { 'themmey.pane-colors': { p1: 'active' } };
+    assert.equal(render('path').root.attrs.bg, set.active.look.from);
+    assert.equal(render('path', { focused: false }).root.attrs.bg, set.active.idle.from);
+
+    // The None chip and a missing entry leave the Settings > Look mode in charge.
+    globalThis.__state.shared = { 'themmey.pane-colors': { p1: 'none' } };
+    assert.equal(render('path').root.attrs.bg, '#0c0c0c');
+    globalThis.__state.shared = { 'themmey.pane-colors': 'not an object' };
+    assert.equal(render('color').root.attrs.bg, '#61d6d6');
+
+    // A stored value that is not a slot key is ignored; a slot this theme does not carry falls back to the flat accent.
+    globalThis.__state.shared = { 'themmey.pane-colors': { p1: 'theme-99' } };
+    assert.equal(render('path').root.attrs.bg, '#0c0c0c');
+    globalThis.__state.shared = { 'themmey.pane-colors': { p1: 'os-gone' } };
+    assert.equal(render('path').root.attrs.bg, set.accent.look.from);
+
+    // An OS theme paints its authentic gradient, with the name in bold white, and ink stays readable on the whole fill.
+    globalThis.__state.theme = { ...baseTheme, ...${JSON.stringify(liveColors('windows-98'))} };
+    const win98 = H.setFor(HEADER_THEMES, globalThis.__state.theme);
+    assert.equal(win98.os, true);
+    assert.deepEqual(win98.rows.map((r) => r.id), ['os', 'muted']);
+    globalThis.__state.shared = { 'themmey.pane-colors': { p1: 'active' } };
+    const aero = render('path', { status: 'blocked' });
+    assert.equal(aero.root.attrs.bg, '#000080');
+    assert.equal(aero.root.attrs.border_color, '#1084D0');
+    assert.equal(hasPaint(aero.root), true);
+    assert.equal('font_bold' in find(aero.root, 'ph-name-p1').childrenList.at(-1).attrs, true);
+    assert.equal(find(aero.root, 'ph-name-p1').childrenList.at(-1).attrs.text_color, '#FFFFFF');
+    const aeroIdle = render('path', { focused: false });
+    assert.equal(aeroIdle.root.attrs.bg, win98.active.idle.from);
+    assert.equal(hasPaint(aeroIdle.root) || win98.active.idle.from === win98.active.idle.to, true);
+    // Gradient ink: the path after the name reads on the start of the bar, the badge and buttons on its middle and end.
+    const { from, to } = win98.active.look;
+    const badge = aero.root.childrenList.find((c) => c?.childrenList?.includes('Needs you'));
+    assert.ok(badge, 'the Needs you badge is drawn');
+    for (const stop of [H.mixHex(from, to, 0.5), to]) assert.equal(H.contrast(badge.attrs.text_color, stop) >= 3, true, 'badge ink reads on ' + stop);
+    const pathText = aero.root.childrenList.find((c) => c?.childrenList?.includes('~/code/app · main'));
+    for (const stop of [from, H.mixHex(from, to, 0.3)]) assert.equal(H.contrast(pathText.attrs.text_color, stop) >= 4.5, true, 'path ink reads on ' + stop);
+    // Without the gradient painter the header still shows the left stop, flat.
+    delete globalThis.window.paint_path;
+    assert.equal(hasPaint(render('path').root), false);
+    assert.equal(render('path').root.attrs.bg, '#000080');
   `;
-  execFileSync(process.execPath, ['--input-type=module', '-e', probeScript], { encoding: 'utf8' });
+    execFileSync(process.execPath, ['--input-type=module', '-e', probeScript], { encoding: 'utf8' });
+  } finally {
+    rmSync(fx.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test('pane colors: every theme gets readable chips of its own polarity, OS themes carry their authentic schemes', async () => {
+  const fx = installPaneFixture();
+  try {
+    const H = await import(fileUrl(join(fx.paneDir, 'header-colors.js')));
+    const { HEADER_THEMES } = await import(fileUrl(join(fx.paneDir, 'header-themes.js')));
+    const { OS_CHIPS } = await import(fileUrl(join(fx.paneDir, 'os-chips.js')));
+    const catalog = readThemes();
+
+    assert.equal(HEADER_THEMES.length, catalog.length);
+    assert.deepEqual(HEADER_THEMES.map((t) => t.slug), catalog.map((t) => t.slug));
+    const osSlugs = catalog.filter((t) => t.os).map((t) => t.slug).sort();
+    assert.equal(osSlugs.length, 33);
+    assert.deepEqual(Object.keys(OS_CHIPS).sort(), osSlugs);
+    assert.deepEqual(HEADER_THEMES.filter((t) => t.os).map((t) => t.slug).sort(), osSlugs);
+
+    const worst = (text, fills) => Math.min(...fills.map((fill) => H.contrast(text, fill)));
+    let derivedChips = 0;
+    for (const theme of HEADER_THEMES) {
+      const set = H.chipSets(theme);
+      const where = theme.slug;
+      assert.deepEqual(set.rows.map((r) => r.id), theme.os ? ['os', 'muted'] : ['theme', 'muted'], where);
+      assert.deepEqual(set.rows.map((r) => r.label), theme.os ? ['OS colors', 'Muted'] : ['Theme colors', 'Muted'], where);
+      assert.equal(set.dark, Boolean(theme.dark), where);
+      const slots = new Set();
+      for (const row of set.rows) {
+        assert.equal(row.chips.length >= 2 && row.chips.length <= 6, true, `${where} ${row.id} has ${row.chips.length} chips`);
+        for (const chip of row.chips) {
+          assert.match(chip.slot, /^[a-z0-9-]+$/, where);
+          assert.equal(slots.has(chip.slot), false, `${where} repeats ${chip.slot}`);
+          slots.add(chip.slot);
+          for (const part of [chip.look, chip.idle]) for (const hex of [part.from, part.to, part.text]) assert.equal(H.isHex(hex), true, `${where} ${chip.slot} ${hex}`);
+          if (row.id === 'os') {
+            // The era's own bar: the text reads on the fill it starts on.
+            assert.equal(H.contrast(chip.look.text, chip.look.from) >= 4.5, true, `${where} ${chip.slot} focused text`);
+            continue;
+          }
+          derivedChips += 1;
+          assert.equal(worst(chip.look.text, [chip.look.from, chip.look.to]) >= 4.5, true, `${where} ${chip.slot} focused text`);
+          assert.equal(worst(chip.idle.text, [chip.idle.from, chip.idle.to]) >= 4.5, true, `${where} ${chip.slot} unfocused text`);
+          // Dark themes get dark chips only, light themes light chips only.
+          for (const fill of [chip.look.from, chip.idle.from]) {
+            const lightness = H.lch(fill)[0];
+            assert.equal(theme.dark ? lightness < 0.7 : lightness > 0.7, true, `${where} ${chip.slot} ${fill} is ${theme.dark ? 'light' : 'dark'} on a ${theme.dark ? 'dark' : 'light'} theme`);
+          }
+        }
+      }
+      // Active chip: the OS themes' own active and inactive bars, a flat accent for the rest.
+      if (theme.os) {
+        const [from, to, text] = OS_CHIPS[theme.slug].active;
+        assert.deepEqual(set.active.look, { from, to, text }, where);
+      } else {
+        assert.equal(set.active.look.from, set.active.look.to, where);
+        assert.equal(worst(set.active.look.text, [set.active.look.from]) >= 4.5, true, `${where} active text`);
+      }
+    }
+    assert.equal(derivedChips > 200 * 8, true);
+
+    // Authentic details: Windows 98's gradient, XP's Luna blue, Campbell's flat Mica bar.
+    const eraSet = (slug) => H.chipSets(HEADER_THEMES.find((t) => t.slug === slug));
+    assert.deepEqual([eraSet('windows-98').active.look.from, eraSet('windows-98').active.look.to], ['#000080', '#1084D0']);
+    assert.equal(eraSet('windows-xp').rows[0].chips.some((c) => c.slot === 'os-luna'), true);
+    assert.equal(eraSet('campbell').active.look.from, '#202020');
+    // The popup keeps its two rows in one fixed height.
+    assert.deepEqual(new Set(HEADER_THEMES.map((t) => H.popupSize(H.chipSets(t)).height)).size, 1);
+  } finally {
+    rmSync(fx.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test('pane colors: the pane header recognises the live Herdr theme, and a pick persists as a slot with stale panes pruned', async () => {
+  const fx = installPaneFixture();
+  try {
+    const H = await import(fileUrl(join(fx.paneDir, 'header-colors.js')));
+    const { HEADER_THEMES } = await import(fileUrl(join(fx.paneDir, 'header-themes.js')));
+    const runtime = join(fx.pluginDir, 'runtime', 'compiled');
+    const { toHerdrColors } = await import(fileUrl(join(runtime, 'theme.mjs')));
+    const { THEMES } = await import(fileUrl(join(runtime, 'themes.mjs')));
+
+    // Every theme finds its own entry from the colors Herdr is given, also where two themes share a background and selection.
+    for (const theme of THEMES) {
+      assert.equal(H.matchTheme(HEADER_THEMES, toHerdrColors(theme)).slug, theme.slug, theme.slug);
+    }
+    // A theme Themmey does not know still gets chips, built from the live colors.
+    const unknown = H.chipSets(H.matchTheme(HEADER_THEMES, { ...toHerdrColors(THEMES[0]), background: '#010203', selection: '#040506' }));
+    assert.equal(unknown.rows.length, 2);
+
+    // Picks are stored as slot keys, per pane id, and nothing else.
+    assert.equal(H.PANE_COLORS_KEY, 'themmey.pane-colors');
+    assert.deepEqual(H.readPicks(undefined), {});
+    assert.deepEqual(H.readPicks(['x']), {});
+    assert.deepEqual(H.readPicks({ p1: 'theme-2', p2: 7, p3: '#ff0000', p4: 'muted-1', p5: '', p6: 'theme-99' }), { p1: 'theme-2', p4: 'muted-1' });
+    let picks = H.updatePicks(undefined, 'p1', 'theme-2', ['p1', 'p2']);
+    assert.deepEqual(picks, { p1: 'theme-2' });
+    picks = H.updatePicks(picks, 'p2', 'active', ['p1', 'p2']);
+    assert.deepEqual(picks, { p1: 'theme-2', p2: 'active' });
+    // A pick replaces the pane's old one, never anyone else's; panes that are gone are dropped.
+    picks = H.updatePicks(picks, 'p1', 'muted-3', ['p1', 'p2', 'p9']);
+    assert.deepEqual(picks, { p1: 'muted-3', p2: 'active' });
+    picks = H.updatePicks(picks, 'p9', 'os-luna', ['p1', 'p9']);
+    assert.deepEqual(picks, { p1: 'muted-3', p9: 'os-luna' });
+    // None clears the pane's own color; an empty pane list prunes nothing (no pane data yet).
+    assert.deepEqual(H.updatePicks(picks, 'p1', 'none', ['p1', 'p9']), { p9: 'os-luna' });
+    assert.deepEqual(H.updatePicks({ p1: 'theme-1', gone: 'theme-2' }, 'p1', 'theme-4', []), { p1: 'theme-4', gone: 'theme-2' });
+    // A slot that is not a plain key is never stored.
+    assert.deepEqual(H.updatePicks({}, 'p1', '#ff0000', ['p1']), {});
+    assert.deepEqual(H.updatePicks({}, 'p1', 'Not A Key', ['p1']), {});
+
+    // Slots resolve per theme; a slot another theme had falls back inside the same row, else to the accent.
+    const dark = H.chipSets(HEADER_THEMES.find((t) => t.slug === 'dracula'));
+    assert.equal(H.resolveSlot(dark, undefined), null);
+    assert.equal(H.resolveSlot(dark, 'none'), null);
+    assert.equal(H.resolveSlot(dark, 'active'), dark.active);
+    assert.equal(H.resolveSlot(dark, 'theme-3'), dark.rows[0].chips[2]);
+    assert.equal(H.resolveSlot(dark, 'muted-2'), dark.rows[1].chips[1]);
+    assert.equal(H.resolveSlot(dark, 'theme-99'), dark.rows[0].chips[0]);
+    assert.equal(H.resolveSlot(dark, 'os-luna'), dark.accent);
+    const xp = H.chipSets(HEADER_THEMES.find((t) => t.slug === 'windows-xp'));
+    assert.equal(H.resolveSlot(xp, 'os-luna').slot, 'os-luna');
+    assert.equal(H.resolveSlot(xp, 'os-gone'), xp.rows[0].chips[0]);
+    assert.equal(H.paneLook(xp.active, true), xp.active.look);
+    assert.equal(H.paneLook(xp.active, false), xp.active.idle);
+  } finally {
+    rmSync(fx.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
 });
 
 test('Pass-1 regressions: collision suffix dedup, stale lock protection, fav CAS failure, malformed config.json refusal', async () => {
@@ -613,7 +1083,8 @@ test('Pass-1 regressions: collision suffix dedup, stale lock protection, fav CAS
       { conversationId: 'conv-fail-closed', lastUserInput: '/themmey list windows', transcriptPath: lateTranscript },
       { env: { USERPROFILE: home, HOME: home }, home, stepStateFile: badStateDir },
     );
-    assert.deepEqual(failClosed, {});
+    assert.equal(failClosed.terminationBehavior, 'terminate');
+    assert.match(failClosed.injectSteps[0].systemMessage.systemMessage, /could not finish/i);
 
     const missingBak = join(home, '.claude', 'backups', 'settings.json.2026-12-08T00-00-00Z');
     assert.equal(recordPickerBackup(home, 'sess-req', missingBak, '', { checkOnly: true, requireFileExists: true }), false);
@@ -653,12 +1124,15 @@ test('Pass-1 regressions: collision suffix dedup, stale lock protection, fav CAS
     assert.equal((await handlePreInvocation(lagB, { env: { USERPROFILE: home, HOME: home }, home, stepStateFile: lagState })).terminationBehavior, 'terminate');
 
     // 9. Live agy 1.5.25 ScrubInternalFields fix & Pass-5 regressions:
-    // Opening Herdr returns plain terminate without metadata; changing metadata/initialNumSteps/MODEL steps mid-turn stays suppressed.
+    // Opening Herdr must advance the trajectory without metadata, even on a bare picker command.
     const herdrOpenRes = await handlePreInvocation(
       { conversationId: 'conv-open', lastUserInput: '<USER_REQUEST>/themmey:themmey</USER_REQUEST>\n<ADDITIONAL_METADATA>t=1</ADDITIONAL_METADATA>', transcriptPath: lagTranscript, initialNumSteps: 7 },
       { env: { USERPROFILE: home, HOME: home }, home, stepStateFile: lagState, openHerdrPicker: () => true },
     );
-    assert.deepEqual(herdrOpenRes, { terminationBehavior: 'terminate' });
+    assert.deepEqual(herdrOpenRes, {
+      terminationBehavior: 'terminate',
+      injectSteps: [{ systemMessage: { systemMessage: 'Themmey picker opened in Herdr.' } }],
+    });
 
     const midTurnTranscript = join(dir, 'mid-turn.jsonl');
     const midState = join(dir, 'mid-steps.json');
@@ -1306,7 +1780,7 @@ test('Milestone 4: offline font bundle, CLI fonts/queue, agy-hook Herdr prompt/r
     )).injectSteps[0].systemMessage.systemMessage;
     assert.match(fontsErrMd, /not an OS theme/i);
 
-    // 5b. /themmey apple-ii when Herdr is running and closed -> enqueues + opens overlay + terminates silently.
+    // 5b. Queue a missing font, open the overlay and complete the agy turn with one step.
     const herdrCalls = [];
     const openOkRes = await handlePreInvocation(
       { conversationId: 'm4-1', lastUserInput: '/themmey apple-ii', initialNumSteps: 3 },
@@ -1323,7 +1797,8 @@ test('Milestone 4: offline font bundle, CLI fonts/queue, agy-hook Herdr prompt/r
         },
       },
     );
-    assert.deepEqual(openOkRes, { terminationBehavior: 'terminate' });
+    assert.equal(openOkRes.terminationBehavior, 'terminate');
+    assert.match(openOkRes.injectSteps[0].systemMessage.systemMessage, /Choose a font for Apple II in Herdr/);
     assert.equal(herdrCalls.filter((a) => a[0] === 'do' && a[1] === 'mod.open').length, 1);
     const headPrompt = peekPendingFontPrompt(hookHome);
     assert.equal(headPrompt.slug, 'apple-ii');
@@ -1350,7 +1825,8 @@ test('Milestone 4: offline font bundle, CLI fonts/queue, agy-hook Herdr prompt/r
         },
       },
     );
-    assert.deepEqual(raceRes, { terminationBehavior: 'terminate' });
+    assert.equal(raceRes.terminationBehavior, 'terminate');
+    assert.match(raceRes.injectSteps[0].systemMessage.systemMessage, /Choose a font for XTerm in Herdr/);
     assert.equal(raceCalls.filter((a) => a[0] === 'do' && a[1] === 'mod.open').length, 1);
 
     // 5d. mod.open fails -> removes ONLY its matching id (leaving earlier queued entries intact) and falls back to inline apply + hint!
@@ -1399,7 +1875,7 @@ test('Milestone 4: offline font bundle, CLI fonts/queue, agy-hook Herdr prompt/r
         },
       },
     );
-    assert.deepEqual(plainOpenRes, { terminationBehavior: 'terminate' });
+    assert.deepEqual(plainOpenRes, openOkRes);
     assert.equal(toggleCalls.filter((a) => a[0] === 'do' && a[1] === 'mod.open').length, 2);
     removePendingFontPrompt(hookHome, peekPendingFontPrompt(hookHome).id);
 
@@ -1486,6 +1962,7 @@ test('Milestone 4: offline font bundle, CLI fonts/queue, agy-hook Herdr prompt/r
           globalThis.__execCalls.push([cmd, args]);
           const sub = args[1];
           if (sub === 'state') {
+            if (globalThis.__stateReplies?.length) return globalThis.__stateReplies.shift()();
             return {
               code: 0,
               stdout: JSON.stringify({
@@ -1676,6 +2153,59 @@ test('Milestone 4: offline font bundle, CLI fonts/queue, agy-hook Herdr prompt/r
       await new Promise((r) => setTimeout(r, 30));
       assert.equal(closedOverlays.length, 1);
       assert.ok(execCalls.some((c) => c[1].includes('ack-prompt') && c[1].includes('qp-late')));
+
+      // The first CLI call can time out, return truncated output, or finish after Esc.
+      const jobs = [];
+      const cx = { ...makeCx(), spawn: (fn) => jobs.push(fn(cx)) };
+      const start = (...replies) => {
+        globalThis.__stateReplies = replies;
+        const picker = new ThemmeyPicker();
+        picker.init({}, cx);
+        return picker;
+      };
+      const ok = () => ({ code: 0, stdout: JSON.stringify({ active: 'nord', current: 'nord', windowsFont: true }) });
+      const recovered = start(() => { throw new Error('timeout'); }, ok);
+      recovered.input.set_value('dracula');
+      recovered.input.cbs.change({}, cx);
+      await jobs.shift();
+      assert.equal(recovered.baselineLoaded, true);
+      assert.equal(recovered.openedSlug, 'nord');
+      assert.equal(recovered.query, 'dracula');
+      assert.equal(recovered.filtered()[0].slug, 'dracula');
+
+      const failed = start(() => ({ code: 0, stdout: '{' }), () => ({ code: 0, stdout: '{}' }), ok);
+      await jobs.shift();
+      assert.equal(failed.baselineLoaded, false);
+      assert.match(collectText(failed.render()).join(' '), /Enter to retry/);
+      const retry = findById(failed.render(), 'thm-retry');
+      assert.ok(retry);
+      retry.handlers.on_click({}, cx);
+      failed.input.cbs.submit({}, cx);
+      assert.equal(jobs.length, 1);
+      await jobs.shift();
+      assert.equal(failed.openedSlug, 'nord');
+      assert.equal(failed.baselineLoaded, true);
+      assert.equal(failed.stateFailed, false);
+      assert.equal(failed.statusNote, '');
+      assert.equal(findById(failed.render(), 'thm-retry'), null);
+
+      const keyboard = start(() => ({ code: 1 }), () => ({ code: 1 }), ok);
+      await jobs.shift();
+      const failedView = keyboard.render();
+      assert.equal(findById(failedView, 'thm-font-toggle').handlers.on_click, undefined);
+      failedView.handlers.on_key_down({ key: 'return', modifiers: {} }, cx);
+      keyboard.input.cbs.submit({}, cx); // Input submission must not duplicate a bubbling Return.
+      assert.equal(jobs.length, 1);
+      await jobs.shift();
+      assert.equal(keyboard.baselineLoaded, true);
+      assert.equal(typeof findById(keyboard.render(), 'thm-font-toggle').handlers.on_click, 'function');
+
+      const closed = start(() => ({ code: 1, stdout: '' }), ok);
+      closed.cancelOrUndo(cx);
+      await jobs.shift();
+      assert.equal(closed.baselineLoaded, false);
+      assert.equal(globalThis.__stateReplies.length, 1, 'no retry after closing');
+      assert.equal(jobs.length, 0);
     `;
     execFileSync(process.execPath, ['--input-type=module', '-e', m4ProbeScript], { encoding: 'utf8' });
   } finally {

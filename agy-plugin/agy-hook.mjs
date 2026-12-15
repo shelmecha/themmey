@@ -36,6 +36,9 @@ export function unwrapAgyUserPrompt(raw) {
 export function extractThemmeyCommand(rawPrompt, opts = {}) {
   const trimmed = unwrapAgyUserPrompt(rawPrompt).trim();
   if (!trimmed) return null;
+  // Interactive plan mode prefixes subsequent inputs with /plan. Only unwrap the
+  // read-only picker command, never a theme change or font installation.
+  if (/^\/plan[ \t]+\/(?:themmey:)?themmey(?:[ \t]+(?:open|picker))?$/i.test(trimmed)) return '';
   const direct = /^\/(?:themmey:)?themmey(?:[ \t]+([^\r\n]*))?$/i.exec(trimmed);
   if (direct) return (direct[1] ?? '').trim();
   // Only honor skill-expansion marker when Antigravity explicitly marks a skill invocation.
@@ -111,7 +114,7 @@ function alreadyHandledUserStep(cid, transcriptPath, stateFile, data, rawPrompt)
 
   try {
     return withFileLock(`${stateFile}.lock`, (isHeld) => {
-      if (!isHeld()) return true;
+      if (!isHeld()) throw new Error('Themmey step lock lost');
       const seen = readJsonObj(stateFile);
       const prev = Object.hasOwn(seen, cid) ? seen[cid] : undefined;
       const prevStepNum = typeof prev?.stepNum === 'number' ? prev.stepNum : null;
@@ -132,13 +135,14 @@ function alreadyHandledUserStep(cid, transcriptPath, stateFile, data, rawPrompt)
       const nextRecent = token ? [...prevRecent, token].slice(-24) : prevRecent;
       if (prev && typeof prev === 'object' && !Array.isArray(prev)) {
         const samePrompt = prev.promptKey === promptKey;
-        const isMidTurnLoop = hasPostUserSteps && data?.invocationNum !== 1;
+        // agy currently numbers the first invocation 0. Older clients also sent 1.
+        const isMidTurnLoop = hasPostUserSteps && data.invocationNum !== 0 && data.invocationNum !== 1;
         const initAdvanced = Boolean(!isMidTurnLoop && initKey && prev.initKey && initKey !== prev.initKey);
         const stepAdvanced = Boolean(stepKey && prev.stepKey && stepKey !== prev.stepKey);
         if (samePrompt && !initAdvanced && (!stepAdvanced || prev.awaitingCatchup || isMidTurnLoop)) {
           const absorbedCatchup = Boolean(prev.awaitingCatchup && stepKey && stepKey !== prev.stepKey);
           if (absorbedCatchup || (stepKey && !prev.stepKey) || (initKey && !prev.initKey) || (token && !prevRecent.includes(token))) {
-            if (!isHeld()) return true;
+            if (!isHeld()) throw new Error('Themmey step lock lost');
             saveSeen(seen, {
               stepKey: stepKey || prev.stepKey || null,
               stepNum: lastUserStep >= 0 ? lastUserStep : prevStepNum,
@@ -152,7 +156,7 @@ function alreadyHandledUserStep(cid, transcriptPath, stateFile, data, rawPrompt)
           return true;
         }
       }
-      if (!isHeld()) return true;
+      if (!isHeld()) throw new Error('Themmey step lock lost');
       const prevStep = prev && typeof prev === 'object' && !Array.isArray(prev) ? prev.stepKey : null;
       const awaitingCatchup = !stepKey || (prevStep !== null && stepKey === prevStep);
       const nextStepNum = lastUserStep >= 0 ? lastUserStep : prevStepNum;
@@ -168,12 +172,14 @@ function alreadyHandledUserStep(cid, transcriptPath, stateFile, data, rawPrompt)
       return false;
     });
   } catch {
-    return true;
+    // A broken step cache is not a replay. Do not pass a local command on to the model.
+    throw new Error('Themmey step cache unavailable');
   }
 }
 
 function terminateWithMarkdown(md) {
-  if (!md) return { terminationBehavior: 'terminate' };
+  // A bare terminate leaves only the user step. agy can discard that IDLE update as
+  // predating the prompt, so every handled command needs a completion step.
   return {
     injectSteps: [
       {
@@ -228,11 +234,16 @@ function hasThemmeyOverlay(statusJson) {
   return overlays.some((o) => o === 'themmey' || o?.name === 'themmey' || o?.id === 'themmey');
 }
 
-function tryOpenHerdrPicker(env, home) {
+function tryOpenHerdrPicker(env, home, opts = {}) {
   const herdrHome = env.HERDR_APP_HOME || join(home, '.config', 'herdr-app');
   if (!existsSync(join(herdrHome, 'mods', 'themmey', 'main.js'))) return false;
-  const res = defaultHerdrExec(env, ['do', 'mod.open', '{"name":"themmey"}']);
-  return res.status === 0;
+  const execHerdr = opts.herdrExec || ((args) => defaultHerdrExec(env, args));
+  // mod.open toggles an existing picker closed. A repeated slash command should leave it open.
+  const status = execHerdr(['status']);
+  const current = status?.status === 0 ? parseJsonSafe(status.stdout) : null;
+  if (!Array.isArray(current?.overlays)) return false;
+  if (hasThemmeyOverlay(current)) return true;
+  return execHerdr(['do', 'mod.open', '{"name":"themmey"}'])?.status === 0;
 }
 
 export async function tryOpenHerdrFontPrompt(env, home, target, stateBeforeEnqueue, opts = {}) {
@@ -375,6 +386,14 @@ export async function handlePreInvocation(data, opts = {}) {
   const rawArg = extractThemmeyCommand(prompt, { trustedSkill });
   if (rawArg === null) return {};
 
+  try {
+    return await handleThemmeyCommand(data, opts, prompt, rawArg);
+  } catch {
+    return terminateWithMarkdown('Themmey could not finish this command. Try /themmey again.');
+  }
+}
+
+async function handleThemmeyCommand(data, opts, prompt, rawArg) {
   const home = opts.home || homedir();
   const env = opts.env ? { ...opts.env } : { ...process.env };
   const cid = String(data.conversationId ?? data.session_id ?? '').trim();
@@ -387,14 +406,15 @@ export async function handlePreInvocation(data, opts = {}) {
   const first = (cleanTokens[0] || '').toLowerCase();
 
   // Bare `/themmey` or `/themmey open|picker` launches Herdr's native GPU overlay when available.
-  if ((!cleanTokens.length || first === 'open' || first === 'picker') && !noOpen) {
-    const opened = (opts.openHerdrPicker ?? tryOpenHerdrPicker)(env, home);
+  const wantsPicker = !cleanTokens.length || first === 'open' || first === 'picker';
+  if (wantsPicker && !noOpen) {
+    const opened = (opts.openHerdrPicker ?? tryOpenHerdrPicker)(env, home, opts);
     if (opened) {
-      return { terminationBehavior: 'terminate' };
+      return terminateWithMarkdown('Themmey picker opened in Herdr.');
     }
   }
 
-  if (!cleanTokens.length || first === 'status' || first === 'help' || first === '?') {
+  if (wantsPicker || first === 'status' || first === 'help' || first === '?') {
     const st = await runThemmeyCli(['state'], { env, storePath: opts.storePath, root: opts.root });
     return terminateWithMarkdown(formatStatusMarkdown(st));
   }
@@ -428,7 +448,7 @@ export async function handlePreInvocation(data, opts = {}) {
         if (!noOpen) {
           const opened = await (opts.openHerdrFontPrompt ?? tryOpenHerdrFontPrompt)(env, home, targetInfo, st, opts);
           if (opened) {
-            return { terminationBehavior: 'terminate' };
+            return terminateWithMarkdown(`Choose a font for ${target.label} in Herdr.`);
           }
         }
         const res = await runThemmeyCli([...cleanTokens, '--skip-font-prompt'], { env, storePath: opts.storePath, root: opts.root });
@@ -456,24 +476,30 @@ export async function handlePreInvocation(data, opts = {}) {
 
 async function main() {
   let raw = '';
-  for await (const chunk of process.stdin) {
-    raw += chunk;
-    if (raw.length > 1048576) {
-      process.stdout.write('{}\n');
-      return;
-    }
-  }
-  let data = {};
+  process.stdin.setEncoding('utf8');
+  // One JSON object per invocation. Do not wait for EOF after a complete
+  // request, and bound the wait if the host leaves a partial request open.
+  const deadline = setTimeout(() => process.stdin.destroy(), 3000).unref();
   try {
-    data = JSON.parse(raw || '{}');
-  } catch {
-    process.stdout.write('{}\n');
-    return;
+    for await (const chunk of process.stdin) {
+      raw += chunk;
+      if (raw.length > 1048576) return {};
+      if (raw.trimEnd().endsWith('}')) {
+        const frame = parseJsonSafe(raw);
+        if (frame) return handlePreInvocation(frame);
+      }
+    }
+    return handlePreInvocation(parseJsonSafe(raw));
+  } finally {
+    clearTimeout(deadline);
   }
-  const out = await handlePreInvocation(data);
-  process.stdout.write(JSON.stringify(out) + '\n');
 }
 
 if (/agy-hook\.mjs$/i.test(process.argv[1] || '')) {
-  main().catch(() => { process.stdout.write('{}\n'); }).finally(() => process.exit(0));
+  // Wait for the pipe to flush, then release agy even if a background task still owns a handle.
+  main().catch(() => ({})).then((out) => {
+    process.stdout.once('error', () => process.exit(0));
+    setTimeout(() => process.exit(0), 1500).unref();
+    process.stdout.write(JSON.stringify(out) + '\n', () => process.exit(0));
+  });
 }

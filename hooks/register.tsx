@@ -5,6 +5,7 @@ import type { Theme } from '../types'
 import {
   ALACRITTY_THEME_FILE,
   GHOSTTY_THEME,
+  DEFAULT_HERDR_RENDER,
   HERDR_THEME,
   KITTY_THEME_FILE,
   LIVE_PREFERENCE,
@@ -41,6 +42,7 @@ import {
   updateAlacrittyConfig,
   updateClaudeSettings,
   updateHerdrFonts,
+  herdrRenderTarget,
   updateHerdrRender,
   updateHerdrSettings,
   updateHerdrTuiConfig,
@@ -1696,7 +1698,7 @@ async function acquireRetroLock($: EngineInterface): Promise<RetroLockHandle> {
 }
 
 /** Serializes read-modify-write access to `retro-state.json` across parallel app syncs, overlapping applies, and concurrent sessions. */
-async function withRetroState<T>(
+export async function withRetroState<T>(
   $: EngineInterface,
   retroPath: string,
   fn: (ctx: {
@@ -1810,7 +1812,7 @@ async function withRetroState<T>(
       if (!aborted) opts?.onRelease?.({ rawState: currentRaw, postReleaseVersion })
       resolveOut(result)
     }
-  })
+  }).catch(rejectOut) // An error during release must not block the next queued apply.
   return out
 }
 
@@ -2453,10 +2455,8 @@ async function applyOutside(
                     : { text: baseNext, state: {} }
                 const nextState: HerdrRetroState = { ...res.state }
                 if (manageRender) {
-                  const renderWant = useRetro && wantRetroFont
-                    ? { antialiasingMode: wantRetroFont.antialiasingMode, font: wantRetroFont.face }
-                    : undefined
-                  const renderRes = useRetro || prev?.antialiasingMode || prev?.renderFont
+                  const renderWant = herdrRenderTarget(theme, useRetro ? wantRetroFont : undefined, shimInstalled)
+                  const renderRes = renderWant || prev?.antialiasingMode || prev?.renderFont
                     ? updateHerdrRender(oldRender, renderWant, prev, Boolean(res.state.font?.userOwned))
                     : { text: oldRender }
                   if (renderRes.antialiasingMode) nextState.antialiasingMode = renderRes.antialiasingMode
@@ -2482,7 +2482,7 @@ async function applyOutside(
                   await fencedWrite(renderPath, nextRenderText, {
                     hadBaseline: true,
                     baselineText: oldRender,
-                    absentText: '{\n  "antialiasingMode": "cleartype"\n}\n',
+                    absentText: DEFAULT_HERDR_RENDER,
                   })
                   wroteRender = true
                 }
@@ -2491,10 +2491,10 @@ async function applyOutside(
                 } catch (error) {
                   if (wroteRender) {
                     try {
-                      await fencedWrite(renderPath, oldRender ?? '{\n  "antialiasingMode": "cleartype"\n}\n', {
+                      await fencedWrite(renderPath, oldRender ?? DEFAULT_HERDR_RENDER, {
                         hadBaseline: true,
                         baselineText: nextRenderText,
-                        absentText: '{\n  "antialiasingMode": "cleartype"\n}\n',
+                        absentText: DEFAULT_HERDR_RENDER,
                       })
                     } catch {
                       const kept: HerdrRetroState = { ...(prevState ?? {}) }

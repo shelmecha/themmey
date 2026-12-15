@@ -1450,7 +1450,7 @@ test('deferred picker keep of a light theme auto-switches terminals once /theme 
   await ui.unmount()
 })
 
-test('Windows section opens on WINDOWS, defaults retro fonts ON, and toggles cleanly via t or --no-font', async ($, on) => {
+function windowsFontWorld(on: On) {
   const { files, sealed } = world(on)
   const clock = mock.clock(on)
   files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
@@ -1460,6 +1460,11 @@ test('Windows section opens on WINDOWS, defaults retro fonts ON, and toggles cle
     schemes: [{ name: scheme(fallback) }],
     profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback), cursorShape: 'bar', font: { face: 'JetBrains Mono', size: 9 } }] },
   }))
+  return { files, sealed, clock }
+}
+
+test('Windows section opens on WINDOWS, defaults retro fonts ON, and toggles cleanly via t or --no-font', async ($, on) => {
+  const { files, sealed, clock } = windowsFontWorld(on)
   await $.session.start(START)
 
   // Apply Command Prompt with default-ON retro fonts: WT gets vintage window chrome, cursor, and Lucida Console.
@@ -1515,14 +1520,18 @@ test('Windows section opens on WINDOWS, defaults retro fonts ON, and toggles cle
   sealed.delete(norm(WT))
   await $.command.run({ ...RUN, args: fallback.slug })
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('JetBrains Mono')
+})
 
+test('Windows retro font changes recover from a blocked journal or terminal write', async ($, on) => {
+  const { files, sealed } = windowsFontWorld(on)
+  await $.session.start(START)
   // Sealed retro-state.json: applies theme colors without clobbering WT font, and unsealing allows retro font + clean restore.
   const retroStateFile = `${HOME}/.claude/themmey/retro-state.json`
   sealed.add(norm(retroStateFile))
   const degraded = await $.command.run({ ...RUN, args: 'command-prompt --font' })
   expect(degraded.exitCode).toBeUndefined()
   expect(degraded.text).toContain('Theme: Command Prompt')
-  wt = JSON.parse(files.get(WT)!)
+  let wt = JSON.parse(files.get(WT)!)
   expect(wt.profiles.list[0].colorScheme).toBe('Themmey Command Prompt')
   expect(wt.profiles.list[0].font.face).toBe('JetBrains Mono')
   sealed.delete(norm(retroStateFile))
@@ -1556,7 +1565,9 @@ test('Windows section opens on WINDOWS, defaults retro fonts ON, and toggles cle
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
   await $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('JetBrains Mono')
+})
 
+test('Windows picker handles Esc during a font write, concurrent toggles and a failed font restore', async () => {
   // Toggling t (apply), then t + Esc WHILE the WT write is still in flight, still restores the original WT font.
   const keys = keyWorld()
   keys.store.set('windowsFont', { value: false, version: 1 })
@@ -1622,7 +1633,12 @@ test('Windows section opens on WINDOWS, defaults retro fonts ON, and toggles cle
   expect(keys.store.get('windowsFont')?.value).toBe(false)
   expect(keys.state.get('appliedFont')).toBe(false)
   expect(JSON.parse(keys.written.get(WT)!).profiles.list[0].font.face).toBe('JetBrains Mono')
+})
 
+test('Restoring Windows fonts retries partial WT and IDE failures without losing the baseline', async ($, on) => {
+  const { files, sealed } = windowsFontWorld(on)
+  const retroStateFile = `${HOME}/.claude/themmey/retro-state.json`
+  await $.session.start(START)
   // Failed WT font-off write keeps appliedFont=true so after unsealing, a retry/switch restores JetBrains Mono instead of sticking.
   await $.command.run({ ...RUN, args: 'command-prompt --font' })
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
@@ -2026,9 +2042,9 @@ test('Herdr dwrite.dll shim syncs render.json and crisp font metrics across Wind
   expect(JSON.parse(files.get(retroStateFile)!).herdr[herdrSettings].antialiasingMode.applied).toBe('aliased')
   sealed.delete(norm(herdrSettings))
 
-  // Leaving OS themes restores render.json, settings.json, and WT slots.
+  // Leaving OS themes releases the font filter and metrics. Only smooth Herdr rendering stays managed.
   await $.command.run({ ...RUN, args: fallback.slug })
-  expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'cleartype' })
+  expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'grayscale' })
   expect(JSON.parse(files.get(herdrSettings)!)).toMatchObject({
     font: 'BitstromWera Nerd Font',
     ui_font: 'Lucida Console',
@@ -2043,10 +2059,12 @@ test('Herdr dwrite.dll shim syncs render.json and crisp font metrics across Wind
   expect(restoredWt.font).toEqual({ face: 'JetBrains Mono', size: 10, weight: 'medium', cellHeight: '1.6' })
   expect(restoredWt.intenseTextStyle).toBeUndefined()
   expect(restoredWt.antialiasingMode).toBeUndefined()
-  expect(JSON.parse(files.get(retroStateFile)!)).toEqual({})
+  const smoothState = { herdr: { [herdrSettings]: { antialiasingMode: { hadKey: false, applied: 'grayscale' } } } }
+  expect(JSON.parse(files.get(retroStateFile)!)).toEqual(smoothState)
 
-  // Crash-recovery with absent render.json (!hadKey): if retro-state.json fails on final post-restore save after --no-font wrote cleartype, next qbasic --font recovers aliased cleanly.
+  // Start again without a render file. A failed final save must still allow the next OS theme.
   files.delete(norm(herdrRender))
+  files.delete(norm(retroStateFile))
   await $.command.run({ ...RUN, args: 'qbasic --font' })
   expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'aliased', font: 'Lucida Console' })
   let failSecondJournalSave = 0
@@ -2060,20 +2078,22 @@ test('Herdr dwrite.dll shim syncs render.json and crisp font metrics across Wind
     }
   }
   await $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
-  expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'cleartype' })
+  expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'grayscale' })
   expect(JSON.parse(files.get(retroStateFile)!).herdr[herdrSettings].antialiasingMode).toEqual({
     hadKey: false,
-    applied: 'aliased',
-    restoring: true,
+    applied: 'grayscale',
+    previousApplied: 'aliased',
   })
   await $.command.run({ ...RUN, args: 'qbasic --font' })
   expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'aliased', font: 'Lucida Console' })
   await $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
-  expect(JSON.parse(files.get(retroStateFile)!)).toEqual({})
+  expect(JSON.parse(files.get(retroStateFile)!)).toEqual(smoothState)
 
   // Without dwrite.dll or an existing render.json, no render.json is created
   installedFiles.delete(norm(shimDll))
   files.delete(norm(herdrRender))
+  await $.command.run({ ...RUN, args: fallback.slug })
+  expect(files.has(herdrRender)).toBe(false)
   await $.command.run({ ...RUN, args: 'qbasic --font' })
   expect(files.has(herdrRender)).toBe(false)
 })
@@ -2189,14 +2209,16 @@ test('mixed post-write and pre-write interruptions across WT and Herdr render.js
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
   expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'aliased', font: 'Lucida Console' })
 
-  // 3) Retry PowerShell applies Consolas/cleartype cleanly without marking Lucida Console userOwned, then --no-font restores all originals.
+  // 3) Retry PowerShell cleanly, then release all font overrides for a regular palette.
   await $.command.run({ ...RUN, args: 'powershell --font' })
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font.face).toBe('Consolas')
   expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'cleartype', font: 'Consolas' })
   await $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font).toEqual({ face: 'JetBrains Mono', size: 10 })
-  expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'cleartype' })
-  expect(JSON.parse(files.get(retroStateFile)!)).toEqual({})
+  expect(JSON.parse(files.get(herdrRender)!)).toEqual({ antialiasingMode: 'grayscale' })
+  expect(JSON.parse(files.get(retroStateFile)!)).toEqual({
+    herdr: { [herdrSettings]: { antialiasingMode: { hadKey: false, applied: 'grayscale' } } },
+  })
 })
 
 test('retroLock serializes concurrent session applies and recovers after crashed lock expiry', async ($, on) => {
@@ -2306,7 +2328,8 @@ test('retroLock serializes concurrent session applies and recovers after crashed
   expect(storeMap.get('retroLock')?.value).toBeNull()
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font).toEqual({ face: 'JetBrains Mono', size: 10 })
   expect(JSON.parse(files.get(herdrSettings)!).font).toBe('BitstromWera Nerd Font')
-  expect(JSON.parse(files.get(retroStateFile)!)).toEqual({})
+  const smoothState = { herdr: { [herdrSettings]: { antialiasingMode: { hadKey: false, applied: 'grayscale' } } } }
+  expect(JSON.parse(files.get(retroStateFile)!)).toEqual(smoothState)
 
   // 4) Lease-loss fencing: if another holder steals the lock mid-apply, the stale session aborts before writing Herdr or overwriting retro-state.
   const herdrBeforeFencing = files.get(herdrSettings)!
@@ -2324,7 +2347,7 @@ test('retroLock serializes concurrent session applies and recovers after crashed
   await $.command.run({ ...RUN, args: `${fallback.slug} --no-font` })
   expect(JSON.parse(files.get(WT)!).profiles.list[0].font).toEqual({ face: 'JetBrains Mono', size: 10 })
   expect(JSON.parse(files.get(herdrSettings)!).font).toBe('BitstromWera Nerd Font')
-  expect(JSON.parse(files.get(retroStateFile)!)).toEqual({})
+  expect(JSON.parse(files.get(retroStateFile)!)).toEqual(smoothState)
 
   // 5) Initial store.get failures fail closed instead of dropping locking and bypassing another session's lease.
   storeMap.set('retroLock', { value: { owner: 'active-foreign', at: Date.now() }, version: (storeMap.get('retroLock')?.version ?? 0) + 1 })

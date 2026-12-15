@@ -45,9 +45,12 @@ export default class ThemmeyPicker extends View {
     this.fontStatuses = {};
     this.fontPromptDontAsk = false;
     this.confirmPrompt = null;
-    this.currentSlug = "sakura-fog";
+    this.currentSlug = "";
     this.baselineLoaded = false;
-    this.openedSlug = "sakura-fog";
+    this.stateLoading = false;
+    this.stateFailed = false;
+    this.closed = false;
+    this.openedSlug = "";
     this.openedFont = true;
     this.dirtyTryOn = false;
     this.sessionId = `herdr-${Date.now()}`;
@@ -78,63 +81,90 @@ export default class ThemmeyPicker extends View {
 
     this.input.focus();
     cx.timer.after(120, () => {
-      if (!this.confirmPrompt && !this.closingAction) this.input.focus();
+      if (!this.closed && !this.confirmPrompt && !this.closingAction) this.input.focus();
     });
 
-    cx.spawn(async (cx) => {
-      try {
-        const res = await exec("node", [CLI_PATH, "state", "--json"], { timeout: 5000 });
-        if (res.code === 0 && res.stdout) {
-          const st = JSON.parse(res.stdout);
-          this.currentSlug = st.current || "sakura-fog";
-          this.openedSlug = typeof st.active === "string" ? st.active : (st.current || "");
-          this.windowsFont = st.windowsFont !== false;
-          this.openedFont = this.windowsFont;
-          this.fontStatuses = st.fontStatuses && typeof st.fontStatuses === "object" ? st.fontStatuses : {};
-          this.fontPromptDontAsk = Boolean(st.fontPromptDontAsk);
-          this.baselineLoaded = true;
-          this.favorites = Array.isArray(st.favorites) ? st.favorites : [];
-          this.selectThemeBySlug(this.currentSlug);
+    this.loadState(cx);
+  }
 
-          if (st.pendingFontPrompt && typeof st.pendingFontPrompt.slug === "string") {
-            const p = st.pendingFontPrompt;
-            this.selectThemeBySlug(p.slug);
-            const pSt = this.fontStatuses[p.slug];
-            const eligible = !this.fontPromptDontAsk && (!pSt || pSt.status === "missing");
-            if (eligible) {
-              this.windowsFont = true;
-              const targetTheme = CATALOG.find((t) => t.slug === p.slug) || { slug: p.slug, label: p.label || p.slug, os: "windows", dark: true, colors: CATALOG[0].colors };
-              this.confirmPrompt = {
-                theme: targetTheme,
-                targetFont: pSt?.targetFont || p.targetFont || "",
-                targetFontId: pSt?.targetFontId || p.targetFontId || "",
-                fallbackFont: pSt?.fallbackFont || p.fallbackFont || "Consolas",
-                choice: 0,
-                busy: false,
-                promptId: p.id,
-              };
-              this.handle.focus();
-            } else {
-              this.closingAction = true;
-              this.finalCloseAfterDrain = true;
-              this.finalJob = {
-                run: async () => {
-                  await this.applyThemeAndNotify(p.slug, true, p.label || p.slug);
-                  await this.drainPendingPromptsAndFinish(p.id, cx);
-                },
-              };
-              this.runQueue(cx);
-            }
-          }
-          cx.notify();
-        } else {
-          this.statusNote = `Could not load state (exit ${res.code})`;
-          cx.notify();
-        }
-      } catch (err) {
-        this.statusNote = `Could not load state: ${String(err)}`;
-        cx.notify();
+  closeNow() {
+    this.closed = true;
+    closeOverlay(props().overlay);
+  }
+
+  // Initial state load: one automatic retry; an invalid state never becomes the baseline.
+  loadState(cx) {
+    if (this.stateLoading || this.closed || this.baselineLoaded) return;
+    this.stateLoading = true;
+    this.stateFailed = false;
+    this.statusNote = "Reading settings…";
+    cx.notify();
+    cx.spawn(async (cx) => {
+      let st = null;
+      for (let attempt = 0; attempt < 2 && !st && !this.closed; attempt++) {
+        try {
+          const res = await exec("node", [CLI_PATH, "state", "--json"], { timeout: 4000 });
+          if (res.code !== 0 || !res.stdout) continue;
+          const parsed = JSON.parse(res.stdout);
+          if (!parsed || parsed.ok === false || !CATALOG.some((t) => t.slug === parsed.current)
+            || (parsed.active !== "" && !CATALOG.some((t) => t.slug === parsed.active))) continue;
+          st = parsed;
+        } catch {}
       }
+      this.stateLoading = false;
+      if (this.closed) return;
+      if (!st) {
+        this.stateFailed = true;
+        this.statusNote = "Could not read settings";
+        cx.notify();
+        return;
+      }
+      this.stateFailed = false;
+      this.statusNote = "";
+      // Keep search/navigation the user started while state was loading.
+      const untouched = this.trySeq === 0;
+      this.currentSlug = st.current;
+      this.openedSlug = st.active;
+      this.windowsFont = st.windowsFont !== false;
+      this.openedFont = this.windowsFont;
+      this.fontStatuses = st.fontStatuses && typeof st.fontStatuses === "object" ? st.fontStatuses : {};
+      this.fontPromptDontAsk = Boolean(st.fontPromptDontAsk);
+      this.baselineLoaded = true;
+      this.favorites = Array.isArray(st.favorites) ? st.favorites : [];
+      if (untouched) this.selectThemeBySlug(this.currentSlug);
+      else if (!st.pendingFontPrompt) this.scheduleTryOn(cx);
+
+      if (st.pendingFontPrompt && typeof st.pendingFontPrompt.slug === "string") {
+        const p = st.pendingFontPrompt;
+        this.selectThemeBySlug(p.slug);
+        const pSt = this.fontStatuses[p.slug];
+        const eligible = !this.fontPromptDontAsk && (!pSt || pSt.status === "missing");
+        if (eligible) {
+          this.windowsFont = true;
+          const targetTheme = CATALOG.find((t) => t.slug === p.slug) || { slug: p.slug, label: p.label || p.slug, os: "windows", dark: true, colors: CATALOG[0].colors };
+          this.confirmPrompt = {
+            theme: targetTheme,
+            targetFont: pSt?.targetFont || p.targetFont || "",
+            targetFontId: pSt?.targetFontId || p.targetFontId || "",
+            fallbackFont: pSt?.fallbackFont || p.fallbackFont || "Consolas",
+            choice: 0,
+            busy: false,
+            promptId: p.id,
+          };
+          this.handle.focus();
+        } else {
+          this.closingAction = true;
+          this.finalCloseAfterDrain = true;
+          this.finalJob = {
+            run: async () => {
+              await this.applyThemeAndNotify(p.slug, true, p.label || p.slug);
+              await this.drainPendingPromptsAndFinish(p.id, cx);
+            },
+          };
+          this.runQueue(cx);
+        }
+      }
+      cx.notify();
     });
   }
 
@@ -274,15 +304,15 @@ export default class ThemmeyPicker extends View {
           ];
           this.dirtyTryOn = true;
           const res = await exec("node", args, { timeout: 6000 });
-          if (res.code === 0) {
-            this.statusNote = "";
-          }
-        } catch {}
+          if (!this.closingAction) this.statusNote = res.code === 0 ? "" : "Preview unavailable";
+        } catch {
+          if (!this.closingAction) this.statusNote = "Preview unavailable";
+        }
       }
       this.running = false;
       if (this.finalCloseAfterDrain) {
         this.finalCloseAfterDrain = false;
-        closeOverlay(props().overlay);
+        this.closeNow();
       } else {
         cx.notify();
       }
@@ -374,7 +404,7 @@ export default class ThemmeyPicker extends View {
   }
 
   toggleFav(cx) {
-    if (this.confirmPrompt || this.closingAction) return;
+    if (this.confirmPrompt || this.closingAction || !this.baselineLoaded) return;
     const items = this.filtered();
     const sel = items[this.at];
     if (!sel) return;
@@ -613,6 +643,7 @@ export default class ThemmeyPicker extends View {
   }
 
   keepSelected(cx) {
+    if (this.stateFailed) return this.loadState(cx);
     if (this.closingAction || !this.baselineLoaded || this.confirmPrompt) return;
     const items = this.filtered();
     const sel = items[this.at];
@@ -650,6 +681,11 @@ export default class ThemmeyPicker extends View {
   }
 
   cancelOrUndo(cx) {
+    if (this.closed) return;
+    if (!this.baselineLoaded && !this.running) {
+      this.closeNow();
+      return;
+    }
     if (this.confirmPrompt) {
       this.cancelFontPrompt(cx);
       return;
@@ -664,17 +700,13 @@ export default class ThemmeyPicker extends View {
       return;
     }
     if (this.closingAction) return;
-    if (!this.baselineLoaded && !this.running) {
-      closeOverlay(props().overlay);
-      return;
-    }
     this.closingAction = true;
     this.trySeq++;
     this.pendingTryOn = null;
     const fontChanged = this.windowsFont !== this.openedFont;
     if ((!this.dirtyTryOn && !fontChanged) || (!this.openedSlug && !fontChanged)) {
       if (!this.running) {
-        closeOverlay(props().overlay);
+        this.closeNow();
       } else {
         this.finalCloseAfterDrain = true;
         this.statusNote = "Closing…";
@@ -741,6 +773,7 @@ export default class ThemmeyPicker extends View {
     this.ensureSelectedVisible(layout);
     const sel = items[this.at] ?? CATALOG.find((c) => c.slug === this.currentSlug) ?? CATALOG[0];
     const c = sel.colors;
+    const fontEnabled = this.baselineLoaded && this.windowsFont;
     const favSet = new Set(this.favorites);
     const selOs = itemOs(sel);
     const selFontStatus = selOs && this.windowsFont ? this.fontStatuses[sel.slug] : null;
@@ -809,6 +842,11 @@ export default class ThemmeyPicker extends View {
         .hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => {
           this.at = i;
+          if (!this.baselineLoaded) {
+            this.trySeq++;
+            cx.notify();
+            return;
+          }
           this.keepSelected(cx);
         })
         .child(div().text_size(11).text_color(item.colors.accent).child(item.dark ? "◆" : "◇"))
@@ -822,7 +860,7 @@ export default class ThemmeyPicker extends View {
             .when(selected, (el) => el.font_semibold())
             .child(item.label),
         )
-        .when(isFav, (el) => el.child(div().text_size(11).text_color(item.colors.red).child("♥")))
+        .when(isFav, (el) => el.child(div().text_size(10).text_color(item.colors.red).child("FAV")))
         .when(isCurrent, (el) =>
           el.child(
             div()
@@ -880,7 +918,7 @@ export default class ThemmeyPicker extends View {
       dark: `DARK ${this.tabItems("dark").length}`,
       light: `LIGHT ${this.tabItems("light").length}`,
       os: `OS ${this.tabItems("os").length}`,
-      favorites: `♥ ${this.favorites.length}`,
+      favorites: `FAV ${this.favorites.length}`,
     };
 
     return v_flex()
@@ -921,7 +959,8 @@ export default class ThemmeyPicker extends View {
           return;
         }
         if (k === "escape") return this.cancelOrUndo(cx);
-        if (k === "down") this.move(1, cx);
+        if (this.stateFailed && (k === "enter" || k === "return")) this.loadState(cx);
+        else if (k === "down") this.move(1, cx);
         else if (k === "up") this.move(-1, cx);
         else if (k === "pagedown") this.move(SHOWN, cx);
         else if (k === "pageup") this.move(-SHOWN, cx);
@@ -963,14 +1002,12 @@ export default class ThemmeyPicker extends View {
               .py(3)
               .rounded(6)
               .border_1()
-              .border_color(this.windowsFont ? t.accent : t.border)
-              .bg(this.windowsFont ? t.selected : t.raised)
+              .border_color(fontEnabled ? t.accent : t.border)
+              .bg(fontEnabled ? t.selected : t.raised)
               .text_size(11)
-              .text_color(this.windowsFont ? t.accent : t.muted)
-              .cursor_pointer()
-              .hover((s) => s.bg(t.hover))
-              .on_click((_e, cx) => this.toggleFont(cx))
-              .child(`Font: ${this.windowsFont ? "ON" : "OFF"}`),
+              .text_color(fontEnabled ? t.accent : t.muted)
+              .when(this.baselineLoaded, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.toggleFont(cx)))
+              .child(this.baselineLoaded ? `Font: ${this.windowsFont ? "ON" : "OFF"}` : "Font: —"),
           )
           .child(
             div()
@@ -994,7 +1031,7 @@ export default class ThemmeyPicker extends View {
               .py(3)
               .rounded(6)
               .text_size(11)
-              .text_color(t.dim)
+              .text_color(t.muted)
               .cursor_pointer()
               .hover((s) => s.bg(t.hover).text_color(t.foreground))
               .on_click((_e, cx) => this.cancelOrUndo(cx))
@@ -1049,12 +1086,12 @@ export default class ThemmeyPicker extends View {
                   .child(div().text_color(c.fg).child(promptPrefix))
                   .child(div().text_color(c.accent).font_semibold().child("agy")),
               )
-              .child(div().truncate().text_color(c.red).child(`- const theme = "${this.currentSlug}"`))
+              .child(div().truncate().text_color(c.red).child(this.currentSlug ? `- const theme = "${this.currentSlug}"` : "// Theme preview"))
               .child(div().truncate().text_color(c.green).child(`+ const theme = "${sel.slug}"`))
               .child(
                 div()
                   .truncate()
-                  .text_color(c.muted)
+                  .text_color(c.fg)
                   .child("* Syncs Herdr, Windows Terminal, Orca, IDEs, Claude Code & agy"),
               )
               .when(Boolean(missingFont), (el) =>
@@ -1227,12 +1264,21 @@ export default class ThemmeyPicker extends View {
       )
       .child(
         h_flex()
+          .id("thm-footer")
           .pt(2)
+          .items_center()
           .justify_between()
-          .text_size(10.8)
-          .text_color(t.dim)
-          .child(this.confirmPrompt ? "↑↓ choose · 1-4 or Enter confirm · Esc back" : "↑↓ try on · Tab section · Enter keep · Esc undo")
-          .child(this.statusNote || (this.confirmPrompt ? "User-level install" : "^R random · ^F fav · ^T font")),
+          .text_size(11.5)
+          .text_color(this.statusNote ? t.foreground : t.muted)
+          .child(!this.baselineLoaded ? this.statusNote : this.confirmPrompt ? "↑↓ choose · 1-4 or Enter confirm · Esc back" : "↑↓ try on · Tab section · Enter keep · Esc undo")
+          .child(this.stateFailed
+            ? h_flex().items_center().gap(10)
+              .child(div().id("thm-retry").px(7).py(3).rounded(6).bg(t.selected).cursor_pointer()
+                .hover((s) => s.bg(t.hover))
+                .on_click((_e, cx) => this.loadState(cx))
+                .child("Enter to retry"))
+              .child("Esc to close")
+            : this.stateLoading ? "Esc to close" : this.statusNote || (this.confirmPrompt ? "User-level install" : "^R random · ^F fav · ^T font")),
       );
   }
 }
