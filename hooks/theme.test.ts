@@ -103,6 +103,7 @@ import {
   syncSlot,
   updateWtSettingsWithState,
   updateHerdrFonts,
+  herdrRenderTarget,
   updateHerdrRender,
   retroHerdrFontSizeOf,
   herdrZoomedGridSize,
@@ -1011,6 +1012,26 @@ test('agy status line: colors come from every theme, and only Themmey own status
   expect(moved({ command: 'node "D:/a;b/.claude/themmey/agy-statusline.mjs"' })).toEqual({ type: 'command', command: cmd, enabled: true })
   expect(updateAgySettings('not json', cmd)).toBeUndefined()
   expect(updateAgySettings('[]', cmd)).toBeUndefined()
+})
+
+test('Herdr smooths regular palettes with the proxy and keeps each OS font mode', () => {
+  for (const theme of THEMES) {
+    if (isOsTheme(theme)) {
+      const font = retroFontOf(theme)!
+      expect(herdrRenderTarget(theme, font, true)).toEqual({ antialiasingMode: font.antialiasingMode, font: font.face })
+      expect(herdrRenderTarget(theme, undefined, true)).toBeUndefined()
+    } else {
+      expect(herdrRenderTarget(theme, undefined, true)).toEqual({ antialiasingMode: 'grayscale' })
+      expect(herdrRenderTarget(theme, undefined, false)).toBeUndefined()
+    }
+  }
+  const smooth = { antialiasingMode: 'grayscale' } as const
+  const old = { antialiasingMode: { hadKey: false, applied: 'aliased' } }
+  for (const invalid of ['{"custom":', '[]', 'null']) {
+    const next = updateHerdrRender(invalid, smooth, old)
+    expect(next.text).toBe(invalid)
+    expect(next.antialiasingMode).toEqual(old.antialiasingMode)
+  }
 })
 
 test('Windows themes configure WT window chrome/cursor and optional non-clobbering retro fonts across WT, Herdr, Warp, VS Code, and Orca', () => {

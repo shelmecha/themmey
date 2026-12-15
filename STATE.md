@@ -5,3 +5,33 @@
 Codex CLI support in 0.11.0 was installed locally. All 200 syntax themes matched the generated files. Codex 0.177.3 previewed Sakura Fog and saved Catppuccin Latte in an isolated profile. The live selection stayed unchanged.
 
 The Codex deployment covers the installer, tests, CI, README, release metadata and equivalent Unicode escapes in the label parser. The pre-existing untracked .minimax directory is outside this work. No public release was made.
+
+## 2026-12-14
+
+Shelvi reported “sometimes my themmey is stuck on loading when i use it in agy” and requested “remove crispiness of the graphics if i dont use the os theme”. She specified “hey dont remove the pane name and color!~”
+
+Herdr was showing its default layout. Switching back to the saved main-editor layout restored the colored pane name and cleared the layout error. The active tab, pane, theme and font settings stayed unchanged.
+
+The 0.11.2 changes add an explicit agy completion message, a retry when the picker cannot read its state, and smooth rendering for regular Herdr themes. OS themes keep their own rendering rules.
+
+Installed 0.11.2 locally in agy and Herdr. Three consecutive Auto mode opens and four consecutive Plan mode opens returned to idle in isolated picker sessions. A full apply after an interrupted Command Prompt preview restored the original fonts, smoothed Nord and retained the colored header. Checks passed for 208 plugin tests, 41 Node tests, 6 Rust tests, strict validation and release hygiene. Campbell stayed selected and the live pane header, layout and rendering settings stayed unchanged. No public release was made.
+
+Shelvi reported “command failed: exit status 1” in Antigravity. Its custom Doki statusline and title commands run separately from the Themmey picker. A delayed test command reproduced the same warning. The original pane recovered without a restart, and the custom footer worked at 42 and 116 columns. Timeouts under load are plausible. The cause of each failure remains unconfirmed.
+
+For the proposed compression of older Antigravity logs and tool output, Shelvi chose “Leave stored files alone”.
+
+## 2026-12-15
+
+Shelvi asked for two pane header features in Themmey: “when i left click the title in the header , it should copy as path” plus rename, and “option to recolor the header - the font and the background. the colors shold follow the dark and light mode.” On placement she said “update themmey - this will be part of themmey”. On colors: “if the themmey is dark mode - only show dark mode colors - make sure you research more about the colors as im very particular about this. also other than that, ever themes in themme should have different options. ie since im now in os theme, im thinking retro colors”. Design interview in progress; nothing built yet.
+
+Interview answers (2026-12-15): click map accepted as left-click copy path, right-click rename (“yup”). Picker opens from the header's hover button row (“when i hover here”). Scope: “Just that pane”. Unfocused colored panes: “Same color, muted”. OS themes: “Authentic gradients”, and “there should still be a choice, muted or the os colors that i can pick from”. Other themes: “Theme colors + Muted”. Awaiting her go on the summary before building.
+
+Added 2026-12-15: “there should also be an option for current active window.” She chose the 'Active' chip that follows focus: the focused pane gets the OS active title bar, the others the inactive one; panes with their own pick keep it.
+
+Built 2026-12-15 as 0.12.0: left-click on a pane name copies its folder ("Path copied" for 1.4 s), right-click renames via `pane.rename`, and a palette button in the hover row opens `themmey-pane-colors` with per-pane chips. A pick is stored as a slot key in the shared key `themmey.pane-colors`, outside the mod folders. Chips follow the applied Themmey theme: None, Active, then OS colors and Muted for the 33 OS themes or Theme colors and Muted for the other 167. Header text is AA (4.5:1). `agy-plugin/install.mjs` installs and removes both `themmey-pane` and `themmey-pane-colors`, and `--status` reports both (`herdrPaneColorsInstalled`). Version 0.12.0 is in both plugin.json files with a CHANGELOG entry; README and the Herdr `AGENTS.local.md` Pane header bullet are updated.
+
+Decisions: the Active chip is a per-pane pick (not a global default); stale pane ids are pruned on the next popup pick, not on pane close; the xterm twm title text is black on #22AA99 for AA; the OS idle look is the authentic inactive bar, which can be gray (Win10 blue becomes #2B2B2B unfocused), while Muted chips keep their hue; OS gradient ink is best effort (marine measures 2.99:1 at its worst stop).
+
+Checks: 40/40 node tests, `claude plugin test .` 208/208, `claude plugin validate --strict .`, `herdr-app check` on both mods, `herdr-app status` errors empty, release-hygiene PASS at 0.12.0. Live in Herdr (PNGs in D:/scratch/themmey-header/): Campbell Active on 2 panes, an OS chip, a muted chip, unfocused muted, the popup, Dracula (non-OS dark), Catppuccin Latte (light), the stale-slot fallback, `pane.rename` and palette.svg. Test tab, test picks and temporary mods were removed; Campbell and settings.json were restored (only number formatting and key order differ from the backup). The layout option text in `layouts/main-editor.json` was refreshed by `install.mjs --herdr-pane-header main-editor`.
+
+Unverified: pane ids across a Herdr restart (so picks may not stay on the same panes); the hover palette button, the left-click copy and the right-click rename prompt (no mouse use allowed); the cause of a transient "could not be re-rendered" box in the headers after a CLI theme switch (it cleared on the next focus change). Not run: `cargo test`.

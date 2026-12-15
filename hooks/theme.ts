@@ -1935,21 +1935,34 @@ export function updateHerdrFonts(
   return { text: matchStyle(text, JSON.stringify(next, null, 2) + '\n'), state: nextState }
 }
 
+type HerdrRenderTarget = { antialiasingMode: RetroAntialiasing; font?: string }
+
+export const DEFAULT_HERDR_RENDER = '{\n  "antialiasingMode": "cleartype"\n}\n'
+
+/** Normal palettes smooth glyph edges without a retro face filter. OS themes keep their own rules. */
+export function herdrRenderTarget(theme: Theme, font: RetroFontSpec | undefined, shimInstalled: boolean): HerdrRenderTarget | undefined {
+  if (!isOsTheme(theme)) return shimInstalled ? { antialiasingMode: 'grayscale' } : undefined
+  return font ? { antialiasingMode: font.antialiasingMode, font: font.face } : undefined
+}
+
 /** Syncs Herdr's `render.json` DirectWrite proxy settings (`antialiasingMode`, `font`) non-destructively. */
 export function updateHerdrRender(
   text: string | undefined,
-  want: { antialiasingMode: RetroAntialiasing; font: string } | undefined,
+  want: HerdrRenderTarget | undefined,
   state: HerdrRetroState = {},
   fontUserOwned = false,
 ): { text: string | undefined; antialiasingMode?: RetroSlot<string>; renderFont?: RetroSlot<string> } {
   let obj: Record<string, unknown> = {}
   if (text?.trim()) {
+    let parsed: unknown
     try {
-      const parsed = JSON.parse(text) as unknown
-      if (isObject(parsed)) obj = { ...parsed }
-    } catch {
-      obj = {}
+      parsed = JSON.parse(text)
+    } catch {}
+    if (!isObject(parsed)) {
+      // Preserve unreadable custom settings and ownership for a later retry.
+      return { text, antialiasingMode: state.antialiasingMode, renderFont: state.renderFont }
     }
+    obj = { ...parsed }
   }
   const hasAa = text !== undefined && Object.hasOwn(obj, 'antialiasingMode') && typeof obj.antialiasingMode === 'string'
   const curAa = hasAa ? (obj.antialiasingMode as string) : undefined

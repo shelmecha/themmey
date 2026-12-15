@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.12.0
+
+- Herdr pane header (`herdr-mod/pane-header`, `herdr-mod/pane-colors`, `agy-plugin/install.mjs`): click a pane name to copy its folder and see "Path copied" for a moment, right-click it to rename the pane. The tooltips, the `pane_header` option text and the layout text say so.
+- Pane colors: a palette button in the header's hover buttons opens a popup with color chips for that pane only. The pick is stored as a slot key in Herdr's shared state (`themmey.pane-colors`), so Herdr updates and Themmey reinstalls leave it alone (it lives outside the mod folders), and a theme switch gives the pane the new theme's version of its slot. Stale pane ids are dropped at the next pick.
+- Chips follow the Themmey theme in use: dark themes get dark chips and light themes light chips. Every theme gets "Theme colors" (built from its own palette) and "Muted" rows, with header text at WCAG AA (4.5:1) or better. The 33 OS themes get an "OS colors" row of authentic era title bars (gradients, bold text) instead of "Theme colors". "None" returns to the Settings > Look mode. "Active" gives the focused pane the theme's active title bar and the other panes its inactive one. An unfocused pane with its own color shows the same hue muted.
+- Path text, the spinner, the "Needs you" badge and the buttons stay readable on every fill, gradients included.
+- `node agy-plugin/install.mjs` installs and removes the new `themmey-pane-colors` mod next to `themmey-pane` (both under names Herdr does not ship), with the shared color files generated into each, and `--status` reports both.
+
+## 0.11.2
+
+- The agy picker and font prompt now signal that the command finished. Repeating the picker command leaves it open. If Herdr cannot read the settings, the picker retries once and offers Enter to retry again.
+- Regular themes in Herdr use smooth grayscale antialiasing when the DirectWrite extension is installed. OS themes keep their own rendering. The picker saves font and rendering settings before previewing so a later switch can recover from an interruption. Pane names and header colors stay in place.
+
+## 0.11.1
+
+- Herdr pane header title width (`herdr-mod/pane-header`): removed the 260 px title cap so long pane titles expand across all available header width in `Name only` and `Colored name` modes, share up to 65% width in `Name and path` mode, show the full title in the hover tooltip, and keep hover buttons and `Path copied` confirmation non-shrinking.
+
 ## 0.11.0
 
 - Install all 200 Themmey syntax palettes for the Codex CLI with `node scripts/install-codex-themes.mjs`. Choose one in `/theme`. The installer preserves the active selection, terminal settings, fonts and existing custom files.

@@ -152,7 +152,9 @@ Set `THEMMEY_ORCA_SYNC_DIR` to use your own copy of the worker. While Orca is op
 
 <br>
 
-`node agy-plugin/install.mjs` also installs a pane header for Herdr (`mods/themmey-pane`): Herdr's own sheet header with three looks under **Settings → Look → Pane header**. `Name and path` is Herdr's look, `Name only` drops the path, and `Colored name` also fills the focused pane's header with the applied theme's accent. A right-click on the pane name copies the pane's path, and every unfilled header has a thin line below it.
+`node agy-plugin/install.mjs` also installs a pane header for Herdr (`mods/themmey-pane`): Herdr's own sheet header with three looks under **Settings → Look → Pane header**. `Name and path` is Herdr's look, `Name only` drops the path, and `Colored name` also fills the focused pane's header with the applied theme's accent. A click on the pane name copies the pane's path (the header says `Path copied`), a right-click renames the pane, and every unfilled header has a thin line below it.
+
+The palette button in a header's hover row opens **Pane color** (`mods/themmey-pane-colors`, installed and removed with the header): pick a color for that pane only. The chips follow the applied Themmey theme. `None` goes back to the Settings look, `Active` gives the focused pane the theme's active bar and the others its inactive bar. The 33 OS themes add an **OS colors** row of authentic title-bar colors, every other theme a **Theme colors** row, and each has a **Muted** row. Header text stays WCAG AA on every chip, and an unfocused pane keeps its hue, muted. A pick is stored as a slot key (not a hex) in Herdr's `shared.json` under `themmey.pane-colors`, so a theme switch gives the new theme's version of it.
 
 Herdr restores the layouts it ships, so the header goes on a layout you duplicated (Herdr palette: **Duplicate layout**):
 

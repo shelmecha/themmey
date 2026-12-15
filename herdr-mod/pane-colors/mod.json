@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "title": "Themmey pane color",
+  "overlay": { "kind": "popup", "width": 296, "height": 188 },
+  "palette": [
+    { "command": "mod.open", "args": { "name": "themmey-pane-colors" }, "group": "App", "title": "Themmey: Pane color…", "words": "pane header title bar color recolor palette" }
+  ]
+}
