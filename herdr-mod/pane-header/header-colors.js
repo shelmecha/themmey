@@ -124,11 +124,28 @@ function bestMuted(srcs, bgL, dark) {
     const labs = fills.map((row) => row.map(lab));
     const n = srcs.length;
     let best = null;
+    // Every pair's distance at every pair of levels, worked out once: the search below only looks them up, which keeps
+    // it quick in Herdr's script engine (3^n level combinations).
+    const dist = [];
+    for (let a = 0; a < n; a++) {
+      dist.push([]);
+      for (let b = 0; b < n; b++) {
+        const row = [];
+        if (b > a) for (let la = 0; la < 3; la++) for (let lb = 0; lb < 3; lb++) {
+          const p = labs[a][la], q = labs[b][lb];
+          row.push(Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]));
+        }
+        dist[a].push(row);
+      }
+    }
     const level = new Array(n).fill(0);
     for (let i = 0; i < 3 ** n; i++) {
       for (let k = n - 1, x = i; k >= 0; k--, x = Math.floor(x / 3)) level[k] = x % 3;
       let d = Infinity;
-      for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) d = Math.min(d, Math.hypot(...labs[a][level[a]].map((v, c) => v - labs[b][level[b]][c])));
+      for (let a = 0; a < n && d > (best ? best.d + 1e-9 : -1); a++) for (let b = a + 1; b < n; b++) {
+        const v = dist[a][b][level[a] * 3 + level[b]];
+        if (v < d) d = v;
+      }
       if (!best || d > best.d + 1e-9) best = { d, pick: level.map((l, k) => fills[k][l]) };
     }
     if (best.d >= 0.03) return best.pick;
@@ -330,5 +347,11 @@ export function setFor(themes, live) {
 // The popup's size for one set: a title row, then a labelled row of chips for each row of the set.
 export const POPUP_WIDTH = 296;
 export function popupSize(set) {
-  return { width: POPUP_WIDTH, height: 12 + 30 + 14 + set.rows.length * 64 + 4 };
+  return { width: POPUP_WIDTH, height: 12 + 30 + 14 + set.rows.length * 64 + OUTLINE_ROW_H + 4 };
 }
+
+// The line under a colored header: on unless turned off in the popup. It is the theme's own border line, the one an
+// uncolored header has, so a colored header still reads as separate from its terminal. One setting for every pane.
+export const PANE_OUTLINE_KEY = "themmey.pane-outline";
+export const OUTLINE_ROW_H = 36;
+export const readOutline = (raw) => raw !== false;

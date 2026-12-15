@@ -6,7 +6,7 @@ import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { panes, props, run, theme, home, layoutOptions, shared, openOverlay } from "herdr";
 import { HEADER_THEMES } from "./header-themes.js";
-import { PANE_COLORS_KEY, readPicks, resolveSlot, paneLook, setFor, popupSize, mixHex } from "./header-colors.js";
+import { PANE_COLORS_KEY, PANE_OUTLINE_KEY, readOutline, readPicks, resolveSlot, paneLook, setFor, popupSize, mixHex } from "./header-colors.js";
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
@@ -131,9 +131,10 @@ export default class Pane extends View {
       .relative()
       .when(filled, el => el.bg(base.accent))
       .when(Boolean(look), el => el.bg(look.from))
-      // A line under the header marks where the terminal starts; a filled header keeps the same box with no visible line.
+      // A line under the header marks where the terminal starts. A header with its own color keeps the theme's border
+      // line unless the popup turned it off; the Settings "Colored name" fill keeps the same box with no visible line.
       .border_b(1)
-      .border_color(look ? look.to : filled ? base.accent : background ? t.hover : t.border)
+      .border_color(look ? (readOutline(shared(PANE_OUTLINE_KEY)) ? base.border : look.to) : filled ? base.accent : background ? t.hover : t.border)
       .when(!background, el => el.bg(t.background))
       .text_size(12.5)
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
