@@ -47,9 +47,16 @@ export const HERDR_PANE_OPTION = {
 
 // What Settings > Look > Pane header said in earlier releases: a layout that still holds one of these gets the current text.
 const HERDR_PANE_OPTION_PRIOR_DESCRIPTIONS = ["What each pane's header shows. Right-click the name to copy the path."];
+// Option objects compared by content, so a layout file with its keys in another order still counts as the same.
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (value && typeof value === 'object') return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`).join(',')}}`;
+  return JSON.stringify(value);
+}
+const sameOption = (a, b) => canonical(a) === canonical(b);
 function isThemmeyPaneOption(option) {
-  const text = JSON.stringify(option);
-  return [HERDR_PANE_OPTION.description, ...HERDR_PANE_OPTION_PRIOR_DESCRIPTIONS].some((description) => text === JSON.stringify({ ...HERDR_PANE_OPTION, description }));
+  const text = canonical(option);
+  return [HERDR_PANE_OPTION.description, ...HERDR_PANE_OPTION_PRIOR_DESCRIPTIONS].some((description) => text === canonical({ ...HERDR_PANE_OPTION, description }));
 }
 
 const RUNTIME_FILES = [
@@ -357,12 +364,32 @@ export function wireHerdrPaneHeader(herdrHome, layoutName) {
   }
   if (!layout.options) layout.options = {};
   // An option still worded as an earlier release wrote it takes the current wording; one the person edited stays.
-  if (!layout.options.pane_header || (isThemmeyPaneOption(layout.options.pane_header) && JSON.stringify(layout.options.pane_header) !== JSON.stringify(HERDR_PANE_OPTION))) {
+  if (!layout.options.pane_header || (isThemmeyPaneOption(layout.options.pane_header) && !sameOption(layout.options.pane_header, HERDR_PANE_OPTION))) {
     layout.options.pane_header = structuredClone(HERDR_PANE_OPTION);
     changed = true;
   }
   if (changed) writeHerdrLayout(path, raw, layout);
   return { layout: layoutName, path, changed };
+}
+
+/** Every layout already wired to Themmey's header gets the current Pane header option text when it still holds an
+ *  earlier release's wording, so a plain reinstall updates them all; an option the person edited stays. */
+export function refreshHerdrPaneOptions(herdrHome) {
+  const refreshed = [];
+  for (const name of herdrPaneHeaderLayouts(herdrHome)) {
+    const path = join(herdrHome, 'layouts', `${name}.json`);
+    try {
+      const { raw, layout } = readHerdrLayout(path);
+      const option = layout.options?.pane_header;
+      if (!option || !isThemmeyPaneOption(option) || sameOption(option, HERDR_PANE_OPTION)) continue;
+      layout.options.pane_header = structuredClone(HERDR_PANE_OPTION);
+      writeHerdrLayout(path, raw, layout);
+      refreshed.push(name);
+    } catch {
+      // An unreadable layout is left as it is.
+    }
+  }
+  return refreshed;
 }
 
 /** Layouts whose pane header is Themmey's mod. Unreadable layout files are skipped. */
@@ -468,6 +495,7 @@ export function installAgyAndHerdr(opts = parseInstallArgs([])) {
     }
     // The pane header and its color popup are rewritten from the repo at every install, so a lost or edited copy comes back.
     installHerdrPaneMods(opts.herdrHome);
+    refreshHerdrPaneOptions(opts.herdrHome);
     herdrInstalled = true;
   }
 

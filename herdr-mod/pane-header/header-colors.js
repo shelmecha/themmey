@@ -241,12 +241,44 @@ function flatChip(slot, label, fill, entry) {
   return chip(slot, label, { from: fill, to: fill, text }, entry);
 }
 
+// An era bar and its caption, readable where the name sits (the start up to the middle of the bar) at 4.5:1:
+// the era's own text when it reads there, else the better ink for that span; when no ink reads across a steep
+// gradient, the caption that reads on the start keeps it and the far end is pulled toward the start until it does.
+function osLook(from, to, text, entry) {
+  const span = (end) => [from, mixSrgb(from, end, 0.5)];
+  if (isHex(text) && worst(text, span(to)) >= 4.5) return { from, to, text: text.toUpperCase() };
+  const ink = pickInk(span(to), entry.colors.fg, entry.dark);
+  if (worst(ink, span(to)) >= 4.5) return { from, to, text: ink };
+  const base = isHex(text) && contrast(text, from) >= 4.5 ? text.toUpperCase() : pickInk([from], entry.colors.fg, entry.dark);
+  for (let k = 1; k <= 10; k++) {
+    const end = mixSrgb(to, from, k / 10);
+    if (worst(base, span(end)) >= 4.5) return { from, to: end, text: base };
+  }
+  return { from, to: from, text: base };
+}
+// A scheme color on a theme of the other lightness keeps its hue and chroma and moves into this theme's range:
+// dark themes get no stop above L 0.6, light themes none below L 0.75. The overflow is scaled, not cut off, so two
+// colors that differed only in lightness (white and grey) stay apart: dark themes map L 0.6..1 onto 0.42..0.6,
+// light themes map L 0..0.75 onto 0.75..0.92.
+function fitStop(hex, dark) {
+  const [L, C, H] = lch(hex);
+  if (dark ? L <= 0.6 : L >= 0.75) return hex.toUpperCase();
+  // Clipping into sRGB can nudge lightness back over the line, so step until the result is inside it.
+  let Lt = dark ? 0.42 + ((L - 0.6) / 0.4) * 0.18 : 0.75 + (L / 0.75) * 0.17;
+  let out = fromLch(Lt, C, H);
+  while (dark ? lch(out)[0] > 0.6 && Lt > 0.3 : lch(out)[0] < 0.75 && Lt < 0.95) {
+    Lt += dark ? -0.01 : 0.01;
+    out = fromLch(Lt, C, H);
+  }
+  return out;
+}
+// A scheme chip for one pane: the era's bar, fitted to the theme's lightness. Unfocused it shows the same hue
+// muted, like every other chip; only the Active chip uses the era's inactive bar.
 function osChip(row, entry) {
-  const [key, label, from, to, text, ifrom, ito, itext] = row;
-  const look = { from, to: to ?? from, text };
-  if (!ifrom) return chip(`os-${key}`, label, look, entry);
-  const idle = { from: ifrom, to: ito ?? ifrom, text: itext ?? softInk([ifrom, ito ?? ifrom], entry.colors.fg, entry.dark) };
-  return chip(`os-${key}`, label, look, entry, idle);
+  const [key, label, rawFrom, rawTo, text] = row;
+  const from = fitStop(rawFrom, entry.dark);
+  const to = fitStop(rawTo ?? rawFrom, entry.dark);
+  return chip(`os-${key}`, label, osLook(from, to, text, entry), entry);
 }
 
 const sets = new Map();
@@ -261,10 +293,15 @@ export function chipSets(entry) {
   let rows;
   let active;
   if (os) {
-    rows = [{ id: "os", label: "OS colors", chips: os.chips.map((row) => osChip(row, entry)) }];
+    // Fitting to the theme's lightness can bring two scheme colors together; a chip that looks like one already offered
+    // is left out (a saved pick of it lands on the row's first chip), keeping at least two.
+    const fitted = os.chips.map((row) => osChip(row, entry));
+    const same = (a, b) => deltaE(a.look.from, b.look.from) < 0.03 && deltaE(a.look.to, b.look.to) < 0.03;
+    const distinct = fitted.filter((c, i) => !fitted.slice(0, i).some((d) => same(c, d)));
+    rows = [{ id: "os", label: "OS colors", chips: distinct.length >= 2 ? distinct : fitted.slice(0, 2) }];
     const [af, at, ax] = os.active;
     const [xf, xt, xx] = os.inactive;
-    active = chip(SLOT_ACTIVE, "Active", { from: af, to: at, text: ax }, entry, { from: xf, to: xt, text: xx });
+    active = chip(SLOT_ACTIVE, "Active", osLook(af, at, ax, entry), entry, osLook(xf, xt, xx, entry));
   } else {
     rows = [{ id: "theme", label: "Theme colors", chips: d.fills.map((fill, i) => flatChip(`theme-${i + 1}`, d.labels[i], fill, entry)) }];
     active = null;
@@ -298,16 +335,24 @@ export function matchTheme(themes, live) {
 
 // ---- stored picks ----
 // A pick that is gone falls back to the first chip of its own row, then to the theme's accent as a flat fill.
+// Chips renamed in a later release: a pick saved under the old key lands on its successor.
+const RENAMED = { "os-win10-blue": "os-win11-blue" };
 export function resolveSlot(set, slot) {
   if (!slot || slot === SLOT_NONE) return null;
+  const renamed = RENAMED[slot];
+  if (renamed && set.rows.some((r) => r.chips.some((c) => c.slot === renamed)) && !set.rows.some((r) => r.chips.some((c) => c.slot === slot))) slot = renamed;
   if (slot === SLOT_ACTIVE) return set.active;
   for (const row of set.rows) {
     const hit = row.chips.find((c) => c.slot === slot);
     if (hit) return hit;
   }
+  // A slot this theme does not have: a chip of the same row kind keeps its place (theme-2 on an OS theme is its
+  // second OS color, os-luna on another theme its first theme color), else the first chip of that row.
   const group = String(slot).split("-")[0];
-  const row = set.rows.find((r) => r.id === group);
-  return row ? row.chips[0] : set.accent;
+  const row = set.rows.find((r) => r.id === group) ?? (group === "muted" ? null : set.rows.find((r) => r.id !== "muted"));
+  if (!row) return set.active;
+  const n = Number(String(slot).split("-")[1]);
+  return row.chips[Number.isInteger(n) && n >= 1 && n <= row.chips.length ? n - 1 : 0];
 }
 
 // The { from, to, text } a pane paints now: full strength while focused, the unfocused look otherwise.
@@ -336,7 +381,8 @@ export function updatePicks(raw, pane, slot, livePanes) {
 let liveKey = "";
 let liveSet = null;
 export function setFor(themes, live) {
-  const key = `${live.background}|${live.selection}|${live.accent}|${live.foreground}|${live.ansi1}|${live.ansi4}`;
+  // Every live color the match and the derivation read, so a theme that differs in any one of them is rebuilt.
+  const key = ["background", "selection", "accent", "foreground", "ansi1", "ansi2", "ansi3", "ansi4", "ansi5", "ansi6"].map((k) => live[k]).join("|");
   if (key !== liveKey || !liveSet) {
     liveSet = chipSets(matchTheme(themes, live));
     liveKey = key;
@@ -345,7 +391,7 @@ export function setFor(themes, live) {
 }
 
 // The popup's size for one set: a title row, then a labelled row of chips for each row of the set.
-export const POPUP_WIDTH = 296;
+export const POPUP_WIDTH = 292;
 export function popupSize(set) {
   return { width: POPUP_WIDTH, height: 12 + 30 + 14 + set.rows.length * 64 + OUTLINE_ROW_H + 4 };
 }
