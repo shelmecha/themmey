@@ -79,7 +79,9 @@ export const OS_CHIPS = {
   "powershell": { // Windows 10 conhost (2015-21), default white title, accent chips optional. Windows 10 accent palette from memory, unverified [UNVERIFIED]
     active: ["#FFFFFF","#FFFFFF","#000000"], inactive: ["#FFFFFF","#FFFFFF","#999999"],
     chips: [
-      ["win10-blue","Win10 Blue","#0078D7","#0078D7","#000000",null,null,null],
+      // Windows 10's default accent was #0078D7, but its white caption measures 4.499:1 there (just under AA), so this
+      // uses the Fluent default accent #0078D4 (4.53:1), which keeps the white caption.
+      ["win10-blue","Win10 Blue","#0078D4","#0078D4","#FFFFFF",null,null,null],
       ["win10-purple","Win10 Purple","#744DA9","#744DA9","#FFFFFF",null,null,null],
       ["win10-teal","Win10 Teal","#038387","#038387","#FFFFFF",null,null,null],
       ["win10-green","Win10 Green","#107C10","#107C10","#FFFFFF",null,null,null],
@@ -87,15 +89,15 @@ export const OS_CHIPS = {
       ["win10-slate","Win10 Slate","#515C6B","#515C6B","#FFFFFF",null,null,null],
     ],
   },
-  "campbell": { // Windows 11 dark / Windows Terminal (2021+), Mica. microsoft-ui-xaml Common_themeresources_any.xaml (SolidBackgroundFillColorBase/BaseAlt/...
+  "campbell": { // Windows 11 dark / Windows Terminal (2021+), Mica; chips after Mica dark are the Windows 10/11 Personalization accent colors (#0078D4 is the Fluent default SystemAccentColor; the other accent hexes and names from the Windows 10 accent grid, from memory) [UNVERIFIED accents]. microsoft-ui-xaml Common_themeresources_any.xaml (SolidBackgroundFillColorBase/BaseAlt/...
     active: ["#202020","#202020","#FFFFFF"], inactive: ["#202020","#202020","#969696"],
     chips: [
-      ["mica","Mica dark","#202020","#202020","#FFFFFF","#202020","#202020","#969696"],
-      ["mica-alt","Mica Alt dark","#0A0A0A","#0A0A0A","#FFFFFF","#0A0A0A","#0A0A0A","#969696"],
-      ["secondary","Secondary dark","#1C1C1C","#1C1C1C","#FFFFFF","#1C1C1C","#1C1C1C","#969696"],
-      ["tertiary","Tertiary dark","#282828","#282828","#FFFFFF","#282828","#282828","#969696"],
-      ["quaternary","Quaternary dark","#2C2C2C","#2C2C2C","#FFFFFF","#2C2C2C","#2C2C2C","#969696"],
-      ["win10-blue","Win10 accent blue","#0078D7","#0078D7","#000000","#2B2B2B","#2B2B2B","#999999"],
+      ["mica","Mica dark","#202020","#202020","#FFFFFF",null,null,null],
+      ["win11-blue","Windows 11 blue","#0078D4","#0078D4","#FFFFFF",null,null,null],
+      ["navy","Navy blue","#0063B1","#0063B1","#FFFFFF",null,null,null],
+      ["seafoam-teal","Seafoam teal","#038387","#038387","#FFFFFF",null,null,null],
+      ["iris","Iris spring","#744DA9","#744DA9","#FFFFFF",null,null,null],
+      ["brick","Brick red","#D13438","#D13438","#FFFFFF",null,null,null],
     ],
   },
   "command-silver": { // Windows 9x/NT 4 console (1995-2001), flat Windows Standard. Wine sysparams.c, zaxbux gist

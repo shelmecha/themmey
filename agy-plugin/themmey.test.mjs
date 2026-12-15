@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { readThemes } from '../scripts/build-site-data.mjs';
 import { extractThemmeyCommand, handlePreInvocation, unwrapAgyUserPrompt } from './agy-hook.mjs';
-import { HERDR_COLORS_MOD, HERDR_PANE_OPTION, buildCatalogModule, buildHeaderThemesModule, installAgyAndHerdr, parseInstallArgs, statusAgyAndHerdr, uninstallAgyAndHerdr, wireHerdrPaneHeader } from './install.mjs';
+import { HERDR_COLORS_MOD, HERDR_PANE_OPTION, refreshHerdrPaneOptions, buildCatalogModule, buildHeaderThemesModule, installAgyAndHerdr, parseInstallArgs, statusAgyAndHerdr, uninstallAgyAndHerdr, wireHerdrPaneHeader } from './install.mjs';
 import {
   FONT_PROMPT_MAX,
   FONT_PROMPT_TTL_MS,
@@ -757,8 +757,9 @@ test('herdr-mod/pane-header: modes, accent fill, click to copy, right-click rena
     // The line under a colored header is the theme's border line by default, and blends into the fill when turned off.
     assert.equal(picked.attrs.border_color, '#333333');
     assert.equal(H.readOutline(undefined), true);
+    assert.equal(picked.attrs.border_b, 1);
     globalThis.__state.shared['themmey.pane-outline'] = false;
-    assert.equal(render('path').root.attrs.border_color, chip.look.to);
+    assert.equal(render('path').root.attrs.border_b, undefined, 'no line at all, so a gradient is not cut by a flat strip');
     delete globalThis.__state.shared['themmey.pane-outline'];
     assert.equal(find(picked, 'ph-name-p1').childrenList.at(-1).attrs.text_color, chip.look.text);
     assert.equal(hasPaint(picked), false, 'a flat chip needs no gradient layer');
@@ -779,11 +780,11 @@ test('herdr-mod/pane-header: modes, accent fill, click to copy, right-click rena
     globalThis.__state.shared = { 'themmey.pane-colors': 'not an object' };
     assert.equal(render('color').root.attrs.bg, '#61d6d6');
 
-    // A stored value that is not a slot key is ignored; a slot this theme does not carry falls back to the flat accent.
+    // A stored value that is not a slot key is ignored; a slot this theme does not carry keeps its place in the first row.
     globalThis.__state.shared = { 'themmey.pane-colors': { p1: 'theme-99' } };
     assert.equal(render('path').root.attrs.bg, '#0c0c0c');
     globalThis.__state.shared = { 'themmey.pane-colors': { p1: 'os-gone' } };
-    assert.equal(render('path').root.attrs.bg, set.accent.look.from);
+    assert.equal(render('path').root.attrs.bg, set.rows[0].chips[0].look.from);
 
     // An OS theme paints its authentic gradient, with the name in bold white, and ink stays readable on the whole fill.
     globalThis.__state.theme = { ...baseTheme, ...${JSON.stringify(liveColors('windows-98'))} };
@@ -850,8 +851,17 @@ test('pane colors: every theme gets readable chips of its own polarity, OS theme
           slots.add(chip.slot);
           for (const part of [chip.look, chip.idle]) for (const hex of [part.from, part.to, part.text]) assert.equal(H.isHex(hex), true, `${where} ${chip.slot} ${hex}`);
           if (row.id === 'os') {
-            // The era's own bar: the text reads on the fill it starts on.
-            assert.equal(H.contrast(chip.look.text, chip.look.from) >= 4.5, true, `${where} ${chip.slot} focused text`);
+            // The era's own bar, fitted to the theme's lightness: the name reads where it sits, and unfocused the
+            // chip keeps its hue, muted, like every other chip.
+            assert.equal(worst(chip.look.text, [chip.look.from, H.mixHex(chip.look.from, chip.look.to, 0.5)]) >= 4.5, true, `${where} ${chip.slot} focused text`);
+            assert.equal(worst(chip.idle.text, [chip.idle.from, chip.idle.to]) >= 4.5, true, `${where} ${chip.slot} unfocused text`);
+            for (const other of row.chips) if (other !== chip && row.chips.length > 2) {
+              assert.equal(H.deltaE(other.look.from, chip.look.from) >= 0.03 || H.deltaE(other.look.to, chip.look.to) >= 0.03, true, `${where} ${chip.slot} looks like ${other.slot}`);
+            }
+            for (const fill of [chip.look.from, chip.look.to]) {
+              const lightness = H.lch(fill)[0];
+              assert.equal(theme.dark ? lightness <= 0.601 : lightness >= 0.749, true, `${where} ${chip.slot} ${fill} is off-mode`);
+            }
             continue;
           }
           derivedChips += 1;
@@ -866,8 +876,16 @@ test('pane colors: every theme gets readable chips of its own polarity, OS theme
       }
       // Active chip: the OS themes' own active and inactive bars, a flat accent for the rest.
       if (theme.os) {
-        const [from, to, text] = OS_CHIPS[theme.slug].active;
-        assert.deepEqual(set.active.look, { from, to, text }, where);
+        // The era's bars start where the era's did; the caption reads where the name sits, and a far end is only
+        // pulled toward the start when no ink could read across it.
+        const [from, , text] = OS_CHIPS[theme.slug].active;
+        const [ifrom] = OS_CHIPS[theme.slug].inactive;
+        assert.equal(set.active.look.from, from, where);
+        assert.equal(set.active.idle.from, ifrom, where);
+        for (const part of [set.active.look, set.active.idle]) {
+          assert.equal(worst(part.text, [part.from, H.mixHex(part.from, part.to, 0.5)]) >= 4.5, true, `${where} active caption`);
+        }
+        if (worst(text, [from, H.mixHex(from, OS_CHIPS[theme.slug].active[1], 0.5)]) >= 4.5) assert.equal(set.active.look.text, text.toUpperCase(), `${where} keeps the era caption`);
       } else {
         assert.equal(set.active.look.from, set.active.look.to, where);
         assert.equal(worst(set.active.look.text, [set.active.look.from]) >= 4.5, true, `${where} active text`);
@@ -933,8 +951,16 @@ test('pane colors: the pane header recognises the live Herdr theme, and a pick p
     assert.equal(H.resolveSlot(dark, 'theme-3'), dark.rows[0].chips[2]);
     assert.equal(H.resolveSlot(dark, 'muted-2'), dark.rows[1].chips[1]);
     assert.equal(H.resolveSlot(dark, 'theme-99'), dark.rows[0].chips[0]);
-    assert.equal(H.resolveSlot(dark, 'os-luna'), dark.accent);
+    // A slot from the other kind of theme keeps its place in this theme's first row, not the Active chip.
+    assert.equal(H.resolveSlot(dark, 'os-luna'), dark.rows[0].chips[0]);
     const xp = H.chipSets(HEADER_THEMES.find((t) => t.slug === 'windows-xp'));
+    assert.equal(H.resolveSlot(xp, 'theme-2'), xp.rows[0].chips[1]);
+    // A pick saved under a retired Campbell key lands on its successor; where the key still exists it stays.
+    const campbell = H.chipSets(HEADER_THEMES.find((t) => t.slug === 'campbell'));
+    assert.equal(H.resolveSlot(campbell, 'os-win10-blue').slot, 'os-win11-blue');
+    const ps = H.chipSets(HEADER_THEMES.find((t) => t.slug === 'powershell'));
+    assert.equal(H.resolveSlot(ps, 'os-win10-blue').slot, 'os-win10-blue');
+    assert.notEqual(H.resolveSlot(xp, 'theme-2').slot, 'active');
     assert.equal(H.resolveSlot(xp, 'os-luna').slot, 'os-luna');
     assert.equal(H.resolveSlot(xp, 'os-gone'), xp.rows[0].chips[0]);
     assert.equal(H.paneLook(xp.active, true), xp.active.look);
@@ -2278,4 +2304,37 @@ test('herdr-mod favorites: unfavoriting in Favorites previews the newly selected
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
+});
+
+test('pane header: a plain install refreshes the option text of every wired layout, leaving edited options alone', () => {
+  const home = mkdtempSync(join(tmpdir(), 'themmey-refresh-'));
+  try {
+    mkdirSync(join(home, 'layouts'));
+    const header = { tab: 'active', pane: { header: { content: { mod: 'themmey-pane' } } } };
+    const layout = (option) => ({ id: 'root', type: 'block', cloned_from: { name: 'main', version: 1 }, content: header, options: { pane_header: option } });
+    const old = { ...HERDR_PANE_OPTION, description: "What each pane's header shows. Right-click the name to copy the path." };
+    const mine = { ...HERDR_PANE_OPTION, description: 'My own words' };
+    writeFileSync(join(home, 'layouts', 'a.json'), JSON.stringify(layout(old)));
+    writeFileSync(join(home, 'layouts', 'b.json'), JSON.stringify(layout(mine)));
+    const reordered = Object.fromEntries(Object.entries(old).reverse());
+    writeFileSync(join(home, 'layouts', 'd.json'), JSON.stringify(layout(reordered)));
+    writeFileSync(join(home, 'layouts', 'c.json'), JSON.stringify({ ...layout(old), content: { tab: 'active', pane: { header: { content: { mod: 'sheet-pane' } } } } }));
+    assert.deepEqual(refreshHerdrPaneOptions(home), ['a', 'd'], 'an option with its keys in another order is still recognised');
+    const read = (n) => JSON.parse(readFileSync(join(home, 'layouts', `${n}.json`), 'utf8'));
+    assert.deepEqual(read('a').options.pane_header, HERDR_PANE_OPTION);
+    assert.equal(read('b').options.pane_header.description, 'My own words');
+    assert.equal(read('c').options.pane_header.description, old.description, 'a layout not using the header is not touched');
+    assert.deepEqual(refreshHerdrPaneOptions(home), [], 'a second install changes nothing');
+  } finally {
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test('pane colors: a theme that differs only in one ANSI color gets its own chips', async () => {
+  const H = await import(pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), '..', 'herdr-mod', 'pane-header', 'header-colors.js')).href);
+  const live = { background: '#101010', selection: '#202020', accent: '#3b78ff', foreground: '#dddddd', ansi1: '#e74856', ansi2: '#16c60c', ansi3: '#f9f1a5', ansi4: '#3b78ff', ansi5: '#b4009e', ansi6: '#61d6d6' };
+  const a = H.setFor([], live);
+  const b = H.setFor([], { ...live, ansi2: '#88ff00' });
+  assert.notEqual(a, b);
+  assert.equal(H.setFor([], { ...live, ansi2: '#88ff00' }), b, 'the same colors reuse the kept set');
 });

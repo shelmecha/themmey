@@ -32,10 +32,11 @@ export default class PaneColors extends View {
   }
 
   // A color box: its fill (flat or left to right), and "Aa" in the text color the header would use on it.
-  swatch(id, c, selected, t, w, tip, text = "Aa") {
+  swatch(id, c, selected, t, w, tip, text = "Aa", h = 34) {
     const layer = gradient(c.look.from, c.look.to);
-    return div().id(id).w(w).h(34).flex_none().rounded(7).relative().overflow_hidden()
+    return div().id(id).w(w).h(h).flex_none().rounded(7).relative().overflow_hidden()
       .bg(c.look.from).border_1().border_color(t.border)
+      .when(!selected, (el) => el.hover((s) => s.border_color(t.input)))
       .when(selected, (el) => el.border_2().border_color(t.foreground))
       .tooltip(tip ?? c.label).cursor_pointer()
       .on_click(() => this.pick(c.slot))
@@ -53,11 +54,11 @@ export default class PaneColors extends View {
     return v_flex().id("pane-colors").w_full().min_h(0).p(12).pb(0).bg(t.popover).text_color(t.foreground)
       .child(h_flex().h(30).items_center().gap(8)
         .child(div().flex_1().text_size(13).font_semibold().child("Pane color"))
-        .child(h_flex().id("pc-none").h(26).px(10).items_center().rounded(8).text_size(12).font_medium().cursor_pointer()
+        .child(h_flex().id("pc-none").h(28).px(10).items_center().rounded(7).text_size(12).font_medium().cursor_pointer()
           .bg(current === SLOT_NONE ? t.selected : t.raised).border_1().border_color(current === SLOT_NONE ? t.foreground : t.border)
           .text_color(t.foreground).hover((s) => s.bg(t.hover)).tooltip("None\nUse Settings > Look > Pane header")
           .on_click(() => this.pick(SLOT_NONE)).child("None"))
-        .child(this.swatch("pc-active", set.active, current === SLOT_ACTIVE, t, 62, activeTip, "Active")))
+        .child(this.swatch("pc-active", set.active, current === SLOT_ACTIVE, t, 62, activeTip, "Active", 28)))
       .child(div().h(14))
       .children(set.rows.map((row) => v_flex().id(`pc-row-${row.id}`).mb(10)
         .child(div().h(16).mb(4).text_size(11).text_color(t.dim).child(row.label))
@@ -66,14 +67,15 @@ export default class PaneColors extends View {
       .child(this.outlineRow(t));
   }
 
-  // "Line under header": the theme's border line below every colored header, on by default; stays open on toggle.
+  // "Outline": the theme's border line below every colored header, on by default; stays open on toggle.
   outlineRow(t) {
     const on = readOutline(shared(PANE_OUTLINE_KEY));
-    return h_flex().id("pc-outline").h(OUTLINE_ROW_H).items_center().gap(8).border_t(1).border_color(t.border).cursor_pointer()
-      .tooltip("Line under header\nThe theme's border line below colored headers, for every pane")
+    return h_flex().id("pc-outline").h(OUTLINE_ROW_H).items_center().gap(8).border_t(1).border_color(t.border).text_color(t.muted).cursor_pointer()
+      .hover((s) => s.text_color(t.foreground))
+      .tooltip("Outline\nThe theme's border line below colored headers, for every pane")
       .on_click(() => setShared(PANE_OUTLINE_KEY, !on))
-      .child(div().flex_1().text_size(12).text_color(t.muted).child("Line under header"))
-      .child(h_flex().w(30).h(16).p(2).rounded(8).flex_none().bg(on ? t.accent : t.raised).border_1().border_color(on ? t.accent : t.border)
+      .child(div().flex_1().text_size(12).child("Outline"))
+      .child(h_flex().w(30).h(16).p(2).rounded(8).flex_none().items_center().bg(on ? t.accent : t.raised).border_1().border_color(on ? t.accent : t.border)
         .when(on, (el) => el.justify_end())
         .child(div().size(10).rounded(5).bg(on ? t.accent_foreground : t.dim)));
   }

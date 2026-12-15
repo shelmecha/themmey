@@ -6,7 +6,7 @@ import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { panes, props, run, theme, home, layoutOptions, shared, openOverlay } from "herdr";
 import { HEADER_THEMES } from "./header-themes.js";
-import { PANE_COLORS_KEY, PANE_OUTLINE_KEY, readOutline, readPicks, resolveSlot, paneLook, setFor, popupSize, mixHex } from "./header-colors.js";
+import { PANE_COLORS_KEY, PANE_OUTLINE_KEY, readOutline, readPicks, resolveSlot, paneLook, setFor, popupSize, mixHex, contrast } from "./header-colors.js";
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
@@ -133,8 +133,9 @@ export default class Pane extends View {
       .when(Boolean(look), el => el.bg(look.from))
       // A line under the header marks where the terminal starts. A header with its own color keeps the theme's border
       // line unless the popup turned it off; the Settings "Colored name" fill keeps the same box with no visible line.
-      .border_b(1)
-      .border_color(look ? (readOutline(shared(PANE_OUTLINE_KEY)) ? base.border : look.to) : filled ? base.accent : background ? t.hover : t.border)
+      // With the line turned off, a colored header has no bottom border at all, so a gradient isn't cut by a flat strip.
+      .when(!look || readOutline(shared(PANE_OUTLINE_KEY)), el => el.border_b(1))
+      .border_color(look ? base.border : filled ? base.accent : background ? t.hover : t.border)
       .when(!background, el => el.bg(t.background))
       .text_size(12.5)
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
@@ -147,10 +148,15 @@ export default class Pane extends View {
           .text_color(look ? look.text : p.focused ? t.foreground : t.muted).child(name))
         .when(Boolean(p.cwd), el => el
           .cursor_pointer()
-          .hover(s => s.bg(t.hover))
+          // On a colored header the hover shades away from the caption (darker under light text, lighter under dark
+          // text), so the name never loses contrast while the pointer is on it.
+          .hover(s => s.bg(look ? (contrast(look.text, "#000000") > contrast(look.text, "#FFFFFF") ? "#0000002E" : "#FFFFFF38") : t.hover))
           .on_click((_e, cx) => this.copyPath(p.cwd, cx)))
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); run("pane.rename", { pane }); }))
-      .when(this.copied, el => el.child(div().id(`ph-copied-${pane}`).flex_none().text_color(t.dim).child("Path copied")))
+      // On a gradient the flash can land anywhere along the bar, so it carries a patch of the bar's start, where its ink reads.
+      .when(this.copied, el => el.child(div().id(`ph-copied-${pane}`).flex_none()
+        .text_color(look && contrast(lead.dim, look.from) < 4.5 ? lead.foreground : lead.dim)
+        .when(sweep, f => f.px(6).rounded(4).bg(look.from)).child("Path copied")))
       .when(p.zoomed, el => el.child(h_flex().id(`ph-zoomed-${pane}`).flex_none().h(20).px(7).gap(5).items_center().rounded(6)
         .bg(t.accent + "24").text_size(11).font_medium().text_color(t.accent).cursor_pointer()
         .hover(s => s.bg(t.accent + "38")).tooltip("Show all panes")
