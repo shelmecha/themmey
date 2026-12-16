@@ -17,6 +17,7 @@
 <p align="center">
   <sub><b>WORKS WITH</b></sub><br>
   <a href="#what-a-pick-changes"><img alt="Claude Code" src="https://img.shields.io/badge/Claude%20Code-4a3547?style=flat-square"></a>
+  <a href="#what-a-pick-changes"><img alt="Pi" src="https://img.shields.io/badge/Pi-4a3547?style=flat-square"></a>
   <a href="#what-a-pick-changes"><img alt="VS Code" src="https://img.shields.io/badge/VS%20Code-4a3547?style=flat-square"></a>
   <a href="#what-a-pick-changes"><img alt="VSCodium" src="https://img.shields.io/badge/VSCodium-4a3547?style=flat-square"></a>
   <a href="#what-a-pick-changes"><img alt="Cursor" src="https://img.shields.io/badge/Cursor-4a3547?style=flat-square"></a>
@@ -49,6 +50,18 @@ Themmey is a theme picker for Claude Code on Windows, macOS, and Linux. Browse 2
 </p>
 
 ## Install
+
+### Pi coding agent
+
+From a checkout of this repository with Node.js 22.18+ or 24+, run:
+
+```bash
+node scripts/install-pi-themes.mjs --extension
+```
+
+This adds all 200 palettes (`themmey-<slug>.json`) to `$PI_CODING_AGENT_DIR/themes` (default `~/.pi/agent/themes`) for Pi's `/settings` → **Theme** picker, plus the `/themmey` command extension in `extensions/themmey.ts`. Run `node scripts/install-pi-themes.mjs --check --extension` to verify. Omit `--extension` to install only the 200 themes. Existing custom themes and settings are preserved.
+
+When Pi is installed (`~/.pi/agent/settings.json`), every `/themmey` pick from Claude Code, Antigravity (`agy`), Herdr, or Pi also updates `themes/themmey.json` and hot-reloads open Pi sessions live.
 
 ### Codex CLI
 
@@ -111,6 +124,7 @@ A pick updates the configured apps on your machine.
 | **Claude Code** | On your first pick, select **Themmey &lt;theme&gt; (picker)** in `/theme` once. If Themmey asks for a restart, restart Claude Code once. |
 | **IDEs** | VS Code, VS Code Insiders, VSCodium, Cursor, Windsurf, Antigravity IDE, and Antigravity. Colors apply to **Default Dark Modern / Dark Modern** or **Default Light Modern / Light Modern**. Switch to a different IDE theme to use that theme's own colors. Themmey preserves `//` comments in `settings.json` outside its three managed values. |
 | **Antigravity CLI (agy)** | If agy is installed, Themmey adds a status line (mode, model, context, and the `/rename` title in your theme's accent) and recolors it on every pick. A status line you configured yourself is never replaced, and a Themmey status line that you turned off (`"enabled": false`) stays off. It needs Node on your `PATH`. |
+| **Pi coding agent** | If Pi is installed (`~/.pi/agent/settings.json`), Themmey writes `themes/themmey.json` and sets `"theme": "themmey"` (leaving any custom non-Themmey theme alone), hot-reloading open Pi sessions live on every pick. |
 | **Terminals** | Windows Terminal (the active profile or the default profile), Ghostty, Kitty, Alacritty, iTerm2, Warp, Herdr, and Orca. Windows Terminal settings containing `//` comments are skipped. |
 
 Themmey also styles short reply labels and headings such as `FYI:` and `Done`.

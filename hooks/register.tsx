@@ -32,6 +32,7 @@ import {
   toItermDynamicProfile,
   toKittyTheme,
   toLiveTheme,
+  toPiTheme,
   orcaCandidates,
   toOrcaRequest,
   toOrcaAppearanceSnapshot,
@@ -50,6 +51,7 @@ import {
   updateOrcaSettings,
   updateStatusLineTheme,
   updateAgySettings,
+  updatePiSettings,
   updateVscodeSettingsWithState,
   nextWarpFile,
   updateWarpFont,
@@ -562,6 +564,8 @@ const BACKUP_SECTIONS = {
   herdrSettings: 'settings/herdr',
   herdrTuiConfig: 'settings/herdr-terminal',
   agySettings: 'settings/agy',
+  piSettings: 'settings/pi',
+  piTheme: 'themes/pi',
   theme: 'themes',
 } as const
 type BackupSection = keyof typeof BACKUP_SECTIONS
@@ -3072,7 +3076,10 @@ async function applyOutside(
   // 6. The Antigravity CLI (agy) status line: its colors, and its settings.json entry when agy is installed.
   const agy = async (notes: Notes) => void notes.push(...(await syncAgy($, root, theme, made)))
 
-  const apps = recoveryFence ? [retroApps] : [retroApps, kitty, iterm, alacritty, herdrTerminal, orca, accent, statusLine, agy]
+  // 7. Pi coding agent: live theme file (`themes/themmey.json`, hot-reloaded by Pi) and settings.json when Pi is installed.
+  const pi = async (notes: Notes) => void notes.push(...(await syncPi($, root, theme, made)))
+
+  const apps = recoveryFence ? [retroApps] : [retroApps, kitty, iterm, alacritty, herdrTerminal, orca, accent, statusLine, agy, pi]
   const written = await allDone(apps.map(async app => {
     const notes: Notes = []
     await app(notes)
@@ -3333,6 +3340,45 @@ async function syncAgy($: EngineInterface, root: string, theme: Theme, made: Set
   }
 }
 
+async function piAgentDir($: EngineInterface, root: string): Promise<string> {
+  const custom = (await $.env.get('PI_CODING_AGENT_DIR'))?.trim()
+  return custom ? fsPath(custom) : `${root}/.pi/agent`
+}
+
+/**
+ * Themes Pi coding agent (`<agent-dir>/themes/themmey.json` + `settings.json`). Does nothing when Pi has no
+ * settings file. Pi hot-reloads the active user theme whenever `themes/themmey.json` changes, so every Themmey
+ * pick recolors open Pi sessions live. A custom non-Themmey theme chosen by the person stays untouched.
+ */
+async function syncPi($: EngineInterface, root: string, theme: Theme, made: Set<string> | undefined): Promise<string[]> {
+  try {
+    const [custom, defaultExists] = await Promise.all([
+      $.env.get('PI_CODING_AGENT_DIR'),
+      $.fs.exists(`${root}/.pi/agent/settings.json`),
+    ])
+    const trimmed = custom?.trim()
+    if (!trimmed && !defaultExists) return []
+    const dir = trimmed ? fsPath(trimmed) : `${root}/.pi/agent`
+    const settings = `${dir}/settings.json`
+    const text = await readOr($, settings)
+    if (text === undefined) return []
+    const themePath = `${dir}/themes/${LIVE_SLUG}.json`
+    const oldTheme = await readOr($, themePath)
+    const content = JSON.stringify(toPiTheme(theme, LIVE_SLUG), null, 2) + '\n'
+    if (oldTheme !== content) {
+      if (oldTheme !== undefined) await backup($, root, 'piTheme', `${LIVE_SLUG}.json`, oldTheme, made)
+      await $.fs.write(themePath, content)
+    }
+    const next = updatePiSettings(text, LIVE_SLUG)
+    if (next === undefined) return ['Pi theme']
+    await backup($, root, 'piSettings', 'settings.json', text, made)
+    await $.fs.write(settings, next)
+    return ['Pi theme']
+  } catch (error) {
+    return [`Pi theme skipped (${String(error).slice(0, 80)})`]
+  }
+}
+
 /**
  * Claude Code's /theme picked a theme: if it is one of ours, bring the live theme file,
  * the terminals and the status lines along, so both commands leave the same result.
@@ -3348,10 +3394,16 @@ async function follow($: EngineInterface, preference: unknown): Promise<string[]
   const mods = await $.fs.exists(`${root}/.claude/mods`)
   const agy = (await $.fs.exists(`${root}/.gemini/antigravity-cli/settings.json`)) &&
     (await $.fs.exists(`${$.plugin.root.replace(/\\/g, '/')}/agy-statusline/statusline.mjs`))
+  const piDir = await piAgentDir($, root)
+  const piSettingsText = await readOr($, `${piDir}/settings.json`)
   const accentOk = !mods || (await readOr($, `${root}/.claude/mods/theme-accent.json`)) === JSON.stringify(toAccent(theme), null, 2) + '\n'
   const agyOk = !agy || (await readOr($, `${root}/.claude/themmey/agy-colors.json`)) === JSON.stringify(toAgyColors(theme), null, 2) + '\n'
+  const piOk =
+    piSettingsText === undefined ||
+    ((await readOr($, `${piDir}/themes/${LIVE_SLUG}.json`)) === JSON.stringify(toPiTheme(theme, LIVE_SLUG), null, 2) + '\n' &&
+      updatePiSettings(piSettingsText, LIVE_SLUG) === undefined)
   const liveOk = oldLive !== undefined ? oldLive === nextLive : mods ? accentOk : (await read($, followed)) === theme.slug
-  if (liveOk && accentOk && agyOk) return []
+  if (liveOk && accentOk && agyOk && piOk) return []
   const notes: string[] = []
   if (oldLive !== nextLive) {
     if (oldLive !== undefined) await backup($, root, 'theme', `${LIVE_SLUG}.json`, oldLive, undefined)
