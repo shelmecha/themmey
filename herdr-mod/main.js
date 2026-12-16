@@ -3,7 +3,7 @@
 
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { exec, theme, props, closeOverlay, checking, notify } from "herdr";
+import { exec, theme, props, closeOverlay, checking, notify, run, setShared } from "herdr";
 import { CATALOG } from "./catalog.js";
 import { CLI_PATH } from "./cli-path.js";
 
@@ -19,6 +19,12 @@ const OS_FILTERS = [
   { key: "mac", label: "Mac" },
   { key: "linux", label: "Linux" },
 ];
+const RENDER_MODES = [
+  { key: "auto", label: "Auto" },
+  { key: "grayscale", label: "Modern" },
+  { key: "aliased", label: "Retro" },
+];
+const ALL_RENDER_KEYS = new Set(["auto", "grayscale", "crisp", "cleartype", "aliased"]);
 const OS_ORDER = { windows: 0, mac: 1, linux: 2 };
 const HEADER_H = 24;
 const ROW_H = 32;
@@ -42,6 +48,10 @@ export default class ThemmeyPicker extends View {
     this.maxScroll = 0;
     this.favorites = [];
     this.windowsFont = true;
+    this.herdrRender = "auto";
+    this.lastSavedRender = "auto";
+    this.pendingRender = null;
+    this.openSettingsAfterDrain = false;
     this.fontStatuses = {};
     this.fontPromptDontAsk = false;
     this.confirmPrompt = null;
@@ -127,6 +137,8 @@ export default class ThemmeyPicker extends View {
       this.openedSlug = st.active;
       this.windowsFont = st.windowsFont !== false;
       this.openedFont = this.windowsFont;
+      this.herdrRender = ALL_RENDER_KEYS.has(st.herdrRender) ? st.herdrRender : "auto";
+      this.lastSavedRender = this.herdrRender;
       this.fontStatuses = st.fontStatuses && typeof st.fontStatuses === "object" ? st.fontStatuses : {};
       this.fontPromptDontAsk = Boolean(st.fontPromptDontAsk);
       this.baselineLoaded = true;
@@ -264,7 +276,7 @@ export default class ThemmeyPicker extends View {
       return;
     }
     cx.timer.after(TRY_ON_DELAY_MS, (cx) => {
-      if (seq !== this.trySeq || this.closingAction) return;
+      if (this.closed || seq !== this.trySeq || this.closingAction) return;
       this.enqueueTryOn({
         kind: "tryOn",
         slug: sel.slug,
@@ -278,6 +290,37 @@ export default class ThemmeyPicker extends View {
     this.running = true;
     cx.spawn(async (cx) => {
       while (true) {
+        if (this.pendingRender) {
+          const mode = this.pendingRender;
+          this.pendingRender = null;
+          setShared("themmey.render-applied", mode);
+          try {
+            const res = await exec("node", [CLI_PATH, "render", mode, "--json"], { timeout: 6000 });
+            const out = res.code === 0 && res.stdout ? JSON.parse(res.stdout) : null;
+            if (out?.ok) {
+              const confirmed = out.mode || mode;
+              this.lastSavedRender = confirmed;
+              setShared("themmey.render-applied", confirmed);
+              if (!this.closingAction) {
+                if (!this.pendingRender) this.herdrRender = confirmed;
+                this.statusNote = "";
+              }
+            } else {
+              if (!this.pendingRender) setShared("themmey.render-applied", "");
+              if (!this.closingAction) {
+                if (!this.pendingRender) this.herdrRender = this.lastSavedRender;
+                this.statusNote = "Render change failed";
+              }
+            }
+          } catch {
+            if (!this.pendingRender) setShared("themmey.render-applied", "");
+            if (!this.closingAction) {
+              if (!this.pendingRender) this.herdrRender = this.lastSavedRender;
+              this.statusNote = "Render change failed";
+            }
+          }
+          continue;
+        }
         if (this.finalJob) {
           const fin = this.finalJob;
           this.finalJob = null;
@@ -312,7 +355,10 @@ export default class ThemmeyPicker extends View {
       this.running = false;
       if (this.finalCloseAfterDrain) {
         this.finalCloseAfterDrain = false;
+        const openSettings = this.openSettingsAfterDrain;
+        this.openSettingsAfterDrain = false;
         this.closeNow();
+        if (openSettings) run("app.settings", { section: "look" });
       } else {
         cx.notify();
       }
@@ -401,6 +447,38 @@ export default class ThemmeyPicker extends View {
       fontFlag: this.windowsFont ? "--font" : "--no-font",
     }, cx);
     cx.notify();
+  }
+
+  setHerdrRender(mode, cx) {
+    if (this.confirmPrompt || this.closingAction || !this.baselineLoaded) return;
+    if (!ALL_RENDER_KEYS.has(mode)) return;
+    if (this.herdrRender === mode && !this.pendingRender) return;
+    this.herdrRender = mode;
+    this.pendingRender = mode;
+    this.runQueue(cx);
+    cx.notify();
+  }
+
+  cycleHerdrRender(cx) {
+    const idx = RENDER_MODES.findIndex((m) => m.key === this.herdrRender);
+    const next = RENDER_MODES[(idx + 1) % RENDER_MODES.length];
+    this.setHerdrRender(next.key, cx);
+  }
+
+  openLookSettings(cx) {
+    if (this.confirmPrompt || this.closingAction) return;
+    if (!this.running && !this.pendingRender && !this.dirtyTryOn) {
+      this.closingAction = true;
+      this.trySeq++;
+      this.pendingTryOn = null;
+      this.closeNow();
+      run("app.settings", { section: "look" });
+      return;
+    }
+    this.query = "";
+    this.input.set_value("");
+    this.openSettingsAfterDrain = true;
+    this.cancelOrUndo(cx);
   }
 
   toggleFav(cx) {
@@ -705,8 +783,11 @@ export default class ThemmeyPicker extends View {
     this.pendingTryOn = null;
     const fontChanged = this.windowsFont !== this.openedFont;
     if ((!this.dirtyTryOn && !fontChanged) || (!this.openedSlug && !fontChanged)) {
-      if (!this.running) {
+      if (!this.running && !this.pendingRender) {
+        const openSettings = this.openSettingsAfterDrain;
+        this.openSettingsAfterDrain = false;
         this.closeNow();
+        if (openSettings) run("app.settings", { section: "look" });
       } else {
         this.finalCloseAfterDrain = true;
         this.statusNote = "Closing…";
@@ -971,6 +1052,7 @@ export default class ThemmeyPicker extends View {
         } else if (e.modifiers.control && k === "r") this.pickRandom(cx);
         else if (e.modifiers.control && k === "f") this.toggleFav(cx);
         else if (e.modifiers.control && k === "t") this.toggleFont(cx);
+        else if (e.modifiers.control && k === "g") this.cycleHerdrRender(cx);
         else return;
         cx.stop_propagation();
       })
@@ -1140,6 +1222,55 @@ export default class ThemmeyPicker extends View {
             ),
           ),
       )
+      .child(
+        h_flex()
+          .id("thm-render-bar")
+          .gap(4)
+          .items_center()
+          .child(
+            div()
+              .pr(3)
+              .text_size(11)
+              .text_color(t.dim)
+              .tooltip("Text render for all themes (Ctrl+G): Auto, Modern, or Retro.")
+              .child("Render"),
+          )
+          .children(
+            RENDER_MODES.map((m) => {
+              const active = this.baselineLoaded && m.key === this.herdrRender;
+              return div()
+                .id(`thm-render-${m.key}`)
+                .px(7)
+                .py(2)
+                .rounded(5)
+                .text_size(11)
+                .when(active, (b) => b.bg(t.selected).text_color(t.foreground).font_semibold())
+                .when(!active, (b) => b.text_color(t.muted))
+                .when(this.baselineLoaded, (b) =>
+                  b
+                    .cursor_pointer()
+                    .hover((s) => (active ? s : s.bg(t.hover).text_color(t.foreground)))
+                    .on_click((_e, cx) => this.setHerdrRender(m.key, cx)),
+                )
+                .child(m.label);
+            }),
+          )
+          .child(div().flex_1())
+          .child(
+            div()
+              .id("thm-spacing-link")
+              .px(7)
+              .py(2)
+              .rounded(5)
+              .text_size(11)
+              .text_color(t.muted)
+              .cursor_pointer()
+              .tooltip("Open Herdr Settings → Look for line height, cell width, font & weight")
+              .hover((s) => s.bg(t.hover).text_color(t.foreground))
+              .on_click((_e, cx) => this.openLookSettings(cx))
+              .child("Spacing →"),
+          ),
+      )
       .when(this.section === "os", (el) =>
         el.child(
           h_flex()
@@ -1278,7 +1409,7 @@ export default class ThemmeyPicker extends View {
                 .on_click((_e, cx) => this.loadState(cx))
                 .child("Enter to retry"))
               .child("Esc to close")
-            : this.stateLoading ? "Esc to close" : this.statusNote || (this.confirmPrompt ? "User-level install" : "^R random · ^F fav · ^T font")),
+            : this.stateLoading ? "Esc to close" : this.statusNote || (this.confirmPrompt ? "User-level install" : "^R random · ^F fav · ^T font · ^G render")),
       );
   }
 }

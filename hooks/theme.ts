@@ -290,6 +290,16 @@ export type RetroCursorSpec = {
   blink: boolean
 }
 export type RetroAntialiasing = 'aliased' | 'cleartype' | 'grayscale'
+export type HerdrRenderMode = RetroAntialiasing | 'crisp'
+export type HerdrRenderPreference = 'auto' | HerdrRenderMode
+export const HERDR_RENDER_MODES: readonly HerdrRenderPreference[] = ['auto', 'grayscale', 'crisp', 'cleartype', 'aliased']
+export function normalizeHerdrRenderMode(value: unknown): HerdrRenderPreference | undefined {
+  if (typeof value !== 'string') return undefined
+  const low = value.trim().toLowerCase()
+  if (low === 'modern') return 'grayscale'
+  if (low === 'retro') return 'aliased'
+  return (HERDR_RENDER_MODES as readonly string[]).includes(low) ? (low as HerdrRenderPreference) : undefined
+}
 export type RetroPlatform = 'windows' | 'macos' | 'linux'
 export type RetroFontOptions = {
   platform?: RetroPlatform
@@ -1935,12 +1945,18 @@ export function updateHerdrFonts(
   return { text: matchStyle(text, JSON.stringify(next, null, 2) + '\n'), state: nextState }
 }
 
-type HerdrRenderTarget = { antialiasingMode: RetroAntialiasing; font?: string }
+type HerdrRenderTarget = { antialiasingMode: HerdrRenderMode; font?: string }
 
 export const DEFAULT_HERDR_RENDER = '{\n  "antialiasingMode": "cleartype"\n}\n'
 
-/** Normal palettes smooth glyph edges without a retro face filter. OS themes keep their own rules. */
-export function herdrRenderTarget(theme: Theme, font: RetroFontSpec | undefined, shimInstalled: boolean): HerdrRenderTarget | undefined {
+/** Applies an explicit render mode across all themes (OS and non-OS), or 'auto' for each theme's default (era rendering on OS themes, grayscale on regular palettes). */
+export function herdrRenderTarget(
+  theme: Theme,
+  font: RetroFontSpec | undefined,
+  shimInstalled: boolean,
+  renderPref: HerdrRenderPreference = 'auto',
+): HerdrRenderTarget | undefined {
+  if (renderPref !== 'auto') return shimInstalled ? { antialiasingMode: renderPref } : undefined
   if (!isOsTheme(theme)) return shimInstalled ? { antialiasingMode: 'grayscale' } : undefined
   return font ? { antialiasingMode: font.antialiasingMode, font: font.face } : undefined
 }
@@ -1951,6 +1967,7 @@ export function updateHerdrRender(
   want: HerdrRenderTarget | undefined,
   state: HerdrRetroState = {},
   fontUserOwned = false,
+  forceAa = false,
 ): { text: string | undefined; antialiasingMode?: RetroSlot<string>; renderFont?: RetroSlot<string> } {
   let obj: Record<string, unknown> = {}
   if (text?.trim()) {
@@ -1973,14 +1990,25 @@ export function updateHerdrRender(
   const hasFont = text !== undefined && Object.hasOwn(obj, 'font') && typeof obj.font === 'string'
   const curFont = hasFont ? (obj.font as string) : undefined
 
-  const effectiveAa = fontUserOwned ? undefined : want?.antialiasingMode
-  const effectiveFont = fontUserOwned ? undefined : want?.font
+  const suppressForUserFont = fontUserOwned && Boolean(want?.font)
+  const effectiveAa = suppressForUserFont ? undefined : want?.antialiasingMode
+  const effectiveFont = suppressForUserFont ? undefined : want?.font
   const inferredFontSlot: RetroSlot<string> | undefined =
     state.renderFont ??
-    (state.antialiasingMode && !state.antialiasingMode.hadKey && typeof state.font?.applied === 'string'
+    (hasFont && state.antialiasingMode && !state.antialiasingMode.hadKey && typeof state.font?.applied === 'string'
       ? { hadKey: false, applied: state.font.applied }
       : undefined)
-  const aaRes = syncSlot(effectiveHasAa, effectiveCurAa, effectiveAa, state.antialiasingMode)
+  const aaSlot: RetroSlot<string> | undefined =
+    forceAa && state.antialiasingMode
+      ? effectiveHasAa
+        ? {
+            hadKey: state.antialiasingMode.hadKey,
+            ...(state.antialiasingMode.hadKey ? { original: state.antialiasingMode.original } : {}),
+            applied: effectiveCurAa as string,
+          }
+        : undefined
+      : state.antialiasingMode
+  const aaRes = syncSlot(effectiveHasAa, effectiveCurAa, effectiveAa, aaSlot)
   const fontRes = syncSlot(hasFont, curFont, effectiveFont, inferredFontSlot)
 
   if (!aaRes.write && !fontRes.write) {

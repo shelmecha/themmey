@@ -45,6 +45,48 @@ export const HERDR_PANE_OPTION = {
   ],
 };
 
+// Settings > Look > Text render, synced live to Themmey + render.json across all themes (OS and non-OS).
+export const HERDR_RENDER_OPTION = {
+  kind: 'choice',
+  label: 'Text render',
+  description: 'Modern (smooth) or Retro (crisp 1-bit) on any theme. Auto uses Modern normally and era rendering on OS themes.',
+  default: 'auto',
+  choices: [
+    { value: 'auto', label: 'Auto' },
+    { value: 'grayscale', label: 'Modern' },
+    { value: 'aliased', label: 'Retro' },
+  ],
+};
+
+// Earlier Text render option shapes so plain reinstalls upgrade them while leaving user-edited options alone.
+const HERDR_RENDER_OPTION_PRIOR = [
+  {
+    kind: 'choice',
+    label: 'Text render',
+    description: 'How terminal text renders on non-OS themes. OS themes keep their authentic era rendering.',
+    default: 'grayscale',
+    choices: [
+      { value: 'grayscale', label: 'Grayscale' },
+      { value: 'crisp', label: 'Crisp' },
+      { value: 'cleartype', label: 'ClearType' },
+      { value: 'aliased', label: 'Aliased' },
+    ],
+  },
+  {
+    kind: 'choice',
+    label: 'Text render',
+    description: "How terminal text renders across all themes. Auto uses each theme's default (era rendering on OS themes).",
+    default: 'auto',
+    choices: [
+      { value: 'auto', label: 'Auto' },
+      { value: 'grayscale', label: 'Grayscale' },
+      { value: 'crisp', label: 'Crisp' },
+      { value: 'cleartype', label: 'ClearType' },
+      { value: 'aliased', label: 'Aliased' },
+    ],
+  },
+];
+
 // What Settings > Look > Pane header said in earlier releases: a layout that still holds one of these gets the current text.
 const HERDR_PANE_OPTION_PRIOR_DESCRIPTIONS = ["What each pane's header shows. Right-click the name to copy the path."];
 // Option objects compared by content, so a layout file with its keys in another order still counts as the same.
@@ -57,6 +99,10 @@ const sameOption = (a, b) => canonical(a) === canonical(b);
 function isThemmeyPaneOption(option) {
   const text = canonical(option);
   return [HERDR_PANE_OPTION.description, ...HERDR_PANE_OPTION_PRIOR_DESCRIPTIONS].some((description) => text === canonical({ ...HERDR_PANE_OPTION, description }));
+}
+function isThemmeyRenderOption(option) {
+  const text = canonical(option);
+  return [HERDR_RENDER_OPTION, ...HERDR_RENDER_OPTION_PRIOR].some((candidate) => text === canonical(candidate));
 }
 
 const RUNTIME_FILES = [
@@ -237,7 +283,7 @@ export function buildHeaderThemesModule() {
 }
 
 // Writes the pane header mod and its color popup, each a folder of its own with the shared files beside it.
-function installHerdrPaneMods(herdrHome) {
+function installHerdrPaneMods(herdrHome, cliTarget) {
   const modsDir = join(herdrHome, 'mods');
   const generated = buildHeaderThemesModule();
   for (const [name, src, extra] of [[HERDR_PANE_MOD, HERDR_PANE_SRC, ['palette.svg']], [HERDR_COLORS_MOD, HERDR_COLORS_SRC, []]]) {
@@ -247,6 +293,9 @@ function installHerdrPaneMods(herdrHome) {
     for (const file of extra) cpSync(join(src, file), join(dir, file), { force: true });
     for (const file of PANE_SHARED_FILES) cpSync(join(HERDR_PANE_SRC, file), join(dir, file), { force: true });
     writeFileSync(join(dir, PANE_GENERATED_FILE), generated, 'utf8');
+    if (name === HERDR_PANE_MOD && cliTarget) {
+      writeFileSync(join(dir, 'cli-path.js'), `export const CLI_PATH = ${JSON.stringify(cliTarget)};\n`, 'utf8');
+    }
   }
 }
 
@@ -368,21 +417,36 @@ export function wireHerdrPaneHeader(herdrHome, layoutName) {
     layout.options.pane_header = structuredClone(HERDR_PANE_OPTION);
     changed = true;
   }
+  if (!layout.options.text_render || (isThemmeyRenderOption(layout.options.text_render) && !sameOption(layout.options.text_render, HERDR_RENDER_OPTION))) {
+    layout.options.text_render = structuredClone(HERDR_RENDER_OPTION);
+    changed = true;
+  }
   if (changed) writeHerdrLayout(path, raw, layout);
   return { layout: layoutName, path, changed };
 }
 
-/** Every layout already wired to Themmey's header gets the current Pane header option text when it still holds an
- *  earlier release's wording, so a plain reinstall updates them all; an option the person edited stays. */
+/** Every layout already wired to Themmey's header gets the current Pane header and Text render options when they still
+ *  hold an earlier release's wording (or when Text render is not present yet); options the person edited stay. */
 export function refreshHerdrPaneOptions(herdrHome) {
   const refreshed = [];
   for (const name of herdrPaneHeaderLayouts(herdrHome)) {
     const path = join(herdrHome, 'layouts', `${name}.json`);
     try {
       const { raw, layout } = readHerdrLayout(path);
+      if (layout.options !== undefined && (!layout.options || typeof layout.options !== 'object' || Array.isArray(layout.options))) continue;
+      let changed = false;
       const option = layout.options?.pane_header;
-      if (!option || !isThemmeyPaneOption(option) || sameOption(option, HERDR_PANE_OPTION)) continue;
-      layout.options.pane_header = structuredClone(HERDR_PANE_OPTION);
+      if (option && isThemmeyPaneOption(option) && !sameOption(option, HERDR_PANE_OPTION)) {
+        layout.options.pane_header = structuredClone(HERDR_PANE_OPTION);
+        changed = true;
+      }
+      if (!layout.options) layout.options = {};
+      const renderOpt = layout.options.text_render;
+      if (!renderOpt || (isThemmeyRenderOption(renderOpt) && !sameOption(renderOpt, HERDR_RENDER_OPTION))) {
+        layout.options.text_render = structuredClone(HERDR_RENDER_OPTION);
+        changed = true;
+      }
+      if (!changed) continue;
       writeHerdrLayout(path, raw, layout);
       refreshed.push(name);
     } catch {
@@ -417,9 +481,12 @@ function unwireHerdrPaneHeader(herdrHome) {
       changed = true;
     }
     if (!changed) continue;
-    // The option goes only when it is still the one Themmey added.
+    // Options go only when they are still the ones Themmey added.
     if (layout.options && isThemmeyPaneOption(layout.options.pane_header)) {
       delete layout.options.pane_header;
+    }
+    if (layout.options && isThemmeyRenderOption(layout.options.text_render)) {
+      delete layout.options.text_render;
     }
     writeHerdrLayout(path, raw, layout);
     restored.push(name);
@@ -494,7 +561,7 @@ export function installAgyAndHerdr(opts = parseInstallArgs([])) {
       }
     }
     // The pane header and its color popup are rewritten from the repo at every install, so a lost or edited copy comes back.
-    installHerdrPaneMods(opts.herdrHome);
+    installHerdrPaneMods(opts.herdrHome, cliTarget);
     refreshHerdrPaneOptions(opts.herdrHome);
     herdrInstalled = true;
   }
@@ -547,7 +614,7 @@ export function statusAgyAndHerdr(opts = parseInstallArgs(['--status'])) {
     pluginDir,
     herdrInstalled: existsSync(join(herdrModDir, 'mod.json')) && existsSync(join(herdrModDir, 'main.js')),
     herdrModDir,
-    herdrPaneInstalled: complete(herdrPaneDir) && existsSync(join(herdrPaneDir, 'palette.svg')),
+    herdrPaneInstalled: complete(herdrPaneDir) && existsSync(join(herdrPaneDir, 'palette.svg')) && existsSync(join(herdrPaneDir, 'cli-path.js')),
     herdrPaneColorsInstalled: complete(herdrColorsDir),
     herdrPaneLayouts: herdrPaneHeaderLayouts(opts.herdrHome),
     herdrPaneBase: herdrPaneBaseState(opts.herdrHome),

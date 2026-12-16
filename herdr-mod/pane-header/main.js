@@ -4,11 +4,17 @@
 // agy-plugin/install.mjs installs it as `mods/themmey-pane`; HERDR_PANE_BASE there records the header it starts from.
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { panes, props, run, theme, home, layoutOptions, shared, openOverlay } from "herdr";
+import { panes, props, run, theme, home, layoutOptions, shared, setShared, openOverlay, exec, checking } from "herdr";
+import { CLI_PATH } from "./cli-path.js";
 import { HEADER_THEMES } from "./header-themes.js";
 import { PANE_COLORS_KEY, PANE_OUTLINE_KEY, readOutline, readPicks, resolveSlot, paneLook, setFor, popupSize, mixHex, contrast } from "./header-colors.js";
 
 const HEX = /^#[0-9a-f]{6}$/i;
+const RENDER_OPT_KEY = "themmey.render-opt";
+const RENDER_APPLIED_KEY = "themmey.render-applied";
+const VALID_RENDERS = new Set(["auto", "grayscale", "crisp", "cleartype", "aliased"]);
+let renderSyncing = false;
+let pendingLayoutRender = null;
 
 function icon(p, size, color) {
   if (!p?.icon) return null;
@@ -88,7 +94,43 @@ export default class Pane extends View {
       .child(svg(src).size(14));
   }
 
-  render() {
+  syncTextRenderOption(cx) {
+    if (checking()) return;
+    const opt = layoutOptions()?.text_render;
+    if (typeof opt !== "string" || !VALID_RENDERS.has(opt)) return;
+    const seen = shared(RENDER_OPT_KEY);
+    if (seen === undefined) {
+      setShared(RENDER_OPT_KEY, opt);
+      return;
+    }
+    if (seen === opt) return;
+    setShared(RENDER_OPT_KEY, opt);
+    if (shared(RENDER_APPLIED_KEY) === opt) return;
+    setShared(RENDER_APPLIED_KEY, opt);
+    if (!cx || typeof cx.spawn !== "function") return;
+    pendingLayoutRender = opt;
+    if (renderSyncing) return;
+    renderSyncing = true;
+    cx.spawn(async () => {
+      try {
+        while (pendingLayoutRender) {
+          const next = pendingLayoutRender;
+          pendingLayoutRender = null;
+          let ok = false;
+          try {
+            const res = await exec("node", [CLI_PATH, "render", next, "--json"], { timeout: 6000 });
+            ok = res?.code === 0;
+          } catch {}
+          if (!ok && !pendingLayoutRender) setShared(RENDER_APPLIED_KEY, "");
+        }
+      } finally {
+        renderSyncing = false;
+      }
+    });
+  }
+
+  render(cx) {
+    this.syncTextRenderOption(cx);
     const pane = props()?.pane;
     const all = panes();
     const p = all.find(p => p.pane === pane);

@@ -15,6 +15,7 @@ use std::time::{Duration, Instant, SystemTime};
 pub enum RenderMode {
     Aliased,
     Grayscale,
+    Crisp,
     ClearType,
 }
 
@@ -367,6 +368,7 @@ pub fn parse_render_json(input: &str) -> RenderConfig {
                     mode = match val.trim().to_ascii_lowercase().as_str() {
                         "aliased" => RenderMode::Aliased,
                         "grayscale" => RenderMode::Grayscale,
+                        "crisp" => RenderMode::Crisp,
                         _ => RenderMode::ClearType,
                     };
                 } else {
@@ -378,6 +380,7 @@ pub fn parse_render_json(input: &str) -> RenderConfig {
                     zoom_mode = match val.trim().to_ascii_lowercase().as_str() {
                         "aliased" => RenderMode::Aliased,
                         "grayscale" => RenderMode::Grayscale,
+                        "crisp" => RenderMode::Crisp,
                         _ => RenderMode::ClearType,
                     };
                 } else {
@@ -649,6 +652,7 @@ mod win {
     const PAGE_READWRITE: u32 = 0x04;
 
     const DWRITE_RENDERING_MODE1_ALIASED: i32 = 1;
+    const DWRITE_RENDERING_MODE1_NATURAL: i32 = 4;
     const DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC: i32 = 5;
     const DWRITE_RENDERING_MODE1_OUTLINE: i32 = 6;
     const DWRITE_MEASURING_MODE_NATURAL: i32 = 0;
@@ -1437,6 +1441,27 @@ mod win {
                             return hr;
                         }
                     }
+                    RenderMode::Crisp => {
+                        // Pixel-row-snapped natural grayscale (crisp horizontal/vertical stems, no RGB fringing).
+                        let dip = if pixels_per_dip > 0.0 { pixels_per_dip } else { 1.0 };
+                        let sy = (origin_y * dip).round() / dip;
+                        let mut inner: *mut c_void = null_mut();
+                        let hr = orig(
+                            this,
+                            glyph_run,
+                            pixels_per_dip,
+                            transform,
+                            DWRITE_RENDERING_MODE1_NATURAL,
+                            DWRITE_MEASURING_MODE_NATURAL,
+                            origin_x,
+                            sy,
+                            &mut inner,
+                        );
+                        if hr >= 0 && !inner.is_null() {
+                            *out_analysis = MonoGlyphRunAnalysis::wrap(inner, AnalysisAdapter::AverageClearTypeToGray);
+                            return hr;
+                        }
+                    }
                     RenderMode::ClearType => {
                         let rm = smoothed_rendering_mode(rendering_mode);
                         let mut inner: *mut c_void = null_mut();
@@ -1540,6 +1565,26 @@ mod win {
                             DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
                             origin_x,
                             origin_y,
+                            &mut inner,
+                        );
+                        if hr >= 0 && !inner.is_null() {
+                            *out_analysis = MonoGlyphRunAnalysis::wrap(inner, AnalysisAdapter::PromoteAliasedTo3x1);
+                            return hr;
+                        }
+                    }
+                    RenderMode::Crisp => {
+                        // Grid-fitted vertical-pixel-snapped grayscale: sharper stems than symmetric grayscale without RGB fringing.
+                        let mut inner: *mut c_void = null_mut();
+                        let hr = orig(
+                            this,
+                            glyph_run,
+                            transform,
+                            DWRITE_RENDERING_MODE1_NATURAL,
+                            DWRITE_MEASURING_MODE_NATURAL,
+                            DWRITE_GRID_FIT_MODE_ENABLED,
+                            DWRITE_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+                            origin_x,
+                            origin_y.round(),
                             &mut inner,
                         );
                         if hr >= 0 && !inner.is_null() {
@@ -1736,6 +1781,11 @@ mod tests {
         assert!(multi.matches_family("LUCIDA CONSOLE"));
         assert!(multi.matches_family("Consolas"));
         assert!(!multi.matches_family("JetBrains Mono"));
+
+        let crisp = parse_render_json(r#"{"antialiasingMode":"crisp","zoomAntialiasingMode":"crisp"}"#);
+        assert_eq!(crisp.mode, RenderMode::Crisp);
+        assert_eq!(crisp.zoom_mode, RenderMode::Crisp);
+        assert_eq!(crisp.scope, RenderScope::All);
     }
 
     #[test]
@@ -2067,6 +2117,12 @@ mod tests {
             assert!(grayscale.chunks_exact(3).all(|c| c[0] == c[1] && c[1] == c[2]));
             assert!(grayscale.iter().any(|&b| b != 0 && b != 255));
 
+            // 2b. Crisp: pure grayscale (no RGB fringing) with grid-fitted natural stems.
+            let crisp = rasterize(r#"{"antialiasingMode":"crisp","font":"Lucida Console"}"#);
+            assert!(crisp.chunks_exact(3).all(|c| c[0] == c[1] && c[1] == c[2]));
+            assert!(crisp.iter().any(|&b| b != 0 && b != 255));
+            assert_ne!(crisp, aliased);
+
             // 3. ClearType: slanted 'A' produces subpixel RGB differences.
             let cleartype = rasterize(r#"{"antialiasingMode":"cleartype","font":"Lucida Console"}"#);
             assert!(cleartype.chunks_exact(3).any(|c| c[0] != c[2]));
@@ -2120,6 +2176,9 @@ mod tests {
             let v0_gray = rasterize_v0(r#"{"antialiasingMode":"grayscale","font":"Lucida Console"}"#);
             assert!(v0_gray.chunks_exact(3).all(|c| c[0] == c[1] && c[1] == c[2]));
             assert!(v0_gray.iter().any(|&b| b != 0 && b != 255));
+            let v0_crisp = rasterize_v0(r#"{"antialiasingMode":"crisp","font":"Lucida Console"}"#);
+            assert!(v0_crisp.chunks_exact(3).all(|c| c[0] == c[1] && c[1] == c[2]));
+            assert!(v0_crisp.iter().any(|&b| b != 0 && b != 255));
 
             // 6. Hinted vector TrueType fonts (Lucida Console) stay 1-bit aliased even at fractional sizes like 14.4px.
             let lucon_zoomed = DWriteGlyphRun {

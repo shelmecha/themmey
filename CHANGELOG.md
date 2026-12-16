@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.14.0
+
+- Configurable Herdr text rendering (`herdr-render/src/lib.rs`, `hooks/theme.ts`, `hooks/register.tsx`, `agy-plugin/themmey-cli.mjs`, `agy-plugin/install.mjs`, `herdr-mod/main.js`, `herdr-mod/pane-header/main.js`):
+  - Added **Text render** (`Auto` · `Modern` · `Retro`) to both **Herdr Settings → Look → Layout options** (`options.text_render`) and Themmey's Herdr picker (visible across all tabs, `Ctrl+G`), plus a **Spacing →** shortcut straight to Herdr's native line-height, cell-width, font, and weight controls.
+  - Works uniformly across both OS and non-OS themes: **Modern** (`grayscale`) and **Retro** (`aliased`) apply to any theme while preserving user-owned font filters; **Auto** restores each theme's default (era rendering on OS themes, smooth grayscale on regular themes). CLI (`/themmey render`, `themmey-cli.mjs render`) also supports `crisp` (grid-fitted grayscale via `DWRITE_RENDERING_MODE1_NATURAL` in `dwrite.dll`) and `cleartype`.
+  - Two-way sync between Herdr Settings, Themmey's picker, `render.json`, and `settings.json` prevents feedback loops, preserves CRLF/LF style, and refreshes existing wired layouts cleanly on `node agy-plugin/install.mjs`.
+
 ## 0.13.0
 
 - Pi coding agent support (`hooks/theme.ts`, `hooks/register.tsx`, `scripts/install-pi-themes.mjs`, `pi-extension/themmey.ts`):

@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { readThemes } from '../scripts/build-site-data.mjs';
 import { extractThemmeyCommand, handlePreInvocation, unwrapAgyUserPrompt } from './agy-hook.mjs';
-import { HERDR_COLORS_MOD, HERDR_PANE_OPTION, refreshHerdrPaneOptions, buildCatalogModule, buildHeaderThemesModule, installAgyAndHerdr, parseInstallArgs, statusAgyAndHerdr, uninstallAgyAndHerdr, wireHerdrPaneHeader } from './install.mjs';
+import { HERDR_COLORS_MOD, HERDR_PANE_OPTION, HERDR_RENDER_OPTION, refreshHerdrPaneOptions, buildCatalogModule, buildHeaderThemesModule, installAgyAndHerdr, parseInstallArgs, statusAgyAndHerdr, uninstallAgyAndHerdr, wireHerdrPaneHeader } from './install.mjs';
 import {
   FONT_PROMPT_MAX,
   FONT_PROMPT_TTL_MS,
@@ -318,6 +318,63 @@ test('themmey-cli applies themes, syncs Herdr/WT/agy/Claude, deduplicates picker
     assert.deepEqual(f1.favorites, ['nord', 'dracula']);
     assert.equal(readFileSync(signedStorePath, 'utf8'), signedStoreRaw);
 
+    // 3b. Herdr render setting works uniformly across OS and non-OS themes, supports modern/retro aliases, and 'auto' restores era rendering.
+    const rBad = await runThemmeyCli(['render', 'bogus'], { env, root: REPO_ROOT });
+    assert.equal(rBad.ok, false);
+
+    const rModern = await runThemmeyCli(['render', 'modern'], { env, root: REPO_ROOT });
+    assert.equal(rModern.ok, true);
+    assert.equal(rModern.mode, 'grayscale');
+    assert.deepEqual(JSON.parse(readFileSync(herdrRender, 'utf8')), { antialiasingMode: 'grayscale' });
+
+    const rRetro = await runThemmeyCli(['render', 'retro'], { env, root: REPO_ROOT });
+    assert.equal(rRetro.ok, true);
+    assert.equal(rRetro.mode, 'aliased');
+    assert.deepEqual(JSON.parse(readFileSync(herdrRender, 'utf8')), { antialiasingMode: 'aliased' });
+
+    const rCrisp = await runThemmeyCli(['render', 'crisp'], { env, root: REPO_ROOT });
+    assert.equal(rCrisp.ok, true);
+    assert.equal(rCrisp.mode, 'crisp');
+    assert.equal(rCrisp.applied, true);
+    assert.deepEqual(JSON.parse(readFileSync(herdrRender, 'utf8')), { antialiasingMode: 'crisp' });
+
+    const stAfterRender = await runThemmeyCli(['state'], { env, root: REPO_ROOT });
+    assert.equal(stAfterRender.herdrRender, 'crisp');
+
+    // Switching to an OS theme keeps explicit 'crisp'; setting 'cleartype' applies on OS too; 'auto' restores era aliased.
+    const tOs = await runThemmeyCli(['apply', 'qbasic', '--font', '--try-on', '--herdr-preview', '--picker-session', 'sess1'], { env, root: REPO_ROOT });
+    assert.equal(tOs.ok, true);
+    assert.deepEqual(JSON.parse(readFileSync(herdrRender, 'utf8')), { antialiasingMode: 'crisp' });
+
+    const rWhileOs = await runThemmeyCli(['render', 'cleartype'], { env, root: REPO_ROOT });
+    assert.equal(rWhileOs.ok, true);
+    assert.equal(rWhileOs.applied, true);
+    assert.deepEqual(JSON.parse(readFileSync(herdrRender, 'utf8')), { antialiasingMode: 'cleartype' });
+
+    // With windowsFont persisted false, 'auto' on an OS theme restores default cleartype; with --font kept, 'auto' restores era aliased.
+    const rAutoNoFont = await runThemmeyCli(['render', 'auto'], { env, root: REPO_ROOT });
+    assert.equal(rAutoNoFont.ok, true);
+    assert.equal(rAutoNoFont.applied, true);
+    assert.equal(JSON.parse(readFileSync(herdrRender, 'utf8')).antialiasingMode, 'cleartype');
+
+    const tOsFont = await runThemmeyCli(['apply', 'qbasic', '--font', '--skip-font-prompt'], { env, root: REPO_ROOT });
+    assert.equal(tOsFont.ok, true);
+    assert.equal(JSON.parse(readFileSync(herdrRender, 'utf8')).antialiasingMode, 'aliased');
+
+    const rCrispOs = await runThemmeyCli(['render', 'crisp'], { env, root: REPO_ROOT });
+    assert.equal(rCrispOs.ok, true);
+    assert.deepEqual(JSON.parse(readFileSync(herdrRender, 'utf8')), { antialiasingMode: 'crisp' });
+
+    const rAutoOs = await runThemmeyCli(['render', 'auto'], { env, root: REPO_ROOT });
+    assert.equal(rAutoOs.ok, true);
+    assert.equal(rAutoOs.applied, true);
+    assert.equal(JSON.parse(readFileSync(herdrRender, 'utf8')).antialiasingMode, 'aliased');
+    assert.equal(JSON.parse(readFileSync(herdrRender, 'utf8')).font, 'BigBlueTermPlus Nerd Font Mono');
+
+    const tBack = await runThemmeyCli(['apply', 'dracula', '--no-font', '--try-on', '--herdr-preview', '--picker-session', 'sess1'], { env, root: REPO_ROOT });
+    assert.equal(tBack.ok, true);
+    assert.deepEqual(JSON.parse(readFileSync(herdrRender, 'utf8')), { antialiasingMode: 'grayscale' });
+
     // 4. PreInvocation hook returns inline user_markdown card and deduplicates same explicit user step.
     const transcript = join(dir, 'transcript.jsonl');
     writeFileSync(transcript, JSON.stringify({ source: 'USER_EXPLICIT', step_index: 4 }) + '\n');
@@ -491,7 +548,8 @@ test('install.mjs keeps the Herdr pane header: restores the mod, wires a duplica
     assert.equal(after.children[0].content.pane.header.content.mod, 'themmey-pane');
     assert.equal(after.options.pane_gaps.set['4'].main.content.pane.header.content.mod, 'themmey-pane');
     assert.deepEqual(after.options.pane_header, HERDR_PANE_OPTION);
-    assert.deepEqual(Object.keys(after.options), ['pane_gaps', 'pane_header']);
+    assert.deepEqual(after.options.text_render, HERDR_RENDER_OPTION);
+    assert.deepEqual(Object.keys(after.options), ['pane_gaps', 'pane_header', 'text_render']);
     assert.equal(after.children[0].content.pane.header.height, 32);
     assert.deepEqual(statusAgyAndHerdr(base).herdrPaneLayouts, ['mine']);
 
@@ -618,10 +676,10 @@ test('herdr-mod/pane-header: modes, accent fill, click to copy, right-click rena
     globalThis.__makeEl = makeEl;
     globalThis.window = { paint_path: (path, background) => { const el = makeEl('paint'); el.attrs.paint = background; return el; } };
     const baseTheme = { background: '#0c0c0c', foreground: '#cccccc', muted: '#999999', dim: '#767676', hover: '#1f1f1f', border: '#333333', accent: '#61d6d6', working: '#61d6d6', blocked: '#e74856', done: '#16c60c', selection: '#123456', ansi1: '#e74856', ansi2: '#16c60c', ansi3: '#f9f1a5', ansi4: '#3b78ff', ansi5: '#b4009e', ansi6: '#61d6d6' };
-    globalThis.__state = { options: {}, panes: [], theme: baseTheme, shared: {}, overlays: [], runs: [] };
+    globalThis.__state = { options: {}, panes: [], theme: baseTheme, shared: {}, overlays: [], runs: [], execs: [] };
     const gpuiKit = "export class View {} export const div = () => globalThis.__makeEl('div'); export const svg = () => globalThis.__makeEl('svg'); export const image = () => globalThis.__makeEl('image'); export class PathBuilder { static fill() { return new PathBuilder(); } move_to() { return this; } line_to() { return this; } close() { return this; } build() { return { path: true }; } } export const Background = { linear_gradient: (angle, from, to) => ({ angle, from, to }) };";
     const gpuiBase = "export const h_flex = () => globalThis.__makeEl('h_flex');";
-    const herdr = "export const panes = () => globalThis.__state.panes; export const props = () => ({ pane: 'p1' }); export const run = (name, args) => { globalThis.__state.runs.push([name, args]); }; export const theme = () => globalThis.__state.theme; export const home = () => 'C:/Users/me'; export const layoutOptions = () => globalThis.__state.options; export const shared = (key) => globalThis.__state.shared[key]; export const setShared = (key, value) => { globalThis.__state.shared[key] = value; }; export const openOverlay = (spec) => { globalThis.__state.overlays.push(spec); return 'ov1'; }; export const closeOverlay = () => {};";
+    const herdr = "export const panes = () => globalThis.__state.panes; export const props = () => ({ pane: 'p1' }); export const run = (name, args) => { globalThis.__state.runs.push([name, args]); }; export const theme = () => globalThis.__state.theme; export const home = () => 'C:/Users/me'; export const layoutOptions = () => globalThis.__state.options; export const shared = (key) => globalThis.__state.shared[key]; export const setShared = (key, value) => { globalThis.__state.shared[key] = value; }; export const openOverlay = (spec) => { globalThis.__state.overlays.push(spec); return 'ov1'; }; export const closeOverlay = () => {}; export const checking = () => false; export const exec = async (cmd, args) => { globalThis.__state.execs.push([cmd, args]); return { code: 0, stdout: '{}' }; };";
     registerHooks({
       resolve(spec, ctx, next) {
         if (spec === 'gpui-kit') return { url: 'data:text/javascript,' + encodeURIComponent(gpuiKit), shortCircuit: true };
@@ -747,6 +805,31 @@ test('herdr-mod/pane-header: modes, accent fill, click to copy, right-click rena
     assert.equal(bare.handlers.on_click, undefined);
     assert.equal(bare.attrs.cursor_pointer, undefined);
     assert.equal(typeof bare.handlers.mouse_right, 'function');
+
+    // Text render option in Herdr Settings adopts initial value without spawning, then syncs changes via CLI once.
+    const spawned = [];
+    const renderCx = { spawn: (fn) => spawned.push(fn()) };
+    globalThis.__state.execs = [];
+    globalThis.__state.shared = {};
+    globalThis.__state.options = { pane_header: 'path', text_render: 'grayscale' };
+    view.render(renderCx);
+    await Promise.all(spawned.splice(0));
+    assert.equal(globalThis.__state.shared['themmey.render-opt'], 'grayscale');
+    assert.equal(globalThis.__state.execs.length, 0, 'startup render must not spawn CLI');
+    globalThis.__state.options = { pane_header: 'path', text_render: 'crisp' };
+    view.render(renderCx);
+    view.render(renderCx);
+    await Promise.all(spawned.splice(0));
+    assert.equal(globalThis.__state.execs.length, 1, 'changing Text render spawns CLI exactly once across panes');
+    assert.equal(globalThis.__state.execs[0][1][1], 'render');
+    assert.equal(globalThis.__state.execs[0][1][2], 'crisp');
+    // Picker-initiated render marks themmey.render-applied: stale repaints before reload and the reload itself spawn nothing.
+    globalThis.__state.shared['themmey.render-applied'] = 'cleartype';
+    view.render(renderCx); // still crisp on disk before reload
+    globalThis.__state.options = { pane_header: 'path', text_render: 'cleartype' };
+    view.render(renderCx); // after settings.json reloads
+    await Promise.all(spawned.splice(0));
+    assert.equal(globalThis.__state.execs.length, 1, 'picker-applied render must not loop back through pane header');
 
     // A color picked for this pane only: stored as a slot, full strength while focused, the same hue muted when not.
     const set = H.setFor(HEADER_THEMES, baseTheme);
@@ -1485,6 +1568,8 @@ test('Milestone 3: OS tab/sections across CLI, agy-hook, catalog, retro styling 
         export const closeOverlay = () => {};
         export const checking = () => true;
         export const notify = (n) => globalThis.__notifications.push(n);
+        export const run = () => null;
+        export const setShared = () => null;
       \`;
 
       globalThis.__makeEl = makeEl;
@@ -2033,6 +2118,8 @@ test('Milestone 4: offline font bundle, CLI fonts/queue, agy-hook Herdr prompt/r
         export const closeOverlay = (id) => { globalThis.__closedOverlays.push(id); };
         export const checking = () => false;
         export const notify = (n) => globalThis.__notifications.push(n);
+        export const run = () => null;
+        export const setShared = () => null;
       \`;
 
       globalThis.__makeEl = makeEl;
@@ -2259,11 +2346,13 @@ test('herdr-mod favorites: unfavoriting in Favorites previews the newly selected
       const el = () => new Proxy({}, { get: (_t, p) => (p === 'then' ? undefined : () => el()) });
       globalThis.__el = el;
       globalThis.__favOk = true;
+      globalThis.__renderOk = true;
       globalThis.__execCalls = [];
+      globalThis.__runCalls = [];
       const stubs = {
         'gpui-kit': 'export class View {}; export const div = () => globalThis.__el();',
         'gpui-base': 'export const v_flex = () => globalThis.__el(); export const h_flex = v_flex; export class InputState { static new(o) { const s = new InputState(); s.opts = o; return s; } on() {} value() { return ""; } set_value() {} focus() {} } export const Input = { new: () => globalThis.__el() };',
-        herdr: 'export const exec = async (cmd, args) => { globalThis.__execCalls.push(args); if (args[1] === "fav") return globalThis.__favOk ? { code: 0, stdout: JSON.stringify({ ok: true, favorites: globalThis.__favResult }) } : { code: 1, stdout: "" }; return { code: 0, stdout: "{}" }; }; export const theme = () => ({}); export const props = () => ({}); export const closeOverlay = () => {}; export const checking = () => true; export const notify = () => {};',
+        herdr: 'export const exec = async (cmd, args) => { globalThis.__execCalls.push(args); if (args[1] === "fav") return globalThis.__favOk ? { code: 0, stdout: JSON.stringify({ ok: true, favorites: globalThis.__favResult }) } : { code: 1, stdout: "" }; if (args[1] === "render") return globalThis.__renderOk ? { code: 0, stdout: JSON.stringify({ ok: true, mode: args[2] }) } : { code: 1, stdout: "" }; return { code: 0, stdout: "{}" }; }; export const theme = () => ({}); export const props = () => ({}); export const closeOverlay = () => {}; export const checking = () => true; export const notify = () => {}; export const run = (cmd, args) => { globalThis.__runCalls.push([cmd, args]); return null; }; export const setShared = () => null;',
       };
       registerHooks({ resolve(spec, ctx, next) { return stubs[spec] ? { url: 'data:text/javascript,' + encodeURIComponent(stubs[spec]), shortCircuit: true } : next(spec, ctx); } });
       const { default: Picker } = await import(${JSON.stringify(mainUrl)});
@@ -2299,6 +2388,39 @@ test('herdr-mod favorites: unfavoriting in Favorites previews the newly selected
       await Promise.all(spawned.splice(0));
       assert.deepEqual(p.favorites, before);
       assert.equal(p.statusNote, 'Favorite not saved');
+
+      // 3. Render mode toggle persists via CLI render subcommand, reverts on failure for retry, and cycles Auto -> Modern -> Retro.
+      p.setHerdrRender('grayscale', cx);
+      assert.equal(p.herdrRender, 'grayscale');
+      await Promise.all(spawned.splice(0));
+      assert.ok(globalThis.__execCalls.some((a) => a[1] === 'render' && a[2] === 'grayscale'));
+
+      globalThis.__renderOk = false;
+      p.setHerdrRender('aliased', cx);
+      await Promise.all(spawned.splice(0));
+      assert.equal(p.herdrRender, 'grayscale', 'failed render reverts so the user can retry');
+      assert.equal(p.statusNote, 'Render change failed');
+
+      globalThis.__renderOk = true;
+      p.cycleHerdrRender(cx);
+      assert.equal(p.herdrRender, 'aliased');
+      await Promise.all(spawned.splice(0));
+      assert.ok(globalThis.__execCalls.some((a) => a[1] === 'render' && a[2] === 'aliased'));
+      p.cycleHerdrRender(cx);
+      assert.equal(p.herdrRender, 'auto');
+      await Promise.all(spawned.splice(0));
+      assert.ok(globalThis.__execCalls.some((a) => a[1] === 'render' && a[2] === 'auto'));
+
+      // 4. Spacing link cancels pending try-on timers and opens Herdr Settings -> Look.
+      p.dirtyTryOn = false;
+      timers.length = 0;
+      p.scheduleTryOn(cx);
+      const callsBeforeOpen = globalThis.__execCalls.length;
+      p.openLookSettings(cx);
+      for (const fn of timers.splice(0)) fn(cx);
+      await Promise.all(spawned.splice(0));
+      assert.equal(globalThis.__execCalls.length, callsBeforeOpen, 'pending try-on timer must not fire after close');
+      assert.deepEqual(globalThis.__runCalls.at(-1), ['app.settings', { section: 'look' }]);
     `;
     execFileSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', cwd: dir });
   } finally {
@@ -2313,17 +2435,32 @@ test('pane header: a plain install refreshes the option text of every wired layo
     const header = { tab: 'active', pane: { header: { content: { mod: 'themmey-pane' } } } };
     const layout = (option) => ({ id: 'root', type: 'block', cloned_from: { name: 'main', version: 1 }, content: header, options: { pane_header: option } });
     const old = { ...HERDR_PANE_OPTION, description: "What each pane's header shows. Right-click the name to copy the path." };
+    const oldRenderOpt = {
+      kind: 'choice',
+      label: 'Text render',
+      description: 'How terminal text renders on non-OS themes. OS themes keep their authentic era rendering.',
+      default: 'grayscale',
+      choices: [
+        { value: 'grayscale', label: 'Grayscale' },
+        { value: 'crisp', label: 'Crisp' },
+        { value: 'cleartype', label: 'ClearType' },
+        { value: 'aliased', label: 'Aliased' },
+      ],
+    };
     const mine = { ...HERDR_PANE_OPTION, description: 'My own words' };
-    writeFileSync(join(home, 'layouts', 'a.json'), JSON.stringify(layout(old)));
+    writeFileSync(join(home, 'layouts', 'a.json'), JSON.stringify({ ...layout(old), options: { pane_header: old, text_render: oldRenderOpt } }));
     writeFileSync(join(home, 'layouts', 'b.json'), JSON.stringify(layout(mine)));
     const reordered = Object.fromEntries(Object.entries(old).reverse());
     writeFileSync(join(home, 'layouts', 'd.json'), JSON.stringify(layout(reordered)));
     writeFileSync(join(home, 'layouts', 'c.json'), JSON.stringify({ ...layout(old), content: { tab: 'active', pane: { header: { content: { mod: 'sheet-pane' } } } } }));
-    assert.deepEqual(refreshHerdrPaneOptions(home), ['a', 'd'], 'an option with its keys in another order is still recognised');
+    assert.deepEqual(refreshHerdrPaneOptions(home), ['a', 'b', 'd'], 'every wired layout gets Text render and updated Pane header text');
     const read = (n) => JSON.parse(readFileSync(join(home, 'layouts', `${n}.json`), 'utf8'));
     assert.deepEqual(read('a').options.pane_header, HERDR_PANE_OPTION);
+    assert.deepEqual(read('a').options.text_render, HERDR_RENDER_OPTION);
     assert.equal(read('b').options.pane_header.description, 'My own words');
+    assert.deepEqual(read('b').options.text_render, HERDR_RENDER_OPTION);
     assert.equal(read('c').options.pane_header.description, old.description, 'a layout not using the header is not touched');
+    assert.equal(read('c').options.text_render, undefined);
     assert.deepEqual(refreshHerdrPaneOptions(home), [], 'a second install changes nothing');
   } finally {
     rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
