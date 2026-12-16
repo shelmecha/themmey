@@ -76,6 +76,8 @@ import {
   updateStatusLineTheme,
   updateAgySettings,
   toAgyColors,
+  toPiTheme,
+  updatePiSettings,
   updateWtSettings,
   windowStart,
   parseJsonc,
@@ -3316,4 +3318,37 @@ test('every OS theme obeys historical contract across THEME_FONT_TARGETS, RETRO_
     expect(['block', 'bar', 'underline']).toContain(cursor.shape)
     expect(typeof cursor.blink).toBe('boolean')
   }
+})
+
+test('toPiTheme generates WCAG-readable strict Pi themes for all 200 palettes and updatePiSettings respects custom themes', () => {
+  for (const theme of THEMES) {
+    const pi = toPiTheme(theme)
+    expect(pi.name, theme.slug).toBe('themmey')
+    expect(pi.appearance, theme.slug).toBe(theme.dark ? 'dark' : 'light')
+    expect(contrast(theme.colors.bg, pi.colors.text!), `${theme.slug} text`).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(theme.colors.bg, pi.colors.muted!), `${theme.slug} muted`).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(theme.colors.bg, pi.colors.thinkingText!), `${theme.slug} thinkingText`).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(pi.colors.selectedBg!, pi.colors.text!), `${theme.slug} selectedBg text`).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(pi.colors.selectedBg!, pi.colors.accent!), `${theme.slug} selectedBg accent`).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(pi.colors.userMessageBg!, pi.colors.userMessageText!), `${theme.slug} userMessage`).toBeGreaterThanOrEqual(4.5)
+    for (const bgKey of ['toolPendingBg', 'toolSuccessBg', 'toolErrorBg'] as const) {
+      expect(contrast(pi.colors[bgKey]!, pi.colors.toolTitle!), `${theme.slug} ${bgKey} toolTitle`).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(pi.colors[bgKey]!, pi.colors.toolOutput!), `${theme.slug} ${bgKey} toolOutput`).toBeGreaterThanOrEqual(4.5)
+    }
+    expect(contrast(pi.colors.searchMatchBg!, pi.colors.searchMatchText!), `${theme.slug} searchMatch`).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(pi.colors.customMessageBg!, pi.colors.customMessageLabel!), `${theme.slug} customLabel`).toBeGreaterThanOrEqual(4.5)
+  }
+
+  // Unset or built-in theme gets switched to "themmey"; any pinned or custom theme stays untouched.
+  const fromUnset = updatePiSettings('{\n  "defaultProvider": "nanogpt"\n}\n')
+  expect(fromUnset).toBeDefined()
+  expect((JSON.parse(fromUnset!) as { theme?: string }).theme).toBe('themmey')
+  expect((JSON.parse(fromUnset!) as { defaultProvider?: string }).defaultProvider).toBe('nanogpt')
+  expect(updatePiSettings('{"theme":"dark"}')).toBeDefined()
+  expect(updatePiSettings('{"theme":"system"}')).toBeDefined()
+  expect(updatePiSettings('{"theme":"themmey"}')).toBeUndefined()
+  expect(updatePiSettings('{"theme":"themmey-sakura-fog"}')).toBeUndefined()
+  expect(updatePiSettings('{"theme":"themmey-my-custom"}')).toBeUndefined()
+  expect(updatePiSettings('{"theme":"my-custom-theme"}')).toBeUndefined()
+  expect(updatePiSettings('not json')).toBeUndefined()
 })

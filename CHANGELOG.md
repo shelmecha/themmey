@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.0
+
+- Pi coding agent support (`hooks/theme.ts`, `hooks/register.tsx`, `scripts/install-pi-themes.mjs`, `pi-extension/themmey.ts`):
+  - Every Themmey pick now writes `<PI_CODING_AGENT_DIR>/themes/themmey.json` (default `~/.pi/agent/themes/themmey.json`) in Pi's strict theme JSON schema with WCAG AA readability across primary text, selection, message, and tool surfaces for all 200 dark, light, and vintage OS palettes, and updates `settings.json` to `"theme": "themmey"` when Pi is installed (leaving any custom non-Themmey Pi theme untouched). Because Pi hot-reloads `<agent-dir>/themes/<name>.json`, open Pi sessions recolor live on every pick.
+  - Install all 200 individual palettes into Pi's native `/settings → Theme` picker with `node scripts/install-pi-themes.mjs` (plus `--extension` to install the `/themmey` Pi command extension into `~/.pi/agent/extensions/themmey.ts`, and `--check` to verify). Existing custom themes and settings are never overwritten.
+
 ## 0.12.0
 
 - Herdr pane header (`herdr-mod/pane-header`, `herdr-mod/pane-colors`, `agy-plugin/install.mjs`): click a pane name to copy its folder and see "Path copied" for a moment, right-click it to rename the pane. The tooltips, the `pane_header` option text and the layout text say so.

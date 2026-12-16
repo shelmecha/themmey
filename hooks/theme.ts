@@ -3237,6 +3237,175 @@ export function updateAgySettings(text: string, command: string): string | undef
   return matchStyle(text, JSON.stringify(settings, null, 2))
 }
 
+export const PI_THEME_SCHEMA = 'https://pi.dev/schemas/theme.schema.json'
+
+export type PiTheme = {
+  $schema: string
+  name: string
+  appearance: 'dark' | 'light'
+  colors: Record<string, string>
+  export: { pageBg: string; cardBg: string; infoBg: string }
+}
+
+/**
+ * Pi coding agent theme JSON derived from a Themmey palette.
+ * Conforms strictly to https://pi.dev/schemas/theme.schema.json (no extra keys) and keeps
+ * foregrounds readable on both the terminal canvas and tinted message/tool/selection surfaces.
+ */
+export function toPiTheme(theme: Theme, name = LIVE_SLUG): PiTheme {
+  const c = theme.colors
+  const bg = c.bg
+  const dark = theme.dark
+  const lift = (d: number) => lightness(bg, dark ? d : -d)
+  const onBg = (hex: string, min = ROLE_CONTRAST) => readableOn(bg, hex, min, dark)
+
+  const onAllSurfaces = (surfaces: readonly string[], color: string, min = ROLE_CONTRAST): string => {
+    const step = dark ? 0.01 : -0.01
+    for (let i = 0; i <= 100; i++) {
+      const cand = i === 0 ? color : lightness(color, step * i)
+      if (surfaces.every(s => contrast(s, cand) >= min)) return cand
+    }
+    const blackMin = Math.min(...surfaces.map(s => contrast(s, '#000000')))
+    const whiteMin = Math.min(...surfaces.map(s => contrast(s, '#ffffff')))
+    return blackMin >= whiteMin ? '#000000' : '#ffffff'
+  }
+
+  let text = onBg(c.fg, ROLE_CONTRAST)
+  let accent = onBg(c.accent, ROLE_CONTRAST)
+  const muted = onBg(c.muted, ROLE_CONTRAST)
+  const dim = onBg(c.subtle, dark ? DARK_SUBTLE_CONTRAST : LIGHT_SUBTLE_CONTRAST)
+  const border = onBg(c.accent, 3)
+  const borderMuted = onBg(c.border ?? c.subtle, dark ? DARK_BORDER_CONTRAST : 2.5)
+  const success = onBg(c.green, ROLE_CONTRAST)
+  const error = onBg(c.error, ROLE_CONTRAST)
+  const warning = onBg(c.yellow, ROLE_CONTRAST)
+  const blue = onBg(c.blue, ROLE_CONTRAST)
+  const purple = onBg(c.purple, ROLE_CONTRAST)
+  const magenta = onBg(c.magenta, ROLE_CONTRAST)
+
+  // Keep selectedBg visibly distinct from bg while guaranteeing WCAG AA (>=4.5:1) for both text and accent.
+  let selectedBg = contrast(bg, c.selection) >= 1.15 ? c.selection : lift(0.08)
+  if (contrast(selectedBg, text) < ROLE_CONTRAST || contrast(selectedBg, accent) < ROLE_CONTRAST) {
+    let found: string | undefined
+    for (const t of [0.42, 0.32, 0.24, 0.16, 0.1]) {
+      const cand = mix(bg, c.selection, t)
+      if (contrast(bg, cand) >= 1.08 && contrast(cand, text) >= ROLE_CONTRAST && contrast(cand, accent) >= ROLE_CONTRAST) {
+        found = cand
+        break
+      }
+    }
+    selectedBg = found ?? lift(0.06)
+  }
+  if (contrast(selectedBg, text) < ROLE_CONTRAST) text = onAllSurfaces([bg, selectedBg], text, ROLE_CONTRAST)
+  if (contrast(selectedBg, accent) < ROLE_CONTRAST) accent = onAllSurfaces([bg, selectedBg], accent, ROLE_CONTRAST)
+
+  const userMessageBg = mix(bg, c.selection, dark ? 0.45 : 0.35)
+  const customMessageBg = mix(bg, c.purple, dark ? 0.16 : 0.11)
+  const toolPendingBg = lift(0.05)
+  const toolSuccessBg = mix(bg, c.green, dark ? 0.12 : 0.09)
+  const toolErrorBg = mix(bg, c.error, dark ? 0.12 : 0.09)
+  const searchMatchBg = mix(bg, c.yellow, dark ? 0.22 : 0.2)
+
+  // Ensure text colors drawn across all three tool panels stay WCAG AA (>=4.5:1) on every tool background.
+  const toolBgs = [toolPendingBg, toolSuccessBg, toolErrorBg] as const
+  const toolTitle = onAllSurfaces(toolBgs, text, ROLE_CONTRAST)
+  const toolOutput = onAllSurfaces(toolBgs, muted, ROLE_CONTRAST)
+
+  return {
+    $schema: PI_THEME_SCHEMA,
+    name,
+    appearance: dark ? 'dark' : 'light',
+    colors: {
+      accent,
+      border,
+      borderAccent: accent,
+      borderMuted,
+      success,
+      error,
+      warning,
+      muted,
+      dim,
+      text,
+      thinkingText: onBg(mix(c.muted, c.fg, 0.25), ROLE_CONTRAST),
+      scrollbarTrack: onBg(c.subtle, 1.5),
+      scrollbarThumb: muted,
+      selectedBg,
+      searchMatchBg,
+      searchMatchText: inkOn(searchMatchBg, text, ROLE_CONTRAST),
+      userMessageBg,
+      userMessageText: inkOn(userMessageBg, text, ROLE_CONTRAST),
+      customMessageBg,
+      customMessageText: inkOn(customMessageBg, muted, ROLE_CONTRAST),
+      customMessageLabel: inkOn(customMessageBg, accent, ROLE_CONTRAST),
+      toolPendingBg,
+      toolSuccessBg,
+      toolErrorBg,
+      toolTitle,
+      toolOutput,
+      mdHeading: warning,
+      mdLink: blue,
+      mdLinkUrl: muted,
+      mdCode: accent,
+      mdCodeBlock: success,
+      mdCodeBlockBorder: borderMuted,
+      mdQuote: muted,
+      mdQuoteBorder: borderMuted,
+      mdHr: borderMuted,
+      mdListBullet: accent,
+      toolDiffAdded: success,
+      toolDiffRemoved: error,
+      toolDiffContext: muted,
+      syntaxComment: muted,
+      syntaxKeyword: blue,
+      syntaxFunction: onBg(c.func, ROLE_CONTRAST),
+      syntaxVariable: onBg(c.cyan, ROLE_CONTRAST),
+      syntaxString: success,
+      syntaxNumber: onBg(c.constant, ROLE_CONTRAST),
+      syntaxType: onBg(c.cls, ROLE_CONTRAST),
+      syntaxOperator: onBg(c.interface, ROLE_CONTRAST),
+      syntaxPunctuation: muted,
+      thinkingOff: borderMuted,
+      thinkingMinimal: muted,
+      thinkingLow: blue,
+      thinkingMedium: purple,
+      thinkingHigh: accent,
+      thinkingXhigh: magenta,
+      thinkingMax: error,
+      bashMode: success,
+    },
+    export: {
+      pageBg: bg,
+      cardBg: c.widget,
+      infoBg: userMessageBg,
+    },
+  }
+}
+
+const PI_MANAGED_THEMES = new Set(['system', 'dark', 'light', 'light/dark', LIVE_SLUG])
+
+/**
+ * Points Pi's settings.json at Themmey's live theme file (`"themmey"`) when Pi is still on an unset
+ * or built-in theme (`system`, `dark`, `light`, `light/dark`). Leaves any user-selected custom or
+ * pinned static theme untouched. Returns undefined when nothing changes or the file is not a JSON object.
+ */
+export function updatePiSettings(text: string, themeName = LIVE_SLUG): string | undefined {
+  let settings: Record<string, unknown>
+  try {
+    const parsed = JSON.parse(text) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+    settings = parsed as Record<string, unknown>
+  } catch {
+    return undefined
+  }
+  const current = settings.theme
+  if (current === themeName) return undefined
+  if (current !== undefined && (typeof current !== 'string' || !PI_MANAGED_THEMES.has(current))) {
+    return undefined
+  }
+  settings.theme = themeName
+  return matchStyle(text, JSON.stringify(settings, null, 2))
+}
+
 /** The theme's name for the status line's `--theme` argument: lower-case letters, digits and dashes only. */
 export const statusLineSlug = (theme: Theme): string =>
   preferenceOf(theme)
