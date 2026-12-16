@@ -106,6 +106,8 @@ import {
   updateWtSettingsWithState,
   updateHerdrFonts,
   herdrRenderTarget,
+  HERDR_RENDER_MODES,
+  normalizeHerdrRenderMode,
   updateHerdrRender,
   retroHerdrFontSizeOf,
   herdrZoomedGridSize,
@@ -1034,6 +1036,85 @@ test('Herdr smooths regular palettes with the proxy and keeps each OS font mode'
     expect(next.text).toBe(invalid)
     expect(next.antialiasingMode).toEqual(old.antialiasingMode)
   }
+
+  // Render preference: 'auto' uses each theme's default; explicit modes apply uniformly across OS and non-OS themes.
+  expect(HERDR_RENDER_MODES).toEqual(['auto', 'grayscale', 'crisp', 'cleartype', 'aliased'])
+  expect(normalizeHerdrRenderMode('  CRISP ')).toBe('crisp')
+  expect(normalizeHerdrRenderMode('AUTO')).toBe('auto')
+  expect(normalizeHerdrRenderMode('modern')).toBe('grayscale')
+  expect(normalizeHerdrRenderMode('Retro')).toBe('aliased')
+  expect(normalizeHerdrRenderMode('unknown')).toBeUndefined()
+  const nonOs = THEMES.find(t => !isOsTheme(t))!
+  const osTheme = THEMES.find(t => isOsTheme(t))!
+  const osFont = retroFontOf(osTheme)!
+  expect(herdrRenderTarget(nonOs, undefined, true, 'auto')).toEqual({ antialiasingMode: 'grayscale' })
+  expect(herdrRenderTarget(osTheme, osFont, true, 'auto')).toEqual({
+    antialiasingMode: osFont.antialiasingMode,
+    font: osFont.face,
+  })
+  for (const mode of ['grayscale', 'crisp', 'cleartype', 'aliased'] as const) {
+    expect(herdrRenderTarget(nonOs, undefined, true, mode)).toEqual({ antialiasingMode: mode })
+    expect(herdrRenderTarget(osTheme, osFont, true, mode)).toEqual({ antialiasingMode: mode })
+    expect(herdrRenderTarget(osTheme, undefined, true, mode)).toEqual({ antialiasingMode: mode })
+  }
+
+  // Explicit render override (forceAa = true) updates even when antialiasingMode was previously userOwned.
+  const userOwnedState = { antialiasingMode: { hadKey: true, original: 'cleartype', applied: 'grayscale', userOwned: true } }
+  const kept = updateHerdrRender('{"antialiasingMode":"cleartype"}\n', { antialiasingMode: 'crisp' }, userOwnedState, false, false)
+  expect(JSON.parse(kept.text!).antialiasingMode).toBe('cleartype')
+  const forced = updateHerdrRender('{"antialiasingMode":"cleartype"}\n', { antialiasingMode: 'crisp' }, userOwnedState, false, true)
+  expect(JSON.parse(forced.text!).antialiasingMode).toBe('crisp')
+  expect(forced.antialiasingMode?.userOwned).toBeUndefined()
+  expect(forced.antialiasingMode?.original).toBe('cleartype')
+
+  // forceAa=true also succeeds when render.json or antialiasingMode is missing while prior state exists.
+  const forcedMissing = updateHerdrRender(undefined, { antialiasingMode: 'crisp' }, userOwnedState, false, true)
+  expect(JSON.parse(forcedMissing.text!).antialiasingMode).toBe('crisp')
+  expect(forcedMissing.antialiasingMode?.userOwned).toBeUndefined()
+  expect(forcedMissing.antialiasingMode?.hadKey).toBe(false)
+
+  // Explicit render mode still applies when fontUserOwned is true (not tied to retro font), and returning to auto restores font filter cleanly.
+  const explicitWithUserFont = updateHerdrRender('{"antialiasingMode":"grayscale"}\n', { antialiasingMode: 'crisp' }, {}, true, false)
+  expect(JSON.parse(explicitWithUserFont.text!).antialiasingMode).toBe('crisp')
+  const osAfterExplicit = updateHerdrRender(
+    '{"antialiasingMode":"crisp"}\n',
+    { antialiasingMode: 'aliased', font: 'BigBlueTermPlus Nerd Font Mono' },
+    {
+      font: { hadKey: true, original: 'JetBrains Mono', applied: 'BigBlueTermPlus Nerd Font Mono' },
+      antialiasingMode: { hadKey: false, applied: 'crisp' },
+    },
+    false,
+    true,
+  )
+  expect(JSON.parse(osAfterExplicit.text!)).toEqual({ antialiasingMode: 'aliased', font: 'BigBlueTermPlus Nerd Font Mono' })
+  expect(osAfterExplicit.renderFont?.userOwned).toBeUndefined()
+
+  // Under forceAa=true: user-owned render.json font filter stays intact, while legacy non-user-owned font filter is stripped.
+  const keepUserRenderFont = updateHerdrRender(
+    '{"antialiasingMode":"aliased","font":"My Custom Filter"}\n',
+    { antialiasingMode: 'crisp' },
+    {
+      antialiasingMode: { hadKey: false, applied: 'aliased' },
+      renderFont: { hadKey: false, applied: 'Lucida Console', userOwned: true },
+    },
+    false,
+    true,
+  )
+  expect(JSON.parse(keepUserRenderFont.text!)).toEqual({ antialiasingMode: 'crisp', font: 'My Custom Filter' })
+  expect(keepUserRenderFont.renderFont).toBeUndefined()
+
+  const stripLegacyRenderFont = updateHerdrRender(
+    '{"antialiasingMode":"aliased","font":"Lucida Console"}\n',
+    { antialiasingMode: 'crisp' },
+    {
+      font: { hadKey: true, original: 'JetBrains Mono', applied: 'Lucida Console' },
+      antialiasingMode: { hadKey: false, applied: 'aliased' },
+    },
+    false,
+    true,
+  )
+  expect(JSON.parse(stripLegacyRenderFont.text!)).toEqual({ antialiasingMode: 'crisp' })
+  expect(stripLegacyRenderFont.renderFont).toBeUndefined()
 })
 
 test('Windows themes configure WT window chrome/cursor and optional non-clobbering retro fonts across WT, Herdr, Warp, VS Code, and Orca', () => {

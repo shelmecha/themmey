@@ -44,6 +44,8 @@ import {
   updateClaudeSettings,
   updateHerdrFonts,
   herdrRenderTarget,
+  HERDR_RENDER_MODES,
+  normalizeHerdrRenderMode,
   updateHerdrRender,
   updateHerdrSettings,
   updateHerdrTuiConfig,
@@ -65,7 +67,7 @@ import {
   themeOs,
   updateGhosttyConfigWithState,
 } from './theme'
-import type { GhosttyRetroState, HerdrRetroState, OrcaRetroState, OrcaRenderRetroState, RetroFontSpec, RetroSlot, RetroState, VscodeRetroState, WarpRetroState, WtRetroState } from './theme'
+import type { GhosttyRetroState, HerdrRenderPreference, HerdrRetroState, OrcaRetroState, OrcaRenderRetroState, RetroFontSpec, RetroSlot, RetroState, VscodeRetroState, WarpRetroState, WtRetroState } from './theme'
 import {
   BUNDLED_FONTS,
   FONT_PROMPT_OPTIONS,
@@ -509,6 +511,15 @@ async function setWindowsFont($: EngineInterface, nextValue?: boolean): Promise<
     const next = nextValue ?? !was
     if (!(await $.store.set('windowsFont', next, { ifVersion: held.version })).isSet) continue
     return next
+  }
+}
+
+async function setHerdrRender($: EngineInterface, nextValue: HerdrRenderPreference): Promise<HerdrRenderPreference> {
+  for (;;) {
+    const held = await $.store.get('herdrRender', { isVersioned: true })
+    if (held.value === nextValue) return nextValue
+    if (!(await $.store.set('herdrRender', nextValue, { ifVersion: held.version })).isSet) continue
+    return nextValue
   }
 }
 
@@ -2442,6 +2453,7 @@ async function applyOutside(
             const oldHerdrTheme = await readAppConfig(herdrThemePath)
             const prevState = state.herdr?.[path]
             const manageRender = shimInstalled || oldRender !== undefined || Boolean(prevState?.antialiasingMode || prevState?.renderFont)
+            const renderPref = manageRender ? (normalizeHerdrRenderMode(await $.store.get('herdrRender')) ?? 'auto') : 'auto'
             let nextRenderText: string | undefined
             let computedRenderState: Pick<HerdrRetroState, 'antialiasingMode' | 'renderFont'> = {}
             addPlan(
@@ -2459,7 +2471,7 @@ async function applyOutside(
                     : { text: baseNext, state: {} }
                 const nextState: HerdrRetroState = { ...res.state }
                 if (manageRender) {
-                  const renderWant = herdrRenderTarget(theme, useRetro ? wantRetroFont : undefined, shimInstalled)
+                  const renderWant = herdrRenderTarget(theme, useRetro ? wantRetroFont : undefined, shimInstalled, renderPref)
                   const renderRes = renderWant || prev?.antialiasingMode || prev?.renderFont
                     ? updateHerdrRender(oldRender, renderWant, prev, Boolean(res.state.font?.userOwned))
                     : { text: oldRender }
@@ -3551,6 +3563,159 @@ export const register: Register = on => {
     }
     const query = raw
     const tokens = query.split(/\s+/).filter(Boolean)
+    if (tokens[0]?.toLowerCase() === 'render') {
+      const arg = tokens[1]?.trim()
+      const currentMode = normalizeHerdrRenderMode(await $.store.get('herdrRender')) ?? 'auto'
+      if (!arg) {
+        return { text: `Herdr render: ${currentMode} (options: ${HERDR_RENDER_MODES.join(', ')}). Works across OS and non-OS themes.` }
+      }
+      const nextMode = normalizeHerdrRenderMode(arg)
+      if (!nextMode) {
+        return { text: `Unknown render mode "${arg}". Use: ${HERDR_RENDER_MODES.join(', ')}.`, exitCode: 1 }
+      }
+      const activeSlug = (await read($, current)) || (await currentSlug($))
+      const activeTheme = findTheme(activeSlug) ?? DEFAULT_THEME
+      const root = await home($)
+      if (root) {
+        const local = fsPath((await $.env.get('LOCALAPPDATA')) || '')
+        const appData = fsPath((await $.env.get('APPDATA')) || '')
+        const xdgConfig = fsPath((await $.env.get('XDG_CONFIG_HOME')) || `${root}/.config`)
+        const xdgData = fsPath((await $.env.get('XDG_DATA_HOME')) || `${root}/.local/share`)
+        const appSupport = `${root}/Library/Application Support`
+        const herdrAppHome = fsPath((await $.env.get('HERDR_APP_HOME')) || '')
+        const userProfile = fsPath((await $.env.get('USERPROFILE')) || '')
+        const homeEnv = fsPath((await $.env.get('HOME')) || '')
+        const herdrDirs = new Set([
+          ...(herdrAppHome ? [herdrAppHome] : []),
+          `${xdgConfig}/herdr-app`,
+          `${root}/.config/herdr-app`,
+          ...(userProfile ? [`${userProfile}/.config/herdr-app`] : []),
+          ...(homeEnv ? [`${homeEnv}/.config/herdr-app`] : []),
+        ])
+        let shimInstalled = Boolean(local && (await $.fs.exists(`${local}/Programs/herdr-app/dwrite.dll`)))
+        if (!shimInstalled && (local || appData)) {
+          const pathEnv = (await $.env.get('PATH')) || (await $.env.get('Path')) || ''
+          for (const rawDir of pathEnv.split(';')) {
+            const binDir = fsPath(rawDir.trim().replace(/^"|"$/g, ''))
+            if (binDir && (await $.fs.exists(`${binDir}/herdr-app.exe`)) && (await $.fs.exists(`${binDir}/dwrite.dll`))) {
+              shimInstalled = true
+              break
+            }
+          }
+        }
+        const winFont = (await $.store.get('windowsFont')) !== false
+        const wantRetroFont =
+          nextMode === 'auto' && isOsTheme(activeTheme) && winFont
+            ? await detectRetroFont($, activeTheme, { root, local, appData, xdgData, appSupport }, false)
+            : undefined
+        const retroPath = `${root}/.claude/themmey/retro-state.json`
+        try {
+          await queue(async () => {
+            await withRetroState($, retroPath, async ({ state, save, assertHeld, readProtected, fencedWrite }) => {
+              for (const dir of herdrDirs) {
+                if (!(await $.fs.exists(dir))) continue
+                const settingsPath = `${dir}/settings.json`
+                const renderPath = `${dir}/render.json`
+                const oldRender = await readProtected(renderPath, async () =>
+                  (await $.fs.exists(renderPath)) ? $.fs.read(renderPath) : undefined,
+                )
+                const prev = state.herdr?.[settingsPath]
+                if (shimInstalled || oldRender !== undefined || prev?.antialiasingMode || prev?.renderFont) {
+                  const renderWant = herdrRenderTarget(activeTheme, wantRetroFont, shimInstalled, nextMode)
+                  const res = updateHerdrRender(oldRender, renderWant, prev, Boolean(prev?.font?.userOwned), true)
+                  const { antialiasingMode: _prevAa, renderFont: _prevRf, ...restPrev } = prev ?? {}
+                  const nextSlot: HerdrRetroState = {
+                    ...restPrev,
+                    ...(res.antialiasingMode ? { antialiasingMode: res.antialiasingMode } : {}),
+                    ...(res.renderFont ? { renderFont: res.renderFont } : {}),
+                  }
+                  const finalSlot = Object.keys(nextSlot).length ? nextSlot : undefined
+                  const saveHerdrSlot = async (slot: HerdrRetroState | undefined) => {
+                    if (JSON.stringify(state.herdr?.[settingsPath]) === JSON.stringify(slot)) return
+                    const herdr = { ...state.herdr }
+                    if (slot) herdr[settingsPath] = slot
+                    else delete herdr[settingsPath]
+                    if (Object.keys(herdr).length) state.herdr = herdr
+                    else delete state.herdr
+                    await save(state)
+                  }
+                  await saveHerdrSlot(mergeRestoring(prev, finalSlot))
+                  if (res.text !== undefined && res.text !== oldRender) {
+                    await assertHeld()
+                    const wrote = await fencedWrite(renderPath, res.text, {
+                      hadBaseline: true,
+                      baselineText: oldRender,
+                      absentText: DEFAULT_HERDR_RENDER,
+                    })
+                    if (!wrote) throw new Error('Herdr render write was interrupted')
+                  }
+                  await saveHerdrSlot(finalSlot)
+                }
+
+                // Mirror to Herdr Settings > Look > Layout > Text render for layouts declaring options.text_render.
+                const layoutsDir = `${dir}/layouts`
+                if (await $.fs.exists(layoutsDir)) {
+                  const entries = await $.fs.list(layoutsDir).catch(() => [])
+                  const renderLayouts: string[] = []
+                  for (const entry of entries) {
+                    const name = typeof entry === 'string' ? entry : entry.name
+                    if (!name.endsWith('.json')) continue
+                    try {
+                      const rawLayout = await $.fs.read(`${layoutsDir}/${name}`)
+                      const parsed = JSON.parse(rawLayout)
+                      if (parsed?.options?.text_render) renderLayouts.push(name.slice(0, -'.json'.length))
+                    } catch {}
+                  }
+                  if (renderLayouts.length) {
+                    const oldSettings = await readProtected(settingsPath, async () =>
+                      (await $.fs.exists(settingsPath)) ? $.fs.read(settingsPath) : undefined,
+                    )
+                    let obj: Record<string, unknown> | null = null
+                    try {
+                      const parsed = oldSettings?.trim() ? JSON.parse(oldSettings) : {}
+                      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) obj = parsed as Record<string, unknown>
+                    } catch {}
+                    if (obj) {
+                      const prevLayouts = obj.layouts && typeof obj.layouts === 'object' && !Array.isArray(obj.layouts)
+                        ? { ...(obj.layouts as Record<string, unknown>) }
+                        : {}
+                      let changed = false
+                      for (const layoutName of renderLayouts) {
+                        const prevEntry = prevLayouts[layoutName] && typeof prevLayouts[layoutName] === 'object' && !Array.isArray(prevLayouts[layoutName])
+                          ? { ...(prevLayouts[layoutName] as Record<string, unknown>) }
+                          : {}
+                        if (prevEntry.text_render !== nextMode) {
+                          prevEntry.text_render = nextMode
+                          prevLayouts[layoutName] = prevEntry
+                          changed = true
+                        }
+                      }
+                      if (changed) {
+                        const formatted = JSON.stringify({ ...obj, layouts: prevLayouts }, null, 2) + '\n'
+                        const nextSettings = oldSettings?.includes('\r\n') ? formatted.replace(/\n/g, '\r\n') : formatted
+                        await assertHeld()
+                        const wroteSettings = await fencedWrite(settingsPath, nextSettings, {
+                          hadBaseline: true,
+                          baselineText: oldSettings,
+                          absentText: '{}\n',
+                        })
+                        if (!wroteSettings) throw new Error('Herdr settings write was interrupted')
+                      }
+                    }
+                  }
+                }
+              }
+            })
+          })
+        } catch (err) {
+          return { text: `Could not update Herdr render mode: ${String(err)}`, exitCode: 1 }
+        }
+        await setHerdrRender($, nextMode)
+        return { text: `Herdr render set to ${nextMode} (applied to ${activeTheme.label}).` }
+      }
+      await setHerdrRender($, nextMode)
+      return { text: `Herdr render set to ${nextMode}.` }
+    }
     if (tokens[0]?.toLowerCase() === 'fonts') {
       const sub = (tokens[1] ?? 'status').toLowerCase()
       const target = tokens.slice(2).join(' ').trim()

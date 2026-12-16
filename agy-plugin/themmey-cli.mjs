@@ -1136,7 +1136,8 @@ async function applyHerdrPreviewFast({ root, env, home, theme, windowsFont, them
       const next = { ...fonts.state };
       let nextRender = oldRender;
       if (shimInstalled || oldRender !== undefined || prev?.antialiasingMode || prev?.renderFont) {
-        const want = themeMod.herdrRenderTarget(theme, wantRetroFont, shimInstalled);
+        const renderPref = themeMod.normalizeHerdrRenderMode(store.get('herdrRender')) ?? 'auto';
+        const want = themeMod.herdrRenderTarget(theme, wantRetroFont, shimInstalled, renderPref);
         const render = themeMod.updateHerdrRender(oldRender, want, prev, Boolean(fonts.state.font?.userOwned));
         if (render.antialiasingMode) next.antialiasingMode = render.antialiasingMode;
         if (render.renderFont) next.renderFont = render.renderFont;
@@ -1184,6 +1185,7 @@ export async function runThemmeyCli(argv, opts = {}) {
   if (sub === 'state' || sub === 'status') {
     const favorites = readFavorites(store);
     const windowsFont = store.get('windowsFont') !== false;
+    const herdrRender = themeMod.normalizeHerdrRenderMode(store.get('herdrRender')) ?? 'auto';
     const fontPromptDontAsk = store.get('fontPromptDontAsk') === true;
     const host = createHost({ root, env, store });
     const dirs = await fontsMod.resolveFontDirs(host.$, home);
@@ -1213,6 +1215,7 @@ export async function runThemmeyCli(argv, opts = {}) {
       windows: Boolean(current.windows),
       retroFont: windowsFont,
       windowsFont,
+      herdrRender,
       fontPromptDontAsk,
       fontStatuses,
       pendingFontPrompt,
@@ -1227,6 +1230,182 @@ export async function runThemmeyCli(argv, opts = {}) {
         linux: listAll.filter((t) => themeMod.themeOs(t) === 'linux').length,
         favorites: favorites.length,
       },
+      json,
+    };
+  }
+
+  if (sub === 'render') {
+    const currentMode = themeMod.normalizeHerdrRenderMode(store.get('herdrRender')) ?? 'auto';
+    const arg = rest.slice(1).join(' ').trim();
+    const activeTheme = themeMod.findTheme(activeSlug) ?? themeMod.DEFAULT_THEME;
+    const activeIsOs = themeMod.isOsTheme(activeTheme);
+    if (!arg) {
+      return {
+        ok: true,
+        action: 'render',
+        mode: currentMode,
+        herdrRender: currentMode,
+        modes: [...themeMod.HERDR_RENDER_MODES],
+        active: activeSlug,
+        activeIsOs,
+        message: `Herdr render: ${currentMode} (options: ${themeMod.HERDR_RENDER_MODES.join(', ')})`,
+        json,
+      };
+    }
+    const nextMode = themeMod.normalizeHerdrRenderMode(arg);
+    if (!nextMode) {
+      return {
+        ok: false,
+        action: 'render',
+        error: `Unknown render mode "${arg}". Use: ${themeMod.HERDR_RENDER_MODES.join(', ')}.`,
+        json,
+      };
+    }
+    const norm = (p) => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '');
+    const local = norm(env.LOCALAPPDATA || '');
+    const appData = norm(env.APPDATA || '');
+    const xdgConfig = norm(env.XDG_CONFIG_HOME || `${home}/.config`);
+    const herdrAppHome = norm(env.HERDR_APP_HOME || '');
+    const userProfile = norm(env.USERPROFILE || '');
+    const homeEnv = norm(env.HOME || '');
+    const herdrDirs = [...new Set([
+      ...(herdrAppHome ? [herdrAppHome] : []),
+      `${xdgConfig}/herdr-app`,
+      `${home}/.config/herdr-app`,
+      ...(userProfile ? [`${userProfile}/.config/herdr-app`] : []),
+      ...(homeEnv ? [`${homeEnv}/.config/herdr-app`] : []),
+    ])].filter((dir) => existsSync(dir));
+
+    let applied = false;
+    let effectiveActiveSlug = activeSlug;
+    let effectiveActiveIsOs = activeIsOs;
+    const host = createHost({ root, env, store, skipFontPrompt: true });
+    const retroPath = `${home}/.claude/themmey/retro-state.json`;
+    const persistMode = () => {
+      if (!setStoreKey(store, 'herdrRender', nextMode)) {
+        throw new Error('Could not persist herdrRender due to concurrent store updates');
+      }
+    };
+    if (herdrDirs.length) {
+      let shimInstalled = Boolean(local && existsSync(`${local}/Programs/herdr-app/dwrite.dll`));
+      if (!shimInstalled && (local || appData)) {
+        const pathEnv = env.PATH || env.Path || '';
+        for (const rawDir of pathEnv.split(';')) {
+          const binDir = norm(rawDir.trim().replace(/^"|"$/g, ''));
+          if (binDir && existsSync(`${binDir}/herdr-app.exe`) && existsSync(`${binDir}/dwrite.dll`)) {
+            shimInstalled = true;
+            break;
+          }
+        }
+      }
+
+      await regMod.withRetroState(host.$, retroPath, async ({ state, save, assertHeld, readProtected, fencedWrite }) => {
+        const read = (path) => readProtected(path, async () => existsSync(path) ? readFileSync(path, 'utf8') : undefined);
+        effectiveActiveSlug = await detectActiveSlug(home, themeMod);
+        const lockedTheme = themeMod.findTheme(effectiveActiveSlug) ?? themeMod.DEFAULT_THEME;
+        effectiveActiveIsOs = themeMod.isOsTheme(lockedTheme);
+        let wantRetroFont;
+        if (nextMode === 'auto' && effectiveActiveIsOs && store.get('windowsFont') !== false) {
+          const dirs = await fontsMod.resolveFontDirs(host.$, home);
+          const inv = await fontsMod.detectFontInventory(host.$, dirs, false);
+          wantRetroFont = themeMod.retroFontOf(lockedTheme, inv);
+        }
+        for (const dir of herdrDirs) {
+          const settingsPath = `${dir}/settings.json`;
+          const renderPath = `${dir}/render.json`;
+          const oldRender = await read(renderPath);
+          const prev = state.herdr?.[settingsPath];
+          if (shimInstalled || oldRender !== undefined || prev?.antialiasingMode || prev?.renderFont) {
+            const renderWant = themeMod.herdrRenderTarget(lockedTheme, wantRetroFont, shimInstalled, nextMode);
+            const res = themeMod.updateHerdrRender(oldRender, renderWant, prev, Boolean(prev?.font?.userOwned), true);
+            const { antialiasingMode: _prevAa, renderFont: _prevRf, ...restPrev } = prev ?? {};
+            const nextSlot = {
+              ...restPrev,
+              ...(res.antialiasingMode ? { antialiasingMode: res.antialiasingMode } : {}),
+              ...(res.renderFont ? { renderFont: res.renderFont } : {}),
+            };
+            const finalSlot = Object.keys(nextSlot).length ? nextSlot : undefined;
+            const saveSlot = async (slot) => {
+              if (JSON.stringify(state.herdr?.[settingsPath]) === JSON.stringify(slot)) return;
+              const herdr = { ...state.herdr };
+              if (slot) herdr[settingsPath] = slot;
+              else delete herdr[settingsPath];
+              if (Object.keys(herdr).length) state.herdr = herdr;
+              else delete state.herdr;
+              await save(state);
+            };
+            await saveSlot(themeMod.mergeRestoring(prev, finalSlot));
+            if (res.text !== undefined && res.text !== oldRender) {
+              await assertHeld();
+              const wrote = await fencedWrite(renderPath, res.text, {
+                hadBaseline: true,
+                baselineText: oldRender,
+                absentText: themeMod.DEFAULT_HERDR_RENDER,
+              });
+              if (!wrote) throw new Error('Herdr render write was interrupted');
+            }
+            await saveSlot(finalSlot);
+            applied = true;
+          }
+
+          // Mirror to Herdr Settings > Look > Layout > Text render for layouts declaring options.text_render.
+          const layoutsDir = `${dir}/layouts`;
+          if (existsSync(layoutsDir)) {
+            const renderLayouts = [];
+            for (const file of readdirSync(layoutsDir)) {
+              if (!file.endsWith('.json')) continue;
+              try {
+                const parsed = JSON.parse(readFileSync(`${layoutsDir}/${file}`, 'utf8'));
+                if (parsed?.options?.text_render) renderLayouts.push(file.slice(0, -'.json'.length));
+              } catch {}
+            }
+            if (renderLayouts.length) {
+              const oldSettings = await read(settingsPath);
+              let obj = null;
+              try {
+                obj = oldSettings?.trim() ? JSON.parse(oldSettings) : {};
+              } catch {}
+              if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+                const layoutsObj = obj.layouts && typeof obj.layouts === 'object' && !Array.isArray(obj.layouts) ? { ...obj.layouts } : {};
+                let changed = false;
+                for (const name of renderLayouts) {
+                  const entry = layoutsObj[name] && typeof layoutsObj[name] === 'object' && !Array.isArray(layoutsObj[name]) ? { ...layoutsObj[name] } : {};
+                  if (entry.text_render !== nextMode) {
+                    entry.text_render = nextMode;
+                    layoutsObj[name] = entry;
+                    changed = true;
+                  }
+                }
+                if (changed) {
+                  const formatted = JSON.stringify({ ...obj, layouts: layoutsObj }, null, 2) + '\n';
+                  const nextSettings = oldSettings?.includes('\r\n') ? formatted.replace(/\n/g, '\r\n') : formatted;
+                  await assertHeld();
+                  const wroteSettings = await fencedWrite(settingsPath, nextSettings, {
+                    hadBaseline: true,
+                    baselineText: oldSettings,
+                    absentText: '{}\n',
+                  });
+                  if (!wroteSettings) throw new Error('Herdr settings write was interrupted');
+                }
+              }
+            }
+          }
+        }
+        persistMode();
+      });
+    } else {
+      persistMode();
+    }
+    const finalTheme = themeMod.findTheme(effectiveActiveSlug) ?? themeMod.DEFAULT_THEME;
+    return {
+      ok: true,
+      action: 'render',
+      mode: nextMode,
+      herdrRender: nextMode,
+      applied,
+      active: effectiveActiveSlug,
+      activeIsOs: effectiveActiveIsOs,
+      message: `Herdr render set to ${nextMode} (${finalTheme.label})`,
       json,
     };
   }
