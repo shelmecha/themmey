@@ -27,6 +27,11 @@ import {
   toAccent,
   toAlacrittyTheme,
   toClaudeTheme,
+  toCodexTheme,
+  isThemmeyCodexTheme,
+  formatMcodeTheme,
+  isThemmeyMcodeTheme,
+  updateMcodeSettings,
   toGhosttyTheme,
   toHerdrTheme,
   toItermDynamicProfile,
@@ -53,6 +58,7 @@ import {
   updateOrcaSettings,
   updateStatusLineTheme,
   updateAgySettings,
+  updateCodexConfig,
   updatePiSettings,
   updateVscodeSettingsWithState,
   nextWarpFile,
@@ -210,9 +216,16 @@ function queue<T>(work: () => Promise<T>): Promise<T> {
 }
 
 /** made: the backup set of the pick this apply belongs to. An apply outside a pick has none, and shares none. */
-function queueApply($: EngineInterface, theme: Theme, quiet: boolean, made?: Set<string>, stillWanted: () => boolean | Promise<boolean> = () => true) {
+function queueApply(
+  $: EngineInterface,
+  theme: Theme,
+  quiet: boolean,
+  made?: Set<string>,
+  stillWanted: () => boolean | Promise<boolean> = () => true,
+  codexMode?: CodexSyncMode,
+) {
   return queue(async () => {
-    if (await stillWanted()) await apply($, theme, quiet, made)
+    if (await stillWanted()) await apply($, theme, quiet, made, !quiet, theme, quiet, codexMode)
   }).catch(error => $.ui.toast(`Could not apply ${theme.name}: ${String(error)}`))
 }
 
@@ -222,7 +235,7 @@ function queueApply($: EngineInterface, theme: Theme, quiet: boolean, made?: Set
  */
 const paneOnly = () => !!pick && !findTheme(pick.opened)
 
-function scheduleTryOn($: EngineInterface, force = false) {
+function scheduleTryOn($: EngineInterface, force = false, codexMode?: CodexSyncMode) {
   const mine = ++tryOn
   if (paneOnly()) return
   const set = pick?.backups
@@ -230,7 +243,7 @@ function scheduleTryOn($: EngineInterface, force = false) {
     if (mine !== tryOn) return
     const theme = findTheme(await read($, highlight))
     // The theme in use is read when this try-on's turn comes: a try-on that still writes has not changed it yet.
-    if (theme) void queueApply($, theme, true, set, async () => mine === tryOn && (force || theme.slug !== (await read($, current))))
+    if (theme) void queueApply($, theme, true, set, async () => mine === tryOn && (force || theme.slug !== (await read($, current))), codexMode)
   })
 }
 
@@ -360,19 +373,20 @@ async function undo($: EngineInterface) {
       if (root) cursorNeedsRestore = await diskHasRestoringCursor($, `${root}/.claude/themmey/retro-state.json`)
     }
     if (!back || (!fontDrifted && !cursorNeedsRestore && !outsideDrifted && back.slug === curSlug)) return
-    const cursorRecoveryOnly = !fontDrifted && !outsideDrifted && back.slug === curSlug
+    const paletteUnchanged = !outsideDrifted && back.slug === curSlug
+    const cursorRecoveryOnly = !fontDrifted && paletteUnchanged
     try {
       if (cursorRecoveryOnly && expectedTarget) {
         const root = await home($)
         if (!root) throw new Error(NO_HOME)
-        const outsideRes = await applyOutside($, root, expectedTarget, made, false, undefined, { pending: pendingCursorRestore })
+        const outsideRes = await applyOutside($, root, expectedTarget, made, false, undefined, { pending: pendingCursorRestore }, undefined, 'skip')
         if (!outsideRes.superseded) {
           await update($, appliedFont, () => outsideRes.appliedFont)
           $.ui.toast(`Theme: back to ${back.label}`)
         }
         return
       }
-      await apply($, back, true, made, false, backOutside ?? back)
+      await apply($, back, true, made, false, backOutside ?? back, true, paletteUnchanged ? 'skip' : 'theme-only')
       $.ui.toast(`Theme: back to ${back.label}`)
     } catch (error) {
       $.ui.toast(`Could not apply ${back.name}: ${String(error)}`)
@@ -538,7 +552,7 @@ async function toggleWindowsFont($: EngineInterface) {
   await $.ui.invalidate('ui.render')
   if (!paneOnly()) {
     const theme = findTheme(await read($, highlight))
-    if (theme && isOsTheme(theme)) scheduleTryOn($, true)
+    if (theme && isOsTheme(theme)) scheduleTryOn($, true, 'skip')
   }
 }
 
@@ -577,6 +591,10 @@ const BACKUP_SECTIONS = {
   agySettings: 'settings/agy',
   piSettings: 'settings/pi',
   piTheme: 'themes/pi',
+  codexConfig: 'settings/codex',
+  codexTheme: 'themes/codex',
+  mcodeSettings: 'settings/mcode',
+  mcodeTheme: 'themes/mcode',
   theme: 'themes',
 } as const
 type BackupSection = keyof typeof BACKUP_SECTIONS
@@ -680,6 +698,8 @@ async function openThemeDialog($: EngineInterface): Promise<void> {
 
 /** Writes the theme everywhere it shows: Claude Code, Windows Terminal, the shared accent file. */
 /** quiet: a try-on from the picker, so no toast and no /theme dialog until the person keeps a theme. */
+type CodexSyncMode = 'full' | 'theme-only' | 'skip'
+
 async function apply(
   $: EngineInterface,
   theme: Theme,
@@ -688,6 +708,7 @@ async function apply(
   askFlip = !quiet,
   outsideTheme: Theme = theme,
   skipFontPrompt = quiet,
+  codexMode: CodexSyncMode = quiet ? 'theme-only' : 'full',
 ): Promise<string[]> {
   const root = await home($)
   // With no home folder every path would start at the drive root: nothing is written there.
@@ -768,7 +789,7 @@ async function apply(
     }
   } else {
     await update($, pending, () => '')
-    const outsideRes = await applyOutsideAsked($, root, outsideTheme, quiet, made, winFontAtApply, askFlip, skipFontPrompt)
+    const outsideRes = await applyOutsideAsked($, root, outsideTheme, quiet, made, winFontAtApply, askFlip, skipFontPrompt, codexMode)
     notes.push(...outsideRes.notes)
     if (outsideRes.didRun) appliedFontResult = outsideRes.appliedFont
   }
@@ -1914,6 +1935,7 @@ async function applyOutsideAsked(
   winFontAtApply?: boolean,
   askFlip = !quiet,
   skipFontPrompt = quiet,
+  codexMode: CodexSyncMode = quiet ? 'theme-only' : 'full',
 ): Promise<{ notes: string[]; didRun: boolean; appliedFont: boolean }> {
   if (askFlip && !quiet && (await willFlipBrightness($, theme))) {
     if (!(await askBrightnessFlip($))) {
@@ -1965,7 +1987,7 @@ async function applyOutsideAsked(
               if (!stillValid()) return
               const curInv = await getPickerFontInventory($, curDirs, false)
               if (!stillValid() || !curInv || resolveThemeFontStatus(curTheme, curInv).status === 'missing') return
-              const res = await applyOutside($, curRoot, curTheme, made, false, winFont, undefined, curInv)
+              const res = await applyOutside($, curRoot, curTheme, made, false, winFont, undefined, curInv, 'skip')
               if (!stillValid()) return
               const curSlug = await read($, current)
               if (stillValid() && curTheme.slug === curSlug) {
@@ -1979,7 +2001,7 @@ async function applyOutsideAsked(
     }
   }
   await update($, outside, () => theme.slug)
-  const res = await applyOutside($, root, theme, made, !quiet, effectiveWinFont, undefined, prefetchedInv)
+  const res = await applyOutside($, root, theme, made, !quiet, effectiveWinFont, undefined, prefetchedInv, codexMode)
   return { ...res, didRun: true }
 }
 
@@ -2009,6 +2031,7 @@ async function applyOutside(
   winFontAtApply?: boolean,
   recoveryFence?: { pending?: PendingCursorRestore },
   prefetchedInv?: FontInventory,
+  codexMode: CodexSyncMode = wait ? 'full' : 'theme-only',
 ): Promise<{ notes: string[]; appliedFont: boolean; superseded?: boolean }> {
   const local = fsPath((await $.env.get('LOCALAPPDATA')) || '')
   const appData = fsPath((await $.env.get('APPDATA')) || '')
@@ -3091,7 +3114,18 @@ async function applyOutside(
   // 7. Pi coding agent: live theme file (`themes/themmey.json`, hot-reloaded by Pi) and settings.json when Pi is installed.
   const pi = async (notes: Notes) => void notes.push(...(await syncPi($, root, theme, made)))
 
-  const apps = recoveryFence ? [retroApps] : [retroApps, kitty, iterm, alacritty, herdrTerminal, orca, accent, statusLine, agy, pi]
+  // 8. Codex CLI: live TextMate theme (`themes/themmey.tmTheme`) and `[tui].theme = "themmey"` when Codex config.toml exists.
+  const codex = async (notes: Notes) => {
+    if (codexMode === 'skip') return
+    notes.push(...(await syncCodex($, root, theme, made, codexMode === 'full')))
+  }
+
+  const mcode = async (notes: Notes) => {
+    if (codexMode === 'skip') return
+    notes.push(...(await syncMcode($, root, theme, made, codexMode === 'full')))
+  }
+
+  const apps = recoveryFence ? [retroApps] : [retroApps, kitty, iterm, alacritty, herdrTerminal, orca, accent, statusLine, agy, pi, codex, mcode]
   const written = await allDone(apps.map(async app => {
     const notes: Notes = []
     await app(notes)
@@ -3391,6 +3425,315 @@ async function syncPi($: EngineInterface, root: string, theme: Theme, made: Set<
   }
 }
 
+async function codexHomeDir($: EngineInterface, root: string): Promise<string> {
+  const custom = (await $.env.get('CODEX_HOME'))?.trim()
+  return custom ? fsPath(custom) : `${root}/.codex`
+}
+
+/**
+ * Themes Codex CLI (`<codex-home>/themes/themmey.tmTheme` + `config.toml` `[tui].theme = "themmey"`).
+ * Does nothing when Codex has no config.toml, refuses to overwrite a non-Themmey `themmey.tmTheme`,
+ * uses host-level `ifVersion` checks on both `themmey.tmTheme` and `config.toml` (skipping `config.toml`
+ * edits when the host cannot supply a file version; external processes without a shared OS lock remain
+ * best-effort with backup), avoids mutating `config.toml` during transient try-on previews or cancel
+ * restores (`updateConfig = false`), and leaves pinned static (`themmey-<slug>`) or custom `.tmTheme` picks untouched.
+ */
+async function syncCodex(
+  $: EngineInterface,
+  root: string,
+  theme: Theme,
+  made: Set<string> | undefined,
+  updateConfig = true,
+): Promise<string[]> {
+  try {
+    const [custom, defaultExists] = await Promise.all([
+      $.env.get('CODEX_HOME'),
+      $.fs.exists(`${root}/.codex/config.toml`),
+    ])
+    const trimmed = custom?.trim()
+    if (!trimmed && !defaultExists) return []
+    const dir = trimmed ? fsPath(trimmed) : `${root}/.codex`
+    const configPath = `${dir}/config.toml`
+    const readVersion = async (path: string): Promise<number | undefined> => {
+      try {
+        const st = await $.fs.stat(path)
+        return st && typeof st.version === 'number' ? st.version : undefined
+      } catch (err) {
+        if (err instanceof TypeError && /\bis not a function\b/i.test(err.message)) return undefined
+        if (/ENOENT|not found|no such/i.test(String(err))) return 0
+        return undefined
+      }
+    }
+    const text = await readOr($, configPath)
+    if (text === undefined) return []
+    const themePath = `${dir}/themes/${LIVE_SLUG}.tmTheme`
+    const themeVer = await readVersion(themePath)
+    const oldTheme = await readOr($, themePath)
+    if (oldTheme !== undefined && !isThemmeyCodexTheme(oldTheme)) {
+      return ['Codex theme skipped (custom themmey.tmTheme)']
+    }
+    const content = toCodexTheme(theme)
+    if (oldTheme !== content) {
+      if (oldTheme !== undefined) {
+        if (themeVer === undefined || themeVer <= 0) {
+          return ['Codex theme (themmey.tmTheme version unavailable, skipped overwrite)']
+        }
+        await backup($, root, 'codexTheme', `${LIVE_SLUG}.tmTheme`, oldTheme, made)
+        const wr = await $.fs.write(themePath, content, { ifVersion: themeVer })
+        if (wr && typeof wr === 'object' && 'isSet' in wr && wr.isSet === false) {
+          return ['Codex theme skipped (themmey.tmTheme changed concurrently)']
+        }
+      } else {
+        const wr = await $.fs.write(themePath, content, { ifVersion: 0 })
+        if (wr && typeof wr === 'object' && 'isSet' in wr && wr.isSet === false) {
+          return ['Codex theme skipped (themmey.tmTheme created concurrently)']
+        }
+      }
+    }
+    if (!updateConfig) return ['Codex theme']
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const ver = await readVersion(configPath)
+      if (ver === undefined || ver <= 0) return ['Codex theme (config version unavailable, skipped edit)']
+      const fresh = await readOr($, configPath)
+      if (fresh === undefined) return ['Codex theme']
+      const next = updateCodexConfig(fresh, LIVE_SLUG)
+      if (next === undefined) return ['Codex theme']
+      await backup($, root, 'codexConfig', attempt === 0 ? 'config.toml' : 'config.retry.toml', fresh, attempt === 0 ? made : undefined, configPath)
+      const wr = await $.fs.write(configPath, next, { ifVersion: ver })
+      if (!wr || typeof wr !== 'object' || !('isSet' in wr) || wr.isSet !== false) return ['Codex theme']
+    }
+    return ['Codex theme (config changed concurrently, kept user edit)']
+  } catch (error) {
+    return [`Codex theme skipped (${String(error).slice(0, 80)})`]
+  }
+}
+
+async function mcodeDataDir($: EngineInterface, root: string): Promise<string> {
+  const override = (await $.env.get('MINIMAX_DATA_DIR'))?.trim() || (await $.env.get('MAVIS_DATA_DIR'))?.trim()
+  if (override) return fsPath(override)
+  const profile = (await $.env.get('MINIMAX_PROFILE'))?.trim()
+  const reserved = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i
+  if (profile && profile !== 'default' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(profile) &&
+    !profile.includes('..') && !profile.endsWith('.') && !reserved.test(profile)) {
+    return `${root}/.minimax-${profile}`
+  }
+  return `${root}/.minimax`
+}
+
+async function readMcodeState($: EngineInterface, root: string, theme: Theme) {
+  const dir = await mcodeDataDir($, root)
+  const settingsPath = `${dir}/tui/tui-settings.json`
+  const legacyPath = `${dir}/tui-settings.json`
+  if (!(await $.fs.exists(`${dir}/config.yaml`)) && !(await $.fs.exists(settingsPath)) &&
+    !(await $.fs.exists(legacyPath))) return undefined
+
+  const readVer = async (path: string): Promise<number | undefined> => {
+    try {
+      const st = await $.fs.stat(path)
+      return typeof st?.version === 'number' ? st.version : undefined
+    } catch {
+      return undefined
+    }
+  }
+  const readSlot = async (name: string) => {
+    const path = `${dir}/tui/themes/${name}`
+    const exists = await $.fs.exists(path)
+    const version = await readVer(path)
+    const old = await readOr($, path)
+    return { name, path, exists, version, old }
+  }
+  const [dark, light, legacy] = await Promise.all([
+    readSlot(`${LIVE_SLUG}-dark.json`),
+    readSlot(`${LIVE_SLUG}-light.json`),
+    readSlot(`${LIVE_SLUG}.json`),
+  ])
+  const customOwned = [dark, light, legacy].some(
+    ({ exists, old }) => (old !== undefined && !isThemmeyMcodeTheme(old)) || (exists && old === undefined),
+  )
+  const slots = [
+    { ...dark, next: formatMcodeTheme(theme, 'dark') },
+    { ...light, next: formatMcodeTheme(theme, 'light') },
+  ]
+  // MCode merges sorted filenames. An existing generated legacy file loads last and can shadow one slot.
+  if (!customOwned && legacy.old !== undefined) {
+    const { appearance } = JSON.parse(legacy.old)
+    slots.push({ ...legacy, next: formatMcodeTheme(theme, appearance) })
+  }
+  return { dir, slots, customOwned, settingsPath, legacyPath, readVer }
+}
+
+async function syncMcode(
+  $: EngineInterface, root: string, theme: Theme, made: Set<string> | undefined, updateConfig = true,
+): Promise<string[]> {
+  try {
+    const state = await readMcodeState($, root, theme)
+    if (!state) return []
+    const { dir, slots, customOwned, settingsPath, legacyPath, readVer } = state
+    if (customOwned) return ['MCode theme skipped (custom themmey theme)']
+    // Preflight every pending slot before writing any file so a blocked later slot never leaves a mixed palette.
+    for (const { name, version, old, next } of slots) {
+      if (old === next) continue
+      const expected = old === undefined ? 0 : version
+      if (expected === undefined || expected < 0 || (old !== undefined && expected === 0)) {
+        return [`MCode theme (${name} version unavailable, skipped overwrite)`]
+      }
+    }
+    const writtenSlots: Array<{ path: string; old: string | undefined; newVersion: number | undefined }> = []
+    const rollbackSlots = async (): Promise<boolean> => {
+      // Best-effort version-guarded rollback of earlier slots written in this call so a later CAS conflict or error never leaves a split palette or deletes an intervening edit.
+      let ok = true
+      for (const prev of writtenSlots.reverse()) {
+        try {
+          if (typeof prev.newVersion !== 'number' || prev.newVersion <= 0) {
+            ok = false
+            continue
+          }
+          if (prev.old !== undefined) {
+            const wr = await $.fs.write(prev.path, prev.old, { ifVersion: prev.newVersion })
+            if (wr?.isSet === false) ok = false
+          } else {
+            const dr = await $.fs.remove(prev.path, { ifVersion: prev.newVersion })
+            if (dr?.isDeleted === false) ok = false
+          }
+        } catch {
+          ok = false
+        }
+      }
+      return ok
+    }
+    for (const { name, path, version, old, next } of slots) {
+      if (old === next) continue
+      const expected = old === undefined ? 0 : version!
+      let result
+      try {
+        if (old !== undefined) await backup($, root, 'mcodeTheme', name, old, made, path)
+        result = await $.fs.write(path, next, { ifVersion: expected })
+      } catch (err) {
+        const rolledBack = await rollbackSlots()
+        if (!rolledBack) return [`MCode theme (${name} write failed, rollback incomplete)`]
+        throw err
+      }
+      if (result?.isSet === false) {
+        const rolledBack = await rollbackSlots()
+        return [rolledBack
+          ? `MCode theme skipped (${name} changed concurrently)`
+          : `MCode theme (${name} changed concurrently, rollback incomplete)`]
+      }
+      writtenSlots.push({ path, old, newVersion: typeof result?.version === 'number' ? result.version : undefined })
+    }
+    if (!updateConfig) return ['MCode theme']
+    const expectedDark = formatMcodeTheme(theme, 'dark')
+    const expectedLight = formatMcodeTheme(theme, 'light')
+    const checkOwned = async (): Promise<boolean> => {
+      const checks = await Promise.all(
+        [`${LIVE_SLUG}.json`, `${LIVE_SLUG}-dark.json`, `${LIVE_SLUG}-light.json`].map(async name => {
+          const p = `${dir}/tui/themes/${name}`
+          const exists = await $.fs.exists(p)
+          const text = await readOr($, p)
+          if (exists && text === undefined) return true
+          if (text === undefined) return name !== `${LIVE_SLUG}.json`
+          if (!isThemmeyMcodeTheme(text)) return true
+          if (name === `${LIVE_SLUG}-dark.json` && text !== expectedDark) return true
+          if (name === `${LIVE_SLUG}-light.json` && text !== expectedLight) return true
+          // A late generated legacy themmey.json loads last in MCode and would shadow refreshed slots unless it matches the current theme.
+          if (name === `${LIVE_SLUG}.json` && text !== expectedDark && text !== expectedLight) return true
+          return false
+        }),
+      )
+      return !checks.some(Boolean)
+    }
+    const revertSettings = async (fresh: string | undefined, newVersion: number | undefined): Promise<boolean> => {
+      try {
+        if (typeof newVersion !== 'number' || newVersion <= 0) return false
+        if (fresh !== undefined) {
+          const wr = await $.fs.write(settingsPath, fresh, { ifVersion: newVersion })
+          return wr?.isSet !== false
+        }
+        const dr = await $.fs.remove(settingsPath, { ifVersion: newVersion })
+        return dr?.isDeleted !== false
+      } catch {
+        return false
+      }
+    }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (!(await checkOwned())) return ['MCode theme skipped (custom themmey theme created concurrently)']
+      const version = await readVer(settingsPath)
+      const fresh = await readOr($, settingsPath)
+      if (fresh === undefined && (await $.fs.exists(settingsPath))) {
+        return ['MCode theme (settings unreadable, skipped edit)']
+      }
+      let legacyExists = false
+      let legacyVerBefore: number | undefined
+      let legacyText: string | undefined
+      if (fresh === undefined) {
+        legacyExists = await $.fs.exists(legacyPath)
+        if (legacyExists) {
+          legacyVerBefore = await readVer(legacyPath)
+          legacyText = await readOr($, legacyPath)
+          if (legacyText === undefined) return ['MCode theme (legacy settings unreadable, skipped migration)']
+        }
+      }
+      const next = updateMcodeSettings(fresh ?? legacyText ?? '{}')
+      if (next === undefined) return ['MCode theme']
+      const expected = fresh === undefined ? 0 : version
+      if (expected === undefined || expected < 0 || (fresh !== undefined && expected === 0)) {
+        return ['MCode theme (settings version unavailable, skipped edit)']
+      }
+      if (fresh !== undefined) {
+        await backup($, root, 'mcodeSettings', attempt === 0 ? 'tui-settings.json' : 'tui-settings.retry.json', fresh, attempt === 0 ? made : undefined, settingsPath)
+      } else {
+        const legacyMatches = legacyExists
+          ? (await readVer(legacyPath)) === legacyVerBefore && (await readOr($, legacyPath)) === legacyText
+          : !(await $.fs.exists(legacyPath))
+        if (!legacyMatches) continue
+      }
+      if (!(await checkOwned())) return ['MCode theme skipped (custom themmey theme created concurrently)']
+      const result = await $.fs.write(settingsPath, next, { ifVersion: expected })
+      if (result?.isSet === false) continue
+      const newVersion = typeof result?.version === 'number' ? result.version : undefined
+      if (!(await checkOwned())) {
+        if (!(await revertSettings(fresh, newVersion))) {
+          return ['MCode theme (custom or stale theme conflicted, rollback failed)']
+        }
+        return ['MCode theme skipped (custom themmey theme created concurrently)']
+      }
+      if (fresh === undefined) {
+        const legacyStillMatches = legacyExists
+          ? (await readVer(legacyPath)) === legacyVerBefore && (await readOr($, legacyPath)) === legacyText
+          : !(await $.fs.exists(legacyPath))
+        if (!legacyStillMatches) {
+          if (!(await revertSettings(fresh, newVersion))) {
+            return ['MCode theme (legacy migration conflicted, rollback failed)']
+          }
+          continue
+        }
+      }
+      return ['MCode theme']
+    }
+    return ['MCode theme (settings changed concurrently, kept user edit)']
+  } catch (error) {
+    return [`MCode theme skipped (${String(error).slice(0, 80)})`]
+  }
+}
+
+async function mcodeFollowSettled($: EngineInterface, root: string, theme: Theme): Promise<boolean> {
+  const state = await readMcodeState($, root, theme)
+  if (!state || state.customOwned) return true
+  // syncMcode preflights all pending slots before writing, so any blocked pending slot stops the whole sync cleanly.
+  const pending = state.slots.filter(slot => slot.old !== slot.next)
+  if (pending.length > 0) return pending.some(slot => slot.old !== undefined && (slot.version ?? 0) <= 0)
+  const version = await state.readVer(state.settingsPath)
+  const settings = await readOr($, state.settingsPath)
+  if (settings === undefined && (await $.fs.exists(state.settingsPath))) return true
+  let legacyText: string | undefined
+  if (settings === undefined && (await $.fs.exists(state.legacyPath))) {
+    legacyText = await readOr($, state.legacyPath)
+    if (legacyText === undefined) return true
+  }
+  const next = updateMcodeSettings(settings ?? legacyText ?? '{}')
+  return next === undefined || (settings !== undefined && (version ?? 0) <= 0)
+}
+
 /**
  * Claude Code's /theme picked a theme: if it is one of ours, bring the live theme file,
  * the terminals and the status lines along, so both commands leave the same result.
@@ -3408,14 +3751,43 @@ async function follow($: EngineInterface, preference: unknown): Promise<string[]
     (await $.fs.exists(`${$.plugin.root.replace(/\\/g, '/')}/agy-statusline/statusline.mjs`))
   const piDir = await piAgentDir($, root)
   const piSettingsText = await readOr($, `${piDir}/settings.json`)
+  const codexDir = await codexHomeDir($, root)
+  const codexConfigPath = `${codexDir}/config.toml`
+  const codexConfigText = await readOr($, codexConfigPath)
+  const codexThemePath = `${codexDir}/themes/${LIVE_SLUG}.tmTheme`
+  const codexThemeText = codexConfigText !== undefined ? await readOr($, codexThemePath) : undefined
   const accentOk = !mods || (await readOr($, `${root}/.claude/mods/theme-accent.json`)) === JSON.stringify(toAccent(theme), null, 2) + '\n'
   const agyOk = !agy || (await readOr($, `${root}/.claude/themmey/agy-colors.json`)) === JSON.stringify(toAgyColors(theme), null, 2) + '\n'
   const piOk =
     piSettingsText === undefined ||
     ((await readOr($, `${piDir}/themes/${LIVE_SLUG}.json`)) === JSON.stringify(toPiTheme(theme, LIVE_SLUG), null, 2) + '\n' &&
       updatePiSettings(piSettingsText, LIVE_SLUG) === undefined)
+  const codexCustomOwned = codexThemeText !== undefined && !isThemmeyCodexTheme(codexThemeText)
+  let codexCanWrite = true
+  if (codexConfigText !== undefined && !codexCustomOwned) {
+    const needsThemeWrite = codexThemeText !== toCodexTheme(theme)
+    const needsConfigWrite = updateCodexConfig(codexConfigText, LIVE_SLUG) !== undefined
+    if (needsThemeWrite || needsConfigWrite) {
+      const readVer = async (path: string): Promise<number | undefined> => {
+        try {
+          const st = await $.fs.stat(path)
+          return st && typeof st.version === 'number' ? st.version : undefined
+        } catch {
+          return undefined
+        }
+      }
+      const themeBlocked = needsThemeWrite && codexThemeText !== undefined && ((await readVer(codexThemePath)) ?? 0) <= 0
+      const configBlocked = needsConfigWrite && ((await readVer(codexConfigPath)) ?? 0) <= 0
+      if (themeBlocked || (!needsThemeWrite && configBlocked)) codexCanWrite = false
+    }
+  }
+  const codexOk =
+    codexConfigText === undefined ||
+    codexCustomOwned ||
+    !codexCanWrite ||
+    (codexThemeText === toCodexTheme(theme) && updateCodexConfig(codexConfigText, LIVE_SLUG) === undefined)
   const liveOk = oldLive !== undefined ? oldLive === nextLive : mods ? accentOk : (await read($, followed)) === theme.slug
-  if (liveOk && accentOk && agyOk && piOk) return []
+  if (liveOk && accentOk && agyOk && piOk && codexOk && await mcodeFollowSettled($, root, theme)) return []
   const notes: string[] = []
   if (oldLive !== nextLive) {
     if (oldLive !== undefined) await backup($, root, 'theme', `${LIVE_SLUG}.json`, oldLive, undefined)
@@ -3476,7 +3848,7 @@ async function reapplyForInstalledFonts($: EngineInterface, root: string, fontId
     const outsideTheme = findTheme(await read($, outside))
     const winFont = (await $.store.get('windowsFont')) !== false
     if (outsideTheme && isOsTheme(outsideTheme) && winFont && installedSlugs.has(outsideTheme.slug)) {
-      const res = await applyOutside($, root, outsideTheme, undefined, true, winFont)
+      const res = await applyOutside($, root, outsideTheme, undefined, true, winFont, undefined, undefined, 'skip')
       if (outsideTheme.slug === activeTheme?.slug) await update($, appliedFont, () => res.appliedFont)
       return outsideTheme.label
     }
@@ -3553,6 +3925,18 @@ export const register: Register = on => {
 
   on('command.run', { command: COMMAND }, async ($, e) => {
     let raw = e.args.trim()
+    let tryOnMode = false
+    const tryOnMatch = raw.match(/(?:^|\s)--try-on(?=\s|$)/i)
+    if (tryOnMatch) {
+      tryOnMode = true
+      raw = raw.replace(tryOnMatch[0]!, ' ').trim()
+    }
+    let restoreMode = false
+    const restoreMatch = raw.match(/(?:^|\s)--restore(?=\s|$)/i)
+    if (restoreMatch) {
+      restoreMode = true
+      raw = raw.replace(restoreMatch[0]!, ' ').trim()
+    }
     let fontFlag: boolean | undefined
     const fontMatch = raw.match(/(?:^|\s)(--no-font|--font(?:=(on|off)|\s+(on|off))?)(?=\s|$)/i)
     if (fontMatch) {
@@ -3837,7 +4221,7 @@ export const register: Register = on => {
                 const outsideTheme = findTheme(await read($, outside))
                 const winFont = (await $.store.get('windowsFont')) !== false
                 if (outsideTheme && isOsTheme(outsideTheme)) {
-                  const res = await applyOutside($, root, outsideTheme, undefined, true, winFont)
+                  const res = await applyOutside($, root, outsideTheme, undefined, true, winFont, undefined, undefined, 'skip')
                   if (outsideTheme.slug === activeTheme?.slug) await update($, appliedFont, () => res.appliedFont)
                   return outsideTheme.label
                 }
@@ -3862,7 +4246,7 @@ export const register: Register = on => {
               const outsideTheme = findTheme(await read($, outside))
               const winFont = (await $.store.get('windowsFont')) !== false
               if (outsideTheme && isOsTheme(outsideTheme)) {
-                const res = await applyOutside($, root, outsideTheme, undefined, true, winFont)
+                const res = await applyOutside($, root, outsideTheme, undefined, true, winFont, undefined, undefined, 'skip')
                 if (outsideTheme.slug === activeTheme?.slug) await update($, appliedFont, () => res.appliedFont)
               }
             })
@@ -3872,6 +4256,7 @@ export const register: Register = on => {
       }
       return { text: `Unknown fonts subcommand "${sub}". Use /${COMMAND} fonts [status | install [slug|all] | sync | uninstall | reset].`, exitCode: 1 }
     }
+    const codexMode: CodexSyncMode = restoreMode ? 'skip' : tryOnMode ? 'theme-only' : 'full'
     if (query) {
       const theme = findTheme(query)
       if (!theme) return { text: `No theme matches "${query}". Run /${COMMAND} to browse.`, exitCode: 1 }
@@ -3879,7 +4264,7 @@ export const register: Register = on => {
       try {
         // After a pick that still writes, and in place of a try-on that still waits: every app ends on this theme.
         tryOn++
-        const notes = await queue(() => apply($, theme))
+        const notes = await queue(() => apply($, theme, tryOnMode, undefined, !tryOnMode, theme, tryOnMode, codexMode))
         return { text: `Theme: ${theme.label} (${notes.join('; ')})` }
       } catch (error) {
         return { text: `Could not apply ${theme.label}: ${String(error)}`, exitCode: 1 }
@@ -3891,7 +4276,8 @@ export const register: Register = on => {
       if (activeTheme && isOsTheme(activeTheme)) {
         try {
           tryOn++
-          const notes = await queue(() => apply($, activeTheme, false, undefined, true, undefined, true))
+          // Font-only toggles/previews do not affect Codex .tmTheme or MCode JSON, so skip Codex/MCode sync.
+          const notes = await queue(() => apply($, activeTheme, tryOnMode, undefined, !tryOnMode, activeTheme, true, 'skip'))
           return { text: `Retro font: ${fontFlag ? 'on' : 'off'} (${activeTheme.label}; ${notes.join('; ')})` }
         } catch (error) {
           return { text: `Could not update font on ${activeTheme.label}: ${String(error)}`, exitCode: 1 }

@@ -65,11 +65,15 @@ When Pi is installed (`~/.pi/agent/settings.json`), every `/themmey` pick from C
 
 ### Codex CLI
 
-From a checkout of this repository with Node.js 22.18+ or 24+, run `node scripts/install-codex-themes.mjs`. Open `/theme` in Codex and look for `themmey-` (for example, `themmey-sakura-fog`). Preview and confirm to save your choice. Run `node scripts/install-codex-themes.mjs --check` to verify the files.
+When Codex CLI is installed (`$CODEX_HOME/config.toml`, default `~/.codex/config.toml`), every `/themmey` pick from Claude Code, Antigravity (`agy`), Herdr, or Pi also updates `$CODEX_HOME/themes/themmey.tmTheme` (with WCAG AA ≥ 4.5:1 Markdown, diff, code, comment, and colored status-line scopes across all 200 palettes) and points `[tui].theme` at `"themmey"` when on an unset or built-in Codex theme (pinned static `themmey-<slug>` themes, custom `.tmTheme` selections, and non-Themmey `themmey.tmTheme` files stay untouched). Already-open Codex sessions cache terminal background colors (`OSC 10`/`11`) at startup, so restart or run `codex resume --last` after switching between dark and light mode.
 
-The installer adds 200 syntax themes under `$CODEX_HOME/themes` (default `~/.codex/themes`). It leaves your selection and fonts alone. If an earlier version or a personal edit differs, it lists the conflicting files and stops before writing. To upgrade, move those files to a backup folder outside `themes` and rerun the installer.
+To also install or upgrade all 200 static palettes (`themmey-<slug>.tmTheme`) for Codex's `/theme` picker, run `node scripts/install-codex-themes.mjs` from a checkout with Node.js 22.18+ or 24+. Run `node scripts/install-codex-themes.mjs --check` to verify the files. The static installer leaves `config.toml` and fonts alone, upgrades unmodified earlier Themmey-generated files cleanly in place, and stops before writing if any file has a personal edit.
 
-Choose the matching terminal palette separately for the intended background and contrast. Codex's picker changes syntax highlighting only. The `/themmey` commands below are for Claude Code.
+### MCode CLI
+
+MCode 0.8.9 hot-reloads the **Themmey** theme after a committed pick or when Themmey follows Claude Code's `/theme`. Both appearance slots (`themmey-dark.json` and `themmey-light.json`, carrying the active terminal palette so standalone or non-DEC-2031 terminals never fall back to built-in white/gray) provide a theme-tinted user-message box and WCAG AA text, status, Markdown, and syntax colors across canvas, chat, and diff surfaces. Themmey selects its live theme when MCode is using a built-in or unset theme; custom selections and explicit Themmey appearance pins are preserved.
+
+Themmey uses MCode's data-directory priority (`MINIMAX_DATA_DIR`, `MAVIS_DATA_DIR`, `MINIMAX_PROFILE`, then `~/.minimax`). After first setup, restart any MCode session that opened before the theme directory existed, or select **Themmey** from `/theme` if the session already sees it. Herdr fast scroll previews bypass MCode so canceling with `Esc` (`--restore`) leaves MCode untouched; a manual named `--try-on` refreshes the managed MCode theme files without editing `tui-settings.json` (and a subsequent `--restore` leaves those previewed theme files in place until the next committed pick). Font-only toggles and font maintenance leave MCode files alone. Per-file version checks and best-effort rollback guard individual writes against concurrent edits.
 
 ### Claude Code
 

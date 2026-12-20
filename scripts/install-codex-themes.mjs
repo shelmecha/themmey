@@ -14,49 +14,16 @@ const hook = registerHooks({
     return next(context.parentURL === source.href && specifier === './themes' ? './themes.ts' : specifier, context)
   },
 })
-const { THEMES, toVscodeTokenColors, toWtScheme } = await import(source.href).finally(() => hook.deregister())
-
-function xml(value) {
-  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-}
-
-function fields(values) {
-  return Object.entries(values).map(([key, value]) => `<key>${key}</key><string>${xml(value)}</string>`).join('')
-}
+const { THEMES, toCodexTheme, toLegacyCodexTheme } = await import(source.href).finally(() => hook.deregister())
 
 export function toTmTheme(theme) {
-  const t = toVscodeTokenColors(theme)
-  const { name, background, foreground, cursorColor, selectionBackground } = toWtScheme(theme)
-  const base = fields({ background, foreground, caret: cursorColor, selection: selectionBackground })
-  const rules = [
-    ['comment, punctuation.definition.comment', t.comments],
-    ['string, markup.inserted', t.strings],
-    ['keyword, storage, keyword.operator', t.keywords],
-    ['entity.name.function, support.function, variable.function', t.functions],
-    ['entity.name.type, entity.name.class, support.type, support.class', t.types],
-    ['constant, constant.numeric', t.numbers],
-    ['variable', t.variables],
-    ...t.textMateRules.map(({ scope, settings }) => [
-      (scope.includes('invalid') ? [...scope, 'markup.deleted'] : scope).join(', '), settings.foreground,
-    ]),
-  ]
-  return [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
-    '<plist version="1.0"><dict>',
-    fields({ name }),
-    '<key>settings</key><array>',
-    `<dict><key>settings</key><dict>${base}</dict></dict>`,
-    ...rules.map(([scope, foreground]) =>
-      `<dict>${fields({ scope })}<key>settings</key><dict>${fields({ foreground })}</dict></dict>`),
-    '</array></dict></plist>',
-    '',
-  ].join('\n')
+  return toCodexTheme(theme)
 }
 
 export function installCodexThemes(home, check = false) {
   const dir = join(home, 'themes')
   const pending = new Map()
+  const upgrades = new Map()
   const conflicts = []
   const seen = new Set()
   for (const theme of THEMES) {
@@ -67,22 +34,41 @@ export function installCodexThemes(home, check = false) {
     const data = toTmTheme(theme)
     const stat = lstatSync(file, { throwIfNoEntry: false })
     if (!stat) pending.set(file, data)
-    else if (!stat.isFile() || readFileSync(file, 'utf8') !== data) conflicts.push(file)
+    else if (!stat.isFile()) conflicts.push(file)
+    else {
+      const existing = readFileSync(file, 'utf8')
+      if (existing === data) continue
+      const legacy = toLegacyCodexTheme(theme)
+      if (existing === legacy) upgrades.set(file, { data, legacy })
+      else conflicts.push(file)
+    }
   }
-  // Preflight the entire set. Even a concurrent install cannot clobber user files.
+  // Preflight the entire set before writing. New files use exclusive create (`wx`), and legacy
+  // upgrades re-verify content immediately before write (best-effort against external editors).
   if (conflicts.length) throw new Error(`Refusing to overwrite differing themes: ${conflicts.join(', ')}`)
-  if (check && pending.size) throw new Error(`Missing ${pending.size} Codex themes in ${dir}`)
+  if (check && (pending.size || upgrades.size)) {
+    const parts = []
+    if (pending.size) parts.push(`Missing ${pending.size}`)
+    if (upgrades.size) parts.push(`Outdated ${upgrades.size}`)
+    throw new Error(`${parts.join(' and ')} Codex themes in ${dir}`)
+  }
   if (pending.size) mkdirSync(dir, { recursive: true })
   for (const [file, data] of pending) writeFileSync(file, data, { flag: 'wx' })
-  return { count: seen.size, added: pending.size, dir }
+  for (const [file, { data, legacy }] of upgrades) {
+    // Re-check immediately before write to detect edits visible prior to replacement.
+    if (readFileSync(file, 'utf8') !== legacy) throw new Error(`Refusing to overwrite differing themes: ${file}`)
+    writeFileSync(file, data, 'utf8')
+  }
+  return { count: seen.size, added: pending.size, updated: upgrades.size, dir }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const args = process.argv.slice(2)
     if (args.length && (args.length !== 1 || args[0] !== '--check')) throw new Error('Usage: node scripts/install-codex-themes.mjs [--check]')
-    const { count, added, dir } = installCodexThemes(process.env.CODEX_HOME || join(homedir(), '.codex'), args.includes('--check'))
-    console.log(`Themmey: ${count} Codex themes in ${dir} (${added} added). Open /theme to choose one.`)
+    const { count, added, updated, dir } = installCodexThemes(process.env.CODEX_HOME || join(homedir(), '.codex'), args.includes('--check'))
+    const detail = updated ? `${added} added, ${updated} upgraded` : `${added} added`
+    console.log(`Themmey: ${count} Codex themes in ${dir} (${detail}). Open /theme to choose one.`)
   } catch (err) {
     console.error(err.message)
     process.exitCode = 1

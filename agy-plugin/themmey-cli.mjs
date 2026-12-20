@@ -109,6 +109,8 @@ async function loadThemmeyModules(root) {
   if (!cached) {
     const regRaw = readFileSync(join(root, 'hooks', 'register.tsx'), 'utf8');
     const supportsSkipFontPrompt = regRaw.includes('--skip-font-prompt');
+    const supportsTryOn = regRaw.includes('--try-on');
+    const supportsRestore = regRaw.includes('--restore');
     if (hasFreshCompiledRuntime(root)) {
       const cdir = join(root, 'compiled');
       cached = Promise.all([
@@ -122,6 +124,8 @@ async function loadThemmeyModules(root) {
         gallery,
         reg,
         supportsSkipFontPrompt,
+        supportsTryOn,
+        supportsRestore,
       }));
     } else {
       ensureTsHooks();
@@ -136,6 +140,8 @@ async function loadThemmeyModules(root) {
         gallery,
         reg,
         supportsSkipFontPrompt,
+        supportsTryOn,
+        supportsRestore,
       }));
     }
     moduleCache.set(root, cached);
@@ -458,7 +464,8 @@ export function createCliStore(home, explicitStorePath) {
 
 function resolveBucketInfo(sessionId, path, sourcePath = '') {
   const norm = String(path).replace(/\\/g, '/');
-  if (!sessionId || !norm.includes('/.claude/backups/')) return null;
+  const base = norm.slice(norm.lastIndexOf('/') + 1);
+  if (!sessionId || !norm.includes('/.claude/backups/') || base.includes('.retry.')) return null;
   const normSource = String(sourcePath || '').replace(/\\/g, '/');
   const bucket = normSource
     ? `src:${normSource}`
@@ -982,6 +989,7 @@ export function parseCliArgs(argv) {
   const rest = [];
   let fontFlag;
   let tryOn = false;
+  let restore = false;
   let herdrPreview = false;
   let skipFontPrompt = false;
   let pickerSession = '';
@@ -990,6 +998,7 @@ export function parseCliArgs(argv) {
     const a = argv[i];
     if (a === '--json') json = true;
     else if (a === '--try-on') tryOn = true;
+    else if (a === '--restore') restore = true;
     else if (a === '--herdr-preview') herdrPreview = true;
     else if (a === '--skip-font-prompt') skipFontPrompt = true;
     else if (a === '--font' && (argv[i + 1] === 'on' || argv[i + 1] === 'off')) {
@@ -1007,7 +1016,7 @@ export function parseCliArgs(argv) {
       rest.push(a);
     }
   }
-  return { rest, fontFlag, tryOn, herdrPreview, skipFontPrompt, pickerSession, json };
+  return { rest, fontFlag, tryOn, restore, herdrPreview, skipFontPrompt, pickerSession, json };
 }
 
 export async function resolveThemeMatch(query, opts = {}) {
@@ -1173,8 +1182,8 @@ async function applyHerdrPreviewFast({ root, env, home, theme, windowsFont, them
 export async function runThemmeyCli(argv, opts = {}) {
   const env = opts.env ? { ...opts.env } : { ...process.env };
   const root = opts.root || resolveThemmeyRoot(env);
-  const { theme: themeMod, fonts: fontsMod, gallery: galleryMod, reg: regMod, supportsSkipFontPrompt } = await loadThemmeyModules(root);
-  const { rest, fontFlag, tryOn, herdrPreview, skipFontPrompt, pickerSession, json } = parseCliArgs(argv);
+  const { theme: themeMod, fonts: fontsMod, gallery: galleryMod, reg: regMod, supportsSkipFontPrompt, supportsTryOn, supportsRestore } = await loadThemmeyModules(root);
+  const { rest, fontFlag, tryOn, restore, herdrPreview, skipFontPrompt, pickerSession, json } = parseCliArgs(argv);
   const home = (env.USERPROFILE || env.HOME || homedir()).replace(/\\/g, '/').replace(/\/+$/, '');
   const store = opts.store || createCliStore(home, opts.storePath);
 
@@ -1476,7 +1485,7 @@ export async function runThemmeyCli(argv, opts = {}) {
         ? fontsMod.THEME_FONT_TARGETS[activeTheme.slug]?.bundledId
         : undefined;
       if (report.ok && activeTheme && activeFontId && fontIds.includes(activeFontId) && store.get('windowsFont') !== false) {
-        const reArgs = supportsSkipFontPrompt ? `${activeTheme.slug} --font --skip-font-prompt` : `${activeTheme.slug} --font`;
+        const reArgs = [activeTheme.slug, '--font', ...(supportsRestore ? ['--restore'] : []), ...(supportsSkipFontPrompt ? ['--skip-font-prompt'] : [])].join(' ');
         await runCommandViaHost({ root, env, store, regMod, home, commandArgs: reArgs, skipFontPrompt: true }).catch(() => {});
       }
       const parts = [];
@@ -1501,7 +1510,7 @@ export async function runThemmeyCli(argv, opts = {}) {
         ? fontsMod.THEME_FONT_TARGETS[activeTheme.slug]?.bundledId
         : undefined;
       if (activeTheme && activeFontId && report.installed.includes(activeFontId) && store.get('windowsFont') !== false) {
-        const reArgs = supportsSkipFontPrompt ? `${activeTheme.slug} --font --skip-font-prompt` : `${activeTheme.slug} --font`;
+        const reArgs = [activeTheme.slug, '--font', ...(supportsRestore ? ['--restore'] : []), ...(supportsSkipFontPrompt ? ['--skip-font-prompt'] : [])].join(' ');
         await runCommandViaHost({ root, env, store, regMod, home, commandArgs: reArgs, skipFontPrompt: true }).catch(() => {});
       }
       const parts = [];
@@ -1524,7 +1533,7 @@ export async function runThemmeyCli(argv, opts = {}) {
       const report = await fontsMod.uninstallFonts(host.$, home);
       const activeTheme = themeMod.findTheme(activeSlug);
       if (activeTheme && themeMod.isOsTheme(activeTheme) && store.get('windowsFont') !== false) {
-        const reArgs = supportsSkipFontPrompt ? `${activeTheme.slug} --font --skip-font-prompt` : `${activeTheme.slug} --font`;
+        const reArgs = [activeTheme.slug, '--font', ...(supportsRestore ? ['--restore'] : []), ...(supportsSkipFontPrompt ? ['--skip-font-prompt'] : [])].join(' ');
         await runCommandViaHost({ root, env, store, regMod, home, commandArgs: reArgs, skipFontPrompt: true }).catch(() => {});
       }
       const parts = [];
@@ -1753,6 +1762,12 @@ export async function runThemmeyCli(argv, opts = {}) {
       toast: '',
       json,
     };
+  }
+  if (tryOn && supportsTryOn) {
+    commandArgs = `${commandArgs} --try-on`;
+  }
+  if (restore && supportsRestore) {
+    commandArgs = `${commandArgs} --restore`;
   }
   if (effectiveSkipFontPrompt && supportsSkipFontPrompt) {
     commandArgs = `${commandArgs} --skip-font-prompt`;

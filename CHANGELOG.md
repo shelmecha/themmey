@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.15.0
+
+- Live Codex CLI & MCode CLI theme sync & light-mode readability (`hooks/theme.ts`, `hooks/register.tsx`, `agy-plugin/themmey-cli.mjs`, `herdr-mod/main.js`, `scripts/install-codex-themes.mjs`):
+  - **Codex CLI:** Every committed `/themmey` pick (and Claude Code `/theme` follow) now writes `$CODEX_HOME/themes/themmey.tmTheme` (default `~/.codex/themes/themmey.tmTheme`) and updates `[tui].theme = "themmey"` in `$CODEX_HOME/config.toml` when Codex is on an unset or built-in theme (using host-level `ifVersion` checks with backups, skipping `config.toml` edits when file versioning is unavailable or during `--try-on` previews and Herdr `Esc` cancel restores, and preserving comments, multiline strings, CRLF/LF, pinned static `themmey-<slug>` themes, and custom `.tmTheme` picks).
+  - Upgraded `toCodexTheme` (shared with `scripts/install-codex-themes.mjs`) to cover Codex CLI 0.179's Markdown (`markup.heading*`, `markup.bold*`, `markup.italic*`, `markup.underline.link*`, `markup.inline.raw*`, `markup.quote*`, `markup.list*`), diff (`markup.inserted.diff`, `markup.deleted.diff`, `markup.changed.diff`, `diff.*`), comment, and colored status-line scopes with WCAG AA (≥ 4.5:1) contrast on every emitted foreground across all 200 palettes, and fixed collapsed token colors on `everforest-light` and `rose-pine-dawn`.
+  - `node scripts/install-codex-themes.mjs` cleanly upgrades unmodified v0.11.0 static `themmey-*.tmTheme` files in place while continuing to refuse overwriting any personal edit.
+  - **MCode CLI:** Every committed `/themmey` pick (and Claude Code `/theme` follow) now writes both `$MINIMAX_DATA_DIR/tui/themes/themmey-dark.json` and `themmey-light.json` (honoring `MINIMAX_DATA_DIR`, `MAVIS_DATA_DIR`, `MINIMAX_PROFILE`, then `~/.minimax`) and points `tui/tui-settings.json` at `"themmey"` when on an unset or built-in MCode theme. MCode hot-reloads the live files with a per-theme tinted chat box (`userMessageBg`, replacing built-in `#F5F5F5` light-mode white), themed diff/composer/syntax surfaces, WCAG AA contrast across canvas, chat, and diff surfaces for all 200 palettes, host-level `ifVersion` checks, exact ownership protection, and `--try-on` / `--restore` / font-only isolation.
+
 ## 0.14.0
 
 - Configurable Herdr text rendering (`herdr-render/src/lib.rs`, `hooks/theme.ts`, `hooks/register.tsx`, `agy-plugin/themmey-cli.mjs`, `agy-plugin/install.mjs`, `herdr-mod/main.js`, `herdr-mod/pane-header/main.js`):

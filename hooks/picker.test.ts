@@ -3,7 +3,8 @@ import type { Engine } from 'claude-code/testing'
 import type { EngineInterface, On, UiKeyInput } from 'claude-code'
 import { FLIP_NO, FLIP_QUESTION, FLIP_YES, idle, NO_HOME, openPicker, pickerKey, TRY_ON_MS } from './register'
 import { BUNDLED_FONTS, FONT_PROMPT_OPTIONS, fontManifestPath, invalidateFontInventoryCache } from './fonts'
-import { DEFAULT_THEME, isOsTheme, ordered, parseJsonc, preferenceOf, slugOfLiveTheme, toAgyColors, toLiveTheme, toOrcaRequest, VSCODE_DARK_SCOPE } from './theme'
+import { DEFAULT_THEME, isOsTheme, ordered, parseJsonc, preferenceOf, slugOfLiveTheme, toAgyColors, toCodexTheme, toLiveTheme, toOrcaRequest, VSCODE_DARK_SCOPE } from './theme'
+import { formatMcodeTheme } from './theme'
 
 const list = ordered()
 const fallback = DEFAULT_THEME
@@ -5412,4 +5413,431 @@ test('fonts install mirrors bundled fonts into Herdr fonts/ for live terminal lo
   expect(uninst.exitCode).toBeUndefined()
   expect(files.has(`${herdrDir}/fonts/topaz_unicode_ks13_regular.ttf`)).toBe(false)
   expect(files.get(`${herdrDir}/fonts/3270-Regular.ttf`)).toBe('USER_3270')
+})
+
+test('follow skips repeated applies when stale Codex theme has no version even if config.toml is versioned, and converges when theme is absent and config is versionless', async ($, on) => {
+  const { files, log } = world(on)
+  on('prompt.submit', async (_$, e) => ({ text: e.text }))
+  const codexConfig = `${HOME}/.codex/config.toml`
+  const codexTheme = `${HOME}/.codex/themes/themmey.tmTheme`
+  const initialConfig = 'model = "gpt-6.3-astra"\n\n[tui]\ntheme = "catppuccin-mocha"\n'
+  const versions = new Map<string, number | undefined>([
+    [norm(codexConfig), 1],
+    [norm(codexTheme), undefined],
+  ])
+  let statCalls = 0
+  on('fs.stat', async (_$, e) => {
+    statCalls++
+    const key = norm(e.path)
+    const text = files.get(e.path)
+    if (text === undefined) throw new Error(`ENOENT ${e.path}`)
+    const version = versions.get(key)
+    return { value: { kind: 'file' as const, size: text.length, mtimeMs: 0, isLink: false, ...(version !== undefined ? { version } : {}) } }
+  })
+  files.set(SETTINGS, JSON.stringify({ theme: preferenceOf(fallback) }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  await $.session.start(START)
+  // Align live accent file first by syncing once without Codex present.
+  await $.prompt.submit(typed('prime accent'))
+
+  // Case 1: existing stale generated themmey.tmTheme has no version, config.toml has version 1 and needs update.
+  // Because syncCodex returns early on versionless stale theme before touching config.toml, follow() must not loop.
+  files.set(codexConfig, initialConfig)
+  files.set(codexTheme, toCodexTheme(nearby))
+  const writes: string[] = []
+  log.writeFail = path => { writes.push(norm(path)) }
+  statCalls = 0
+  await $.prompt.submit(typed('mixed version prompt 1'))
+  await $.prompt.submit(typed('mixed version prompt 2'))
+  expect(writes).toEqual([])
+  expect(files.get(codexConfig)).toBe(initialConfig)
+  expect(files.get(codexTheme)).toBe(toCodexTheme(nearby))
+  expect(statCalls).toBeLessThanOrEqual(4)
+
+  // Case 2: absent themmey.tmTheme + versionless config.toml -> creates themmey.tmTheme once via { ifVersion: 0 }, then settles on prompt 2.
+  files.delete(codexTheme)
+  versions.set(norm(codexConfig), undefined)
+  writes.length = 0
+  statCalls = 0
+  await $.prompt.submit(typed('absent theme prompt 1'))
+  expect(files.get(codexTheme)).toBe(toCodexTheme(fallback))
+  expect(files.get(codexConfig)).toBe(initialConfig)
+  expect(writes.filter(p => p === norm(codexTheme))).toHaveLength(1)
+  expect(writes.filter(p => p === norm(codexConfig))).toHaveLength(0)
+
+  writes.length = 0
+  statCalls = 0
+  await $.prompt.submit(typed('absent theme prompt 2'))
+  expect(writes).toEqual([])
+  expect(statCalls).toBe(1)
+})
+
+test('MCode follow converges when a theme slot or settings lacks a host version', async ($, on) => {
+  const { files, log } = world(on)
+  on('prompt.submit', async (_$, e) => ({ text: e.text }))
+  const dir = `${HOME}/.minimax/tui`
+  const settings = `${dir}/tui-settings.json`
+  const dark = `${dir}/themes/themmey-dark.json`
+  const light = `${dir}/themes/themmey-light.json`
+  const initial = '{"theme":"minimax/light"}'
+  let settingsVersion: number | undefined = 1
+  on('fs.stat', async (_$, e) => {
+    const content = files.get(e.path)
+    if (content === undefined) throw new Error(`ENOENT ${e.path}`)
+    const version = norm(e.path) === norm(settings) ? settingsVersion : undefined
+    return { value: { kind: 'file' as const, size: content.length, mtimeMs: 0, isLink: false, version } }
+  })
+  files.set(SETTINGS, JSON.stringify({ theme: preferenceOf(fallback) }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  await $.session.start(START)
+  await $.prompt.submit(typed('prime accent'))
+  files.set(settings, initial)
+  files.set(dark, formatMcodeTheme(nearby, 'dark'))
+  const writes: string[] = []
+  log.writeFail = path => { writes.push(norm(path)) }
+  await $.prompt.submit(typed('versionless stale dark'))
+  await $.prompt.submit(typed('still blocked on dark'))
+  expect(writes).toEqual([])
+  expect(files.get(dark)).toBe(formatMcodeTheme(nearby, 'dark'))
+
+  // Mixed-slot preflight: missing dark + stale versionless light must NOT partially write dark and leave a mixed palette.
+  files.delete(dark)
+  files.set(light, formatMcodeTheme(nearby, 'light'))
+  writes.length = 0
+  await $.prompt.submit(typed('mixed missing dark + versionless light'))
+  await $.prompt.submit(typed('mixed still settled'))
+  expect(writes).toEqual([])
+  expect(files.has(dark)).toBe(false)
+  expect(files.get(light)).toBe(formatMcodeTheme(nearby, 'light'))
+  expect(files.get(settings)).toBe(initial)
+
+  files.delete(light)
+  settingsVersion = undefined
+  await $.prompt.submit(typed('create both absent slots'))
+  expect(files.get(dark)).toBe(formatMcodeTheme(fallback, 'dark'))
+  expect(files.get(light)).toBe(formatMcodeTheme(fallback, 'light'))
+  expect(files.get(settings)).toBe(initial)
+  expect(writes.filter(p => p === norm(dark))).toHaveLength(1)
+  expect(writes.filter(p => p === norm(light))).toHaveLength(1)
+  writes.length = 0
+  await $.prompt.submit(typed('settled with versionless settings'))
+  expect(writes).toEqual([])
+})
+
+test('MCode sync guards concurrent legacy ownership, legacy settings race, and retry backups', async ($, on) => {
+  const dir = `${HOME}/.minimax`
+  const settings = `${dir}/tui/tui-settings.json`
+  const legacySettings = `${dir}/tui-settings.json`
+  const dark = `${dir}/tui/themes/themmey-dark.json`
+  const light = `${dir}/tui/themes/themmey-light.json`
+  const legacyTheme = `${dir}/tui/themes/themmey.json`
+  const versions = new Map<string, number>([[norm(settings), 1], [norm(legacySettings), 1]])
+  let failFirstSettingsCas = false
+  let failLightSlotCas = false
+  let throwLightSlotWrite = false
+  let mutateDarkBeforeRollbackRemove = false
+  let throwOnSettingsRemove = false
+  let throwOnSettingsRevertWrite = false
+  let injectLegacyCustomOnDarkWrite = false
+  let injectLegacyStaleGeneratedOnDarkWrite = false
+  let injectDarkStaleGeneratedOnLightWrite = false
+  let injectCustomOnSettingsWrite: string | undefined
+  let injectLateLegacyOnSettingsWrite = false
+  let failLegacyRead = false
+  let mutateLegacySettingsOnRead = false
+  let legacyReadCount = 0
+  let filesRef!: Files
+
+  const wrappedOn = ((event: string, ...rest: unknown[]) => {
+    const handler = rest.at(-1) as (engine: EngineInterface, payload: any) => Promise<any>
+    if (event === 'fs.read') {
+      return (on as any)(event, ...rest.slice(0, -1), async (eng: EngineInterface, e: { path: string }) => {
+        if (failLegacyRead && norm(e.path) === norm(legacySettings)) {
+          throw new Error('EBUSY sharing violation')
+        }
+        const res = await handler(eng, e)
+        if (mutateLegacySettingsOnRead && norm(e.path) === norm(legacySettings)) {
+          legacyReadCount++
+          if (legacyReadCount === 1) {
+            filesRef.set(legacySettings, '{"theme":"my-custom","tuiMode":"fullscreen"}')
+            versions.set(norm(legacySettings), 2)
+          }
+        }
+        return res
+      })
+    }
+    if (event === 'fs.remove') {
+      return (on as any)(event, ...rest.slice(0, -1), async (eng: EngineInterface, e: { path: string; ifVersion?: number }) => {
+        if (throwOnSettingsRemove && norm(e.path) === norm(settings)) {
+          throw new Error('EBUSY remove failed')
+        }
+        if (mutateDarkBeforeRollbackRemove && norm(e.path) === norm(dark)) {
+          mutateDarkBeforeRollbackRemove = false
+          filesRef.set(dark, '{"name":"themmey","custom":"user-edit"}')
+          versions.set(norm(dark), (versions.get(norm(dark)) ?? 1) + 1)
+        }
+        if (e.ifVersion !== undefined) {
+          const curVer = versions.get(norm(e.path))
+          if (!filesRef.has(e.path) || curVer !== e.ifVersion) {
+            return { value: { isDeleted: false } }
+          }
+        }
+        await handler(eng, e)
+        versions.delete(norm(e.path))
+        return { value: { isDeleted: true } }
+      })
+    }
+    if (event === 'fs.write') {
+      return (on as any)(event, ...rest.slice(0, -1), async (eng: EngineInterface, e: { path: string; text?: string; ifVersion?: number }) => {
+        if (injectLegacyCustomOnDarkWrite && norm(e.path) === norm(dark)) {
+          filesRef.set(legacyTheme, '{"name":"themmey","custom":true}')
+        }
+        if (injectLegacyStaleGeneratedOnDarkWrite && norm(e.path) === norm(dark)) {
+          filesRef.set(legacyTheme, formatMcodeTheme(fallback, 'dark'))
+          versions.set(norm(legacyTheme), 1)
+        }
+        if (injectDarkStaleGeneratedOnLightWrite && norm(e.path) === norm(light)) {
+          filesRef.set(dark, formatMcodeTheme(fallback, 'dark'))
+          versions.set(norm(dark), (versions.get(norm(dark)) ?? 1) + 1)
+        }
+        if (throwOnSettingsRevertWrite && norm(e.path) === norm(settings) && e.text === '{"theme":"minimax/light","tuiMode":"fullscreen"}') {
+          throwOnSettingsRevertWrite = false
+          throw new Error('EBUSY revert write failed')
+        }
+        if (throwLightSlotWrite && norm(e.path) === norm(light)) {
+          throwLightSlotWrite = false
+          throw new Error('EBUSY sharing violation')
+        }
+        if (failLightSlotCas && norm(e.path) === norm(light)) {
+          failLightSlotCas = false
+          return { value: { isSet: false, version: (versions.get(norm(light)) ?? 1) + 1 } }
+        }
+        if (failFirstSettingsCas && norm(e.path) === norm(settings)) {
+          failFirstSettingsCas = false
+          filesRef.set(settings, '{"theme":"minimax/dark","tuiMode":"regular"}')
+          versions.set(norm(settings), 2)
+          return { value: { isSet: false, version: 2 } }
+        }
+        if (e.ifVersion !== undefined && e.ifVersion > 0) {
+          const curVer = versions.get(norm(e.path)) ?? 1
+          if (!filesRef.has(e.path) || curVer !== e.ifVersion) {
+            return { value: { isSet: false, version: curVer } }
+          }
+        }
+        const res = await handler(eng, e)
+        if (res?.value?.isSet === false) return res
+        const nextVer = (versions.get(norm(e.path)) ?? 0) + 1
+        versions.set(norm(e.path), nextVer)
+        if (injectCustomOnSettingsWrite && norm(e.path) === norm(settings)) {
+          const target = injectCustomOnSettingsWrite
+          injectCustomOnSettingsWrite = undefined
+          filesRef.set(target, '{"name":"themmey","custom":true}')
+        }
+        if (injectLateLegacyOnSettingsWrite && norm(e.path) === norm(settings)) {
+          injectLateLegacyOnSettingsWrite = false
+          filesRef.set(legacySettings, '{"theme":"my-custom","tuiMode":"fullscreen"}')
+          versions.set(norm(legacySettings), 1)
+        }
+        if (e.ifVersion !== undefined) return { value: { isSet: true, version: nextVer } }
+        return res
+      })
+    }
+    return (on as any)(event, ...rest)
+  }) as On
+
+  const { files } = world(wrappedOn)
+  filesRef = files
+  on('fs.stat', async (_$, e) => {
+    const content = files.get(e.path)
+    if (content === undefined) throw new Error(`ENOENT ${e.path}`)
+    return { value: { kind: 'file' as const, size: content.length, mtimeMs: 0, isLink: false, version: versions.get(norm(e.path)) ?? 1 } }
+  })
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  await $.session.start(START)
+
+  // 1. Concurrent custom themmey.json injected during dark write must stop tui-settings.json from switching to "themmey".
+  files.set(settings, '{"theme":"minimax/light","tuiMode":"fullscreen"}')
+  injectLegacyCustomOnDarkWrite = true
+  const r1 = await $.command.run({ ...RUN, args: nearby.slug })
+  injectLegacyCustomOnDarkWrite = false
+  expect(r1.text).toContain('custom themmey theme created concurrently')
+  expect(files.get(settings)).toBe('{"theme":"minimax/light","tuiMode":"fullscreen"}')
+  files.delete(legacyTheme)
+
+  // 2. Concurrent tui-settings.json edit during first CAS attempt must back up BOTH the initial and retry-replaced versions.
+  files.set(settings, '{"theme":"minimax/light","tuiMode":"fullscreen"}')
+  failFirstSettingsCas = true
+  const r2 = await $.command.run({ ...RUN, args: pick.slug })
+  expect(r2.text).toMatch(/MCode theme(?=[;)])/)
+  expect(JSON.parse(files.get(settings)!)).toEqual({ theme: 'themmey', tuiMode: 'regular' })
+  const mcodeBackups = [...files.keys()].filter(k => k.includes('\\backups\\settings\\mcode\\tui-settings.'))
+  const backupBodies = mcodeBackups.map(k => files.get(k))
+  expect(backupBodies).toContain('{"theme":"minimax/light","tuiMode":"fullscreen"}')
+  expect(backupBodies).toContain('{"theme":"minimax/dark","tuiMode":"regular"}')
+
+  // 3. Concurrent legacy tui-settings.json edit to custom theme during migration must not create modern settings from stale data.
+  files.delete(settings)
+  files.set(legacySettings, '{"theme":"minimax/light","tuiMode":"fullscreen"}')
+  versions.set(norm(legacySettings), 1)
+  mutateLegacySettingsOnRead = true
+  legacyReadCount = 0
+  await $.command.run({ ...RUN, args: nearby.slug })
+  mutateLegacySettingsOnRead = false
+  expect(files.has(settings)).toBe(false)
+
+  // 4. Later-slot CAS failure rolls back earlier written dark slot so MCode never ends on a split palette.
+  files.set(settings, '{"theme":"themmey","tuiMode":"fullscreen"}')
+  files.set(dark, formatMcodeTheme(pick, 'dark'))
+  files.set(light, formatMcodeTheme(pick, 'light'))
+  failLightSlotCas = true
+  await $.command.run({ ...RUN, args: nearby.slug })
+  expect(files.get(dark)).toBe(formatMcodeTheme(pick, 'dark'))
+  expect(files.get(light)).toBe(formatMcodeTheme(pick, 'light'))
+
+  // 5. Custom theme created at exact settings write boundary reverts tui-settings.json for all 3 theme filenames.
+  for (const target of [legacyTheme, dark, light]) {
+    files.delete(legacyTheme)
+    files.set(dark, formatMcodeTheme(pick, 'dark'))
+    files.set(light, formatMcodeTheme(pick, 'light'))
+    files.set(settings, '{"theme":"minimax/light","tuiMode":"fullscreen"}')
+    injectCustomOnSettingsWrite = target
+    await $.command.run({ ...RUN, args: nearby.slug })
+    expect(files.get(settings)).toBe('{"theme":"minimax/light","tuiMode":"fullscreen"}')
+  }
+  files.delete(legacyTheme)
+  files.set(dark, formatMcodeTheme(pick, 'dark'))
+  files.set(light, formatMcodeTheme(pick, 'light'))
+
+  // 6. Unreadable existing legacy tui-settings.json (sharing violation) skips migration instead of synthesizing {}.
+  files.delete(settings)
+  files.set(legacySettings, '{"theme":"my-custom","tuiMode":"fullscreen"}')
+  failLegacyRead = true
+  await $.command.run({ ...RUN, args: nearby.slug })
+  failLegacyRead = false
+  expect(files.has(settings)).toBe(false)
+
+  // 7. Late-created legacy tui-settings.json appearing at settings write boundary reverts and respects custom choice.
+  files.delete(settings)
+  files.delete(legacySettings)
+  files.set(`${dir}/config.yaml`, 'logLevel: info\n')
+  injectLateLegacyOnSettingsWrite = true
+  await $.command.run({ ...RUN, args: pick.slug })
+  expect(files.has(settings)).toBe(false)
+
+  // 8. Thrown error (EBUSY) on later light-slot write rolls back earlier dark slot cleanly.
+  files.set(settings, '{"theme":"themmey","tuiMode":"fullscreen"}')
+  files.set(dark, formatMcodeTheme(pick, 'dark'))
+  files.set(light, formatMcodeTheme(pick, 'light'))
+  versions.set(norm(dark), 1)
+  versions.set(norm(light), 1)
+  throwLightSlotWrite = true
+  await $.command.run({ ...RUN, args: nearby.slug })
+  expect(files.get(dark)).toBe(formatMcodeTheme(pick, 'dark'))
+  expect(files.get(light)).toBe(formatMcodeTheme(pick, 'light'))
+
+  // 9. Version-guarded rollback removal of newly created dark slot preserves an intervening user edit and surfaces incomplete rollback.
+  files.delete(dark)
+  files.set(light, formatMcodeTheme(pick, 'light'))
+  versions.delete(norm(dark))
+  versions.set(norm(light), 1)
+  failLightSlotCas = true
+  mutateDarkBeforeRollbackRemove = true
+  const r9 = await $.command.run({ ...RUN, args: nearby.slug })
+  expect(files.get(dark)).toBe('{"name":"themmey","custom":"user-edit"}')
+  expect(r9.text).toContain('rollback incomplete')
+
+  // 10. Failed migration rollback (remove throws) aborts with conflict note instead of retrying and reporting success.
+  files.delete(settings)
+  files.delete(legacySettings)
+  files.set(dark, formatMcodeTheme(pick, 'dark'))
+  files.set(light, formatMcodeTheme(pick, 'light'))
+  versions.set(norm(dark), 1)
+  versions.set(norm(light), 1)
+  injectLateLegacyOnSettingsWrite = true
+  throwOnSettingsRemove = true
+  const r10 = await $.command.run({ ...RUN, args: pick.slug })
+  throwOnSettingsRemove = false
+  expect(r10.text).toContain('legacy migration conflicted, rollback failed')
+
+  // 11. Late older generated legacy themmey.json injected during dark write aborts tui-settings.json switch (no shadowing).
+  files.delete(legacyTheme)
+  files.set(settings, '{"theme":"minimax/light","tuiMode":"fullscreen"}')
+  versions.set(norm(settings), 1)
+  files.set(dark, formatMcodeTheme(pick, 'dark'))
+  files.set(light, formatMcodeTheme(pick, 'light'))
+  versions.set(norm(dark), 1)
+  versions.set(norm(light), 1)
+  injectLegacyStaleGeneratedOnDarkWrite = true
+  await $.command.run({ ...RUN, args: nearby.slug })
+  injectLegacyStaleGeneratedOnDarkWrite = false
+  expect(files.get(settings)).toBe('{"theme":"minimax/light","tuiMode":"fullscreen"}')
+  files.delete(legacyTheme)
+
+  // 12. Modern slot diverged to another valid generated palette during light write aborts settings switch.
+  files.set(settings, '{"theme":"minimax/light","tuiMode":"fullscreen"}')
+  versions.set(norm(settings), 1)
+  files.set(dark, formatMcodeTheme(pick, 'dark'))
+  files.set(light, formatMcodeTheme(pick, 'light'))
+  versions.set(norm(dark), 1)
+  versions.set(norm(light), 1)
+  injectDarkStaleGeneratedOnLightWrite = true
+  await $.command.run({ ...RUN, args: nearby.slug })
+  injectDarkStaleGeneratedOnLightWrite = false
+  expect(files.get(settings)).toBe('{"theme":"minimax/light","tuiMode":"fullscreen"}')
+
+  // 13. Failed post-write ownership rollback surfaces rollback failure instead of claiming skipped.
+  files.set(settings, '{"theme":"minimax/light","tuiMode":"fullscreen"}')
+  versions.set(norm(settings), 1)
+  files.set(dark, formatMcodeTheme(pick, 'dark'))
+  files.set(light, formatMcodeTheme(pick, 'light'))
+  versions.set(norm(dark), 1)
+  versions.set(norm(light), 1)
+  injectCustomOnSettingsWrite = legacyTheme
+  throwOnSettingsRevertWrite = true
+  const r13 = await $.command.run({ ...RUN, args: nearby.slug })
+  throwOnSettingsRevertWrite = false
+  expect(r13.text).toContain('custom or stale theme conflicted, rollback failed')
+  files.delete(legacyTheme)
+})
+
+test('native Claude picker font toggle and Esc font-only cancel skip Codex and MCode sync', async () => {
+  const keys = keyWorld()
+  const cmd = list.find(t => t.slug === 'command-prompt')!
+  const codexConfig = `${HOME}/.codex/config.toml`
+  const codexTheme = `${HOME}/.codex/themes/themmey.tmTheme`
+  const mcodeSettings = `${HOME}/.minimax/tui/tui-settings.json`
+  const mcodeDark = `${HOME}/.minimax/tui/themes/themmey-dark.json`
+  const mcodeLight = `${HOME}/.minimax/tui/themes/themmey-light.json`
+  keys.store.set('windowsFont', { value: false, version: 1 })
+  keys.state.set('current', cmd.slug)
+  keys.state.set('outside', cmd.slug)
+  keys.state.set('appliedFont', false)
+  keys.written.set(SETTINGS, JSON.stringify({ theme: LIVE }))
+  keys.written.set(LIVE_FILE, JSON.stringify(toLiveTheme(cmd)))
+  keys.written.set(WT, JSON.stringify({
+    theme: 'dark',
+    schemes: [{ name: scheme(cmd) }],
+    profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(cmd), cursorShape: 'bar', font: { face: 'JetBrains Mono', size: 9 } }] },
+  }))
+  keys.written.set(codexConfig, '[tui]\ntheme = "catppuccin-mocha"\n')
+  keys.written.set(mcodeSettings, '{"theme":"minimax/light","tuiMode":"fullscreen"}')
+  await keys.open()
+  await keys.key('t')
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(JSON.parse(keys.written.get(WT)!).profiles.list[0].font.face).toBe('Lucida Console')
+  expect(keys.written.has(codexTheme)).toBe(false)
+  expect(keys.written.has(mcodeDark)).toBe(false)
+  expect(keys.written.has(mcodeLight)).toBe(false)
+  // Canceling the font-only toggle with Esc restores WT font without writing Codex or MCode files.
+  await keys.key('escape')
+  await keys.timers[keys.timers.length - 1]!()
+  await idle()
+  expect(JSON.parse(keys.written.get(WT)!).profiles.list[0].font.face).toBe('JetBrains Mono')
+  expect(keys.written.has(codexTheme)).toBe(false)
+  expect(keys.written.has(mcodeDark)).toBe(false)
+  expect(keys.written.has(mcodeLight)).toBe(false)
+  expect(keys.written.get(codexConfig)).toBe('[tui]\ntheme = "catppuccin-mocha"\n')
+  expect(keys.written.get(mcodeSettings)).toBe('{"theme":"minimax/light","tuiMode":"fullscreen"}')
 })

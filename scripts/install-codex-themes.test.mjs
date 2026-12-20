@@ -28,6 +28,11 @@ test('every palette has a matching TextMate theme and repeat installs do nothing
     assert.ok(data.includes(`<key>background</key><string>${theme.colors.bg.toUpperCase()}</string>`))
     assert.match(data, /<key>scope<\/key><string>entity.name.function/)
     assert.match(data, /<key>scope<\/key><string>constant.language/)
+    assert.match(data, /<key>scope<\/key><string>markup\.heading/)
+    assert.match(data, /<key>scope<\/key><string>markup\.bold/)
+    assert.match(data, /<key>scope<\/key><string>markup\.underline\.link/)
+    assert.match(data, /<key>scope<\/key><string>markup\.inserted/)
+    assert.match(data, /<key>scope<\/key><string>markup\.deleted/)
     assert.doesNotMatch(data, /undefined|NaN/)
   }
   assert.equal(installCodexThemes(home).added, 0)
@@ -43,6 +48,27 @@ test('a conflicting custom theme stops the whole install before any writes', t =
   for (const check of [true, false]) assert.throws(() => installCodexThemes(home, check), /Refusing to overwrite/)
   assert.deepEqual(readdirSync(dir), [name])
   assert.equal(readFileSync(join(dir, name), 'utf8'), 'my own syntax colors')
+})
+
+test('unmodified v0.11.0 legacy themes are flagged by --check and upgraded cleanly in place', async t => {
+  const { home, dir } = fixture(t)
+  const { registerHooks } = await import('node:module')
+  const src = new URL('../hooks/theme.ts', import.meta.url)
+  const hook = registerHooks({
+    resolve(specifier, context, next) {
+      return next(context.parentURL === src.href && specifier === './themes' ? './themes.ts' : specifier, context)
+    },
+  })
+  const { THEMES, toLegacyCodexTheme } = await import(src.href).finally(() => hook.deregister())
+  mkdirSync(dir)
+  for (const theme of THEMES) {
+    writeFileSync(join(dir, `themmey-${theme.slug}.tmTheme`), toLegacyCodexTheme(theme))
+  }
+  assert.throws(() => installCodexThemes(home, true), /Outdated 200 Codex themes/)
+  const upgraded = installCodexThemes(home, false)
+  assert.equal(upgraded.added, 0)
+  assert.equal(upgraded.updated, THEMES.length)
+  assert.equal(installCodexThemes(home, true).count, THEMES.length)
 })
 
 test('CLI honors CODEX_HOME and preserves preferences and unrelated files', t => {

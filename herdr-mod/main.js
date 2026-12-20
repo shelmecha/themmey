@@ -805,8 +805,8 @@ export default class ThemmeyPicker extends View {
         if (!this.baselineLoaded || (!this.dirtyTryOn && !fontChanged)) return;
         if (!opened && !fontChanged) return;
         const restoreArgs = opened
-          ? [CLI_PATH, "apply", opened, fontArg, "--skip-font-prompt", "--picker-session", this.sessionId, "--json"]
-          : [CLI_PATH, "apply", fontArg, "--skip-font-prompt", "--picker-session", this.sessionId, "--json"];
+          ? [CLI_PATH, "apply", opened, fontArg, "--restore", "--skip-font-prompt", "--picker-session", this.sessionId, "--json"]
+          : [CLI_PATH, "apply", fontArg, "--restore", "--skip-font-prompt", "--picker-session", this.sessionId, "--json"];
         try {
           const res = await exec(
             "node",

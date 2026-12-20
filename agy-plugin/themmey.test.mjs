@@ -2475,3 +2475,211 @@ test('pane colors: a theme that differs only in one ANSI color gets its own chip
   assert.notEqual(a, b);
   assert.equal(H.setFor([], { ...live, ansi2: '#88ff00' }), b, 'the same colors reuse the kept set');
 });
+
+test('syncCodex updates CODEX_HOME/themes/themmey.tmTheme and [tui].theme on apply, backs up config.toml, and respects custom themes', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'themmey-codex-sync-'));
+  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+  const codexHome = join(home, 'custom-codex');
+  mkdirSync(codexHome, { recursive: true });
+  const configPath = join(codexHome, 'config.toml');
+  const originalConfig = 'model = "gpt-6.3-astra"\n\n[tui]\nstatus_line_use_colors = true\ntheme = "catppuccin-mocha"\n';
+  writeFileSync(configPath, originalConfig, 'utf8');
+
+  const env = { HOME: home, USERPROFILE: home, CODEX_HOME: codexHome, APPDATA: join(home, 'roaming'), LOCALAPPDATA: join(home, 'local'), PATH: '' };
+  const res = await runThemmeyCli(['apply', 'everforest-light', '--skip-font-prompt'], { root: REPO_ROOT, env });
+  assert.equal(res.ok, true);
+
+  const tmPath = join(codexHome, 'themes', 'themmey.tmTheme');
+  assert.ok(existsSync(tmPath), 'live themmey.tmTheme must be written');
+  const tmXml = readFileSync(tmPath, 'utf8');
+  assert.ok(tmXml.includes('<key>background</key><string>#FDF6E3</string>'));
+  assert.match(tmXml, /markup\.heading\.1\.markdown/);
+
+  const nextConfig = readFileSync(configPath, 'utf8');
+  assert.ok(nextConfig.includes('theme = "themmey"'), 'built-in catppuccin-mocha switches to live themmey');
+  assert.ok(nextConfig.includes('status_line_use_colors = true'));
+  const backups = collectBackups(join(home, '.claude', 'backups', 'settings', 'codex'));
+  assert.equal(backups.length, 1, 'original config.toml backed up before edit');
+  assert.equal(readFileSync(backups[0], 'utf8'), originalConfig);
+
+  // Custom user theme in config.toml stays untouched on subsequent theme picks while themmey.tmTheme stays refreshed.
+  writeFileSync(configPath, 'model = "gpt-6.3-astra"\n\n[tui]\ntheme = "my-custom-palette"\n', 'utf8');
+  const res2 = await runThemmeyCli(['apply', 'nord', '--skip-font-prompt'], { root: REPO_ROOT, env });
+  assert.equal(res2.ok, true);
+  assert.ok(readFileSync(configPath, 'utf8').includes('theme = "my-custom-palette"'));
+  assert.ok(readFileSync(tmPath, 'utf8').includes('<key>background</key><string>#2E3440</string>'));
+
+  // Transient try-on preview does not mutate config.toml, and Herdr cancel --restore leaves Codex completely untouched.
+  const mochaConfig = 'model = "gpt-6.3-astra"\n\n[tui]\ntheme = "catppuccin-mocha"\n';
+  writeFileSync(configPath, mochaConfig, 'utf8');
+  const previewRes = await runThemmeyCli(['apply', 'dracula', '--try-on', '--skip-font-prompt'], { root: REPO_ROOT, env });
+  assert.equal(previewRes.ok, true);
+  assert.equal(readFileSync(configPath, 'utf8'), mochaConfig, 'try-on must not rewrite config.toml');
+  const beforeRestoreTm = readFileSync(tmPath, 'utf8');
+  const restoreRes = await runThemmeyCli(['apply', 'everforest-light', '--restore', '--skip-font-prompt'], { root: REPO_ROOT, env });
+  assert.equal(restoreRes.ok, true);
+  assert.equal(readFileSync(configPath, 'utf8'), mochaConfig, 'Herdr cancel --restore must not commit Codex config.toml');
+  assert.equal(readFileSync(tmPath, 'utf8'), beforeRestoreTm, 'Herdr cancel --restore leaves live themmey.tmTheme untouched');
+
+  // --restore also never creates an absent themmey.tmTheme when Herdr fast preview never touched Codex.
+  rmSync(tmPath, { force: true });
+  const restoreAbsentRes = await runThemmeyCli(['apply', 'everforest-light', '--restore', '--skip-font-prompt'], { root: REPO_ROOT, env });
+  assert.equal(restoreAbsentRes.ok, true);
+  assert.equal(readFileSync(configPath, 'utf8'), mochaConfig, 'Herdr cancel --restore with absent theme must not mutate config.toml');
+  assert.ok(!existsSync(tmPath), 'Herdr cancel --restore must not create absent themmey.tmTheme');
+
+  // Font-only --restore and --try-on on an active OS theme also honor codexMode without mutating config.toml.
+  const osApply = await runThemmeyCli(['apply', 'windows-95', '--no-font', '--skip-font-prompt'], { root: REPO_ROOT, env });
+  assert.equal(osApply.ok, true);
+  writeFileSync(configPath, mochaConfig, 'utf8');
+  const osTmBefore = readFileSync(tmPath, 'utf8');
+  const fontRestoreRes = await runThemmeyCli(['apply', '--font', '--restore', '--skip-font-prompt'], { root: REPO_ROOT, env });
+  assert.equal(fontRestoreRes.ok, true);
+  assert.equal(readFileSync(configPath, 'utf8'), mochaConfig, 'font-only --restore must not mutate config.toml');
+  assert.equal(readFileSync(tmPath, 'utf8'), osTmBefore, 'font-only --restore leaves existing themmey.tmTheme untouched');
+  rmSync(tmPath, { force: true });
+  const fontRestoreAbsent = await runThemmeyCli(['apply', '--no-font', '--restore', '--skip-font-prompt'], { root: REPO_ROOT, env });
+  assert.equal(fontRestoreAbsent.ok, true);
+  assert.equal(readFileSync(configPath, 'utf8'), mochaConfig, 'font-only --no-font --restore must not mutate config.toml');
+  assert.ok(!existsSync(tmPath), 'font-only --restore must not create absent themmey.tmTheme');
+  const fontTryOnRes = await runThemmeyCli(['apply', '--font', '--try-on', '--skip-font-prompt'], { root: REPO_ROOT, env });
+  assert.equal(fontTryOnRes.ok, true);
+  assert.equal(readFileSync(configPath, 'utf8'), mochaConfig, 'font-only --try-on must not mutate config.toml');
+  assert.ok(!existsSync(tmPath), 'font-only --try-on must not create absent themmey.tmTheme');
+
+  // Personal non-Themmey themmey.tmTheme is never clobbered and config.toml stays untouched.
+  writeFileSync(tmPath, '<plist>my custom theme</plist>\n', 'utf8');
+  const customRes = await runThemmeyCli(['apply', 'gruvbox-light', '--skip-font-prompt'], { root: REPO_ROOT, env });
+  assert.equal(customRes.ok, true);
+  assert.equal(readFileSync(tmPath, 'utf8'), '<plist>my custom theme</plist>\n');
+  assert.ok(readFileSync(configPath, 'utf8').includes('theme = "catppuccin-mocha"'));
+
+  // Missing config.toml skips Codex without creating ~/.codex.
+  const emptyHome = mkdtempSync(join(tmpdir(), 'themmey-codex-none-'));
+  t.after(() => rmSync(emptyHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+  const res3 = await runThemmeyCli(['apply', 'nord', '--skip-font-prompt'], { root: REPO_ROOT, env: { HOME: emptyHome, USERPROFILE: emptyHome, APPDATA: join(emptyHome, 'roaming'), LOCALAPPDATA: join(emptyHome, 'local'), PATH: '' } });
+  assert.equal(res3.ok, true);
+  assert.ok(!existsSync(join(emptyHome, '.codex')));
+});
+
+test('syncMcode refreshes both variants and preserves user settings and theme files', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'themmey-mcode-sync-'));
+  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+  const baseEnv = { HOME: home, USERPROFILE: home, APPDATA: join(home, 'roaming'), LOCALAPPDATA: join(home, 'local'), PATH: '' };
+  const dir = join(home, 'mcode-override');
+  const profile = join(home, '.minimax-test.profile');
+  const paths = (root) => ({
+    settings: join(root, 'tui', 'tui-settings.json'),
+    dark: join(root, 'tui', 'themes', 'themmey-dark.json'),
+    light: join(root, 'tui', 'themes', 'themmey-light.json'),
+    legacyTheme: join(root, 'tui', 'themes', 'themmey.json'),
+  });
+  const { settings, dark, light, legacyTheme } = paths(dir);
+  const env = { ...baseEnv, MINIMAX_DATA_DIR: ` ${dir} `, MAVIS_DATA_DIR: join(home, 'mavis-unused'), MINIMAX_PROFILE: 'test.profile' };
+  const apply = async (args, activeEnv = env) => {
+    const result = await runThemmeyCli(['apply', ...args, '--skip-font-prompt'], { root: REPO_ROOT, env: activeEnv });
+    assert.equal(result.ok, true);
+    return result;
+  };
+  const read = (path) => readFileSync(path, 'utf8');
+  const original = '\uFEFF{\r\n  "tuiMode": "fullscreen",\r\n  "theme": "MiniMax/light"\r\n}\r\n';
+  mkdirSync(join(dir, 'tui'), { recursive: true });
+  writeFileSync(settings, original);
+  const boxes = new Set();
+  for (const slug of ['everforest-light', 'github-light', 'cute-pink-light', 'dracula']) {
+    await apply([slug]);
+    const a = JSON.parse(read(dark));
+    const b = JSON.parse(read(light));
+    assert.equal(a.appearance, 'dark');
+    assert.equal(b.appearance, 'light');
+    assert.deepEqual(b, { ...a, appearance: 'light' });
+    assert.ok(!['#F5F5F5', '#FFFFFF'].includes(a.colors.userMessageBg));
+    boxes.add(a.colors.userMessageBg);
+  }
+  assert.equal(boxes.size, 4);
+  assert.deepEqual(JSON.parse(read(settings).slice(1)), { tuiMode: 'fullscreen', theme: 'themmey' });
+  const backups = collectBackups(join(home, '.claude', 'backups', 'settings', 'mcode'));
+  assert.deepEqual(backups.map(read), [original]);
+  assert.ok(!existsSync(profile));
+
+  const customSetting = '{"theme":"my-custom","tuiMode":"fullscreen"}';
+  const before = read(dark);
+  writeFileSync(settings, customSetting);
+  await apply(['nord']);
+  assert.equal(read(settings), customSetting);
+  assert.notEqual(read(dark), before);
+  writeFileSync(settings, original);
+  const beforePreview = [read(dark), read(light)];
+  await apply(['windows-95', '--no-font', '--try-on']);
+  const preview = [read(dark), read(light)];
+  assert.notDeepEqual(preview, beforePreview);
+  assert.equal(read(settings), original);
+  for (const args of [['windows-95', '--no-font', '--restore'], ['--font', '--restore']]) {
+    await apply(args);
+    assert.deepEqual([read(dark), read(light), read(settings)], [...preview, original]);
+  }
+
+  for (const path of [legacyTheme, dark, light]) {
+    const previous = existsSync(path) ? read(path) : undefined;
+    writeFileSync(path, '{"name":"themmey","custom":true}');
+    const snapshot = [read(dark), read(light), read(settings), read(path)];
+    await apply(['github-light']);
+    assert.deepEqual([read(dark), read(light), read(settings), read(path)], snapshot);
+    if (previous === undefined) rmSync(path);
+    else writeFileSync(path, previous);
+  }
+  writeFileSync(legacyTheme, read(dark));
+  await apply(['github-light']);
+  assert.equal(read(legacyTheme), read(dark), 'managed legacy file must not shadow the refreshed dark slot');
+  rmSync(legacyTheme);
+  rmSync(dark);
+  rmSync(light);
+  writeFileSync(settings, original);
+  await apply(['windows-95', '--no-font', '--restore']);
+  await apply(['--no-font', '--restore']);
+  assert.ok(!existsSync(dark) && !existsSync(light));
+  assert.equal(read(settings), original);
+  await apply(['--font', '--try-on']);
+  assert.ok(!existsSync(dark) && !existsSync(light), 'font-only --try-on must not create absent MCode theme files');
+  assert.equal(read(settings), original, 'font-only --try-on leaves tui-settings.json byte-for-byte untouched');
+
+  mkdirSync(profile);
+  const oldSettings = join(profile, 'tui-settings.json');
+  writeFileSync(oldSettings, customSetting);
+  await apply(['nord'], { ...baseEnv, MINIMAX_DATA_DIR: ' ', MINIMAX_PROFILE: ' test.profile ' });
+  assert.ok(existsSync(paths(profile).dark));
+  assert.ok(!existsSync(paths(profile).settings));
+  writeFileSync(oldSettings, original);
+  await apply(['nord'], { ...baseEnv, MINIMAX_PROFILE: 'test.profile' });
+  assert.equal(read(oldSettings), original);
+  assert.deepEqual(JSON.parse(read(paths(profile).settings).slice(1)), { tuiMode: 'fullscreen', theme: 'themmey' });
+  const mavis = join(home, 'mavis');
+  mkdirSync(mavis);
+  writeFileSync(join(mavis, 'config.yaml'), '');
+  await apply(['dracula'], { ...baseEnv, MAVIS_DATA_DIR: mavis, MINIMAX_PROFILE: 'test.profile' });
+  assert.equal(JSON.parse(read(paths(mavis).settings)).theme, 'themmey');
+  await apply(['nord'], { ...baseEnv, MINIMAX_PROFILE: 'CON.json' });
+  assert.ok(!existsSync(join(home, '.minimax')));
+  assert.ok(!existsSync(join(home, '.minimax-CON.json')));
+
+  // CLI picker backup deduplication skips redundant primary backups in a session, but NEVER drops `.retry.` backups.
+  const { writePickerBackupOnce } = await import('./themmey-cli.mjs');
+  const sessionHome = mkdtempSync(join(tmpdir(), 'themmey-retry-bak-'));
+  t.after(() => rmSync(sessionHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+  const bakDir = join(sessionHome, '.claude', 'backups', 'settings', 'mcode');
+  mkdirSync(bakDir, { recursive: true });
+  const primary1 = join(bakDir, 'tui-settings.json.2026-12-20T00-00-00-000Z');
+  const primary2 = join(bakDir, 'tui-settings.json.2026-12-20T00-00-01-000Z');
+  const retry1 = join(bakDir, 'tui-settings.retry.json.2026-12-20T00-00-02-000Z');
+  const srcPath = join(sessionHome, '.minimax', 'tui', 'tui-settings.json');
+  const w = (p, body) => () => { writeFileSync(p, body); return { isSet: true, version: 1 }; };
+  const rA = writePickerBackupOnce(sessionHome, 'sess-1', primary1, srcPath, w(primary1, '{"theme":"minimax/light"}'));
+  const rB = writePickerBackupOnce(sessionHome, 'sess-1', primary2, srcPath, w(primary2, '{"theme":"minimax/light"}'));
+  const rRetry = writePickerBackupOnce(sessionHome, 'sess-1', retry1, srcPath, w(retry1, '{"theme":"minimax/dark"}'));
+  assert.equal(rA.isSet, true);
+  assert.equal(rB.deduped, true);
+  assert.equal(existsSync(primary2), false);
+  assert.equal(rRetry.isSet, true);
+  assert.equal(rRetry.deduped, undefined);
+  assert.equal(readFileSync(retry1, 'utf8'), '{"theme":"minimax/dark"}');
+});
