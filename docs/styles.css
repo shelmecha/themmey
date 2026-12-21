@@ -463,6 +463,72 @@ body {
   text-wrap: pretty;
 }
 
+.release-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  align-self: flex-start;
+  max-width: 100%;
+  min-height: 32px;
+  margin-top: 2px;
+  padding: 5px 10px 5px 6px;
+  border-radius: var(--radius-sm);
+  border: 2px solid var(--outline);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 0.84rem;
+  line-height: 1.35;
+  text-decoration: none;
+  box-shadow: 2px 2px 0 var(--shadow-hard);
+  transition: transform 90ms var(--ease-snap), background-color 100ms ease, color 100ms ease;
+}
+
+.release-note[hidden] {
+  display: none;
+}
+
+.release-note:hover {
+  background: var(--surface-hover);
+  color: var(--accent-text);
+}
+
+.release-note:active {
+  transform: translate(2px, 2px);
+  box-shadow: 0 0 0 var(--shadow-hard);
+}
+
+.release-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  background: var(--accent-bg);
+  color: var(--on-accent);
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+}
+
+.release-summary {
+  min-width: 0;
+  font-weight: 500;
+  text-wrap: pretty;
+}
+
+.release-arrow {
+  flex-shrink: 0;
+  color: var(--muted);
+  transition: color 100ms ease;
+}
+
+.release-note:hover .release-arrow {
+  color: var(--accent-text);
+}
+
 /* Compact Retro Install Window */
 .install-box {
   min-width: 0;

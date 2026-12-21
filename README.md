@@ -17,7 +17,11 @@
 <p align="center">
   <sub><b>WORKS WITH</b></sub><br>
   <a href="#what-a-pick-changes"><img alt="Claude Code" src="https://img.shields.io/badge/Claude%20Code-4a3547?style=flat-square"></a>
+  <a href="#what-a-pick-changes"><img alt="Antigravity CLI" src="https://img.shields.io/badge/Antigravity%20CLI-4a3547?style=flat-square"></a>
   <a href="#what-a-pick-changes"><img alt="Pi" src="https://img.shields.io/badge/Pi-4a3547?style=flat-square"></a>
+  <a href="#what-a-pick-changes"><img alt="Codex CLI" src="https://img.shields.io/badge/Codex%20CLI-4a3547?style=flat-square"></a>
+  <a href="#what-a-pick-changes"><img alt="MCode CLI" src="https://img.shields.io/badge/MCode%20CLI-4a3547?style=flat-square"></a>
+  <a href="#what-a-pick-changes"><img alt="DeepSeek Harness" src="https://img.shields.io/badge/DeepSeek%20Harness-4a3547?style=flat-square"></a>
   <a href="#what-a-pick-changes"><img alt="VS Code" src="https://img.shields.io/badge/VS%20Code-4a3547?style=flat-square"></a>
   <a href="#what-a-pick-changes"><img alt="VSCodium" src="https://img.shields.io/badge/VSCodium-4a3547?style=flat-square"></a>
   <a href="#what-a-pick-changes"><img alt="Cursor" src="https://img.shields.io/badge/Cursor-4a3547?style=flat-square"></a>
@@ -127,8 +131,11 @@ A pick updates the configured apps on your machine.
 |---|---|
 | **Claude Code** | On your first pick, select **Themmey &lt;theme&gt; (picker)** in `/theme` once. If Themmey asks for a restart, restart Claude Code once. |
 | **IDEs** | VS Code, VS Code Insiders, VSCodium, Cursor, Windsurf, Antigravity IDE, and Antigravity. Colors apply to **Default Dark Modern / Dark Modern** or **Default Light Modern / Light Modern**. Switch to a different IDE theme to use that theme's own colors. Themmey preserves `//` comments in `settings.json` outside its three managed values. |
-| **Antigravity CLI (agy)** | If agy is installed, Themmey adds a status line (mode, model, context, and the `/rename` title in your theme's accent) and recolors it on every pick. A status line you configured yourself is never replaced, and a Themmey status line that you turned off (`"enabled": false`) stays off. It needs Node on your `PATH`. |
+| **Antigravity CLI (agy)** | Writes a native live-reloading JSON color theme (`~/.gemini/antigravity-cli/themes/themmey.json`) with WCAG AA readability across UI, diff, hover, search, and syntax roles on `agy v1.6.0+` and selects `"colorScheme": "themmey"` when on a built-in default (preserving `"adaptive"`, colorblind presets, and custom themes). Also manages the optional status line colors without replacing a custom `statusLine` or re-enabling `"enabled": false`. On Windows, the optional `agy-vt` filter adds a full-width theme-matched prompt bar, hides the prompt divider line, and removes Glamour's gray inline-code pill. |
 | **Pi coding agent** | If Pi is installed (`~/.pi/agent/settings.json`), Themmey writes `themes/themmey.json` and sets `"theme": "themmey"` (leaving any custom non-Themmey theme alone), hot-reloading open Pi sessions live on every pick. |
+| **Codex CLI** | If Codex CLI is installed (`~/.codex/config.toml`), writes `themes/themmey.tmTheme` with WCAG AA Markdown/diff/syntax scopes and points `[tui].theme` at `"themmey"` when on an unset or built-in default. |
+| **MCode CLI** | Writes `themmey-dark.json` and `themmey-light.json` under MCode's data directory and selects `"themmey"` in `tui-settings.json` when on an unset or built-in theme, giving chat boxes a theme-matched tint instead of light-mode white. |
+| **DeepSeek Harness (dsh-tui)** | If `~/.dsh-tui` exists, writes `themes/themmey.json` and selects `"themmey"` in `theme.json` when on an unset or built-in default (`auto`, `dark`, `light`). |
 | **Terminals** | Windows Terminal (the active profile or the default profile), Ghostty, Kitty, Alacritty, iTerm2, Warp, Herdr, and Orca. Windows Terminal settings containing `//` comments are skipped. |
 
 Themmey also styles short reply labels and headings such as `FYI:` and `Done`.
@@ -181,6 +188,33 @@ node agy-plugin/install.mjs --herdr-pane-header <layout name>
 ```
 
 A Herdr update keeps the header: Herdr replaces only its own mods and layouts, and each later `node agy-plugin/install.mjs` writes the mod again. `node agy-plugin/install.mjs --status` lists the layouts that use it (`herdrPaneLayouts`) and reports `herdrPaneBase: "changed"` when Herdr's own header differs from the one Themmey's was built from. `node agy-plugin/install.mjs --uninstall` puts Herdr's header back on those layouts.
+
+</details>
+
+<details>
+<summary><b>Antigravity CLI prompt bar &amp; inline-code filter (<code>agy-vt</code>, Windows)</b></summary>
+
+<br>
+
+Antigravity CLI renders sent user prompts with a thin top rule and wraps inline code in Glamour's hardcoded gray pill. To turn sent prompts into a full-width theme-matched bar without the top divider line and keep inline code purely color-styled (with zero changes to `agy` itself), build and install the optional zero-dependency Windows ConPTY VT filter (requires Rust/Cargo):
+
+```powershell
+node agy-vt/install.mjs
+```
+
+This installs `~/.local/bin/agy-vt.exe` (safe even while another tab is running `agy-vt.exe`). Run `agy-vt -- agy` directly or wrap interactive TTY `agy` launches in your shell profile. `agy-vt` automatically loads Herdr's bundled OpenConsole `conpty.dll` when available for lossless VT, mouse, OSC 8, OSC 7577, and UTF-8 passthrough, and hot-reloads active theme colors from `~/.gemini/antigravity-cli/settings.json` and `themes/*.json` without holding file locks.
+
+Environment toggles:
+
+- `AGY_NO_VT=1` — bypass filtering cleanly
+- `AGY_VT_KEEP_LINE=1` — keep the horizontal divider line above sent prompts
+- `AGY_VT_PROMPT_BG=#rrggbb` — override the derived prompt bar background tint
+
+To uninstall:
+
+```powershell
+node agy-vt/install.mjs --uninstall
+```
 
 </details>
 

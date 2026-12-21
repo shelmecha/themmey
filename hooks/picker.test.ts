@@ -3,7 +3,7 @@ import type { Engine } from 'claude-code/testing'
 import type { EngineInterface, On, UiKeyInput } from 'claude-code'
 import { FLIP_NO, FLIP_QUESTION, FLIP_YES, idle, NO_HOME, openPicker, pickerKey, TRY_ON_MS } from './register'
 import { BUNDLED_FONTS, FONT_PROMPT_OPTIONS, fontManifestPath, invalidateFontInventoryCache } from './fonts'
-import { DEFAULT_THEME, isOsTheme, ordered, parseJsonc, preferenceOf, slugOfLiveTheme, toAgyColors, toCodexTheme, toLiveTheme, toOrcaRequest, VSCODE_DARK_SCOPE } from './theme'
+import { DEFAULT_THEME, formatAgyTheme, formatLegacyAgyTheme, isOsTheme, ordered, parseJsonc, preferenceOf, slugOfLiveTheme, toAgyColors, toCodexTheme, toLiveTheme, toOrcaRequest, VSCODE_DARK_SCOPE } from './theme'
 import { formatMcodeTheme } from './theme'
 
 const list = ordered()
@@ -111,6 +111,7 @@ function world(on: On, env: Record<string, string> = {}, extraExists?: (path: st
       return { value: { isSet: true, version: 1 } }
     }
     files.set(e.path, content)
+    if (raw.ifVersion !== undefined) return { value: { isSet: true, version: raw.ifVersion + 1 } }
     return { value: undefined }
   })
   on('fs.remove', async (_$, e) => {
@@ -1240,14 +1241,27 @@ test('Linux picks honor XDG directories and reload the installed terminals', asy
 
 test('agy status line and live theme file update on picks, /theme follow, and try-on; a custom statusLine is kept', async ($, on) => {
   const fromPlugin = (path: string) => !norm(path).startsWith(norm(HOME)) && norm(path).endsWith('\\agy-statusline\\statusline.mjs')
-  const { files } = world(on, {}, fromPlugin, path => (fromPlugin(path) ? '// bundled agy statusline\n' : undefined))
+  const { files, sealed } = world(on, {}, fromPlugin, path => (fromPlugin(path) ? '// bundled agy statusline\n' : undefined))
+  on('fs.stat', async (_$, e) => {
+    const content = files.get(e.path)
+    if (content === undefined) throw new Error(`ENOENT ${e.path}`)
+    return { value: { kind: 'file' as const, size: content.length, mtimeMs: 0, isLink: false, version: 1 } }
+  })
   const clock = mock.clock(on)
   on('prompt.submit', async (_$, e) => ({ text: e.text }))
   // Cover machines without ~/.claude/mods as well.
   files.delete(norm(`${HOME}/.claude/mods/other-mod/hooks.json`))
   const agySettings = `${HOME}/.gemini/antigravity-cli/settings.json`
+  const agyTheme = `${HOME}/.gemini/antigravity-cli/themes/themmey.json`
   const agyScript = `${HOME}/.claude/themmey/agy-statusline.mjs`
   const agyColors = `${HOME}/.claude/themmey/agy-colors.json`
+  const agyExe = `${HOME}/.gemini/bin/agy.exe`
+  on('process.run', async (_$, e) => {
+    if (norm(e.argv[0]!) === norm(agyExe) && e.argv[1] === '--version') {
+      return { value: { exitCode: 0, stdout: '1.6.1\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    return { value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
   files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
   files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
   await $.session.start(START)
@@ -1258,41 +1272,61 @@ test('agy status line and live theme file update on picks, /theme follow, and tr
   expect(files.has(agyColors)).toBe(false)
 
   // Public agy setup (no statusLine yet): copies script, writes colors and live theme, backs up and updates settings.json.
+  files.set(agyExe, 'exe')
   const oldAgy = JSON.stringify({ model: 'm' }, null, 2)
   files.set(agySettings, oldAgy)
   const first = await $.command.run({ ...RUN, args: pick.slug })
   expect(first.text).toContain('agy status line')
   expect(files.get(agyScript)).toBe('// bundled agy statusline\n')
   expect(JSON.parse(files.get(agyColors)!)).toEqual(toAgyColors(pick))
+  expect(files.get(agyTheme)).toBe(formatAgyTheme(pick))
   expect(JSON.parse(files.get(LIVE_FILE)!)).toEqual(toLiveTheme(pick))
   expect(JSON.parse(files.get(agySettings)!)).toEqual({
     model: 'm',
     statusLine: { type: 'command', command: `node "${agyScript}"`, enabled: true },
+    colorScheme: 'themmey',
   })
   const agyBackups = () => [...files.keys()].filter(k => k.startsWith(norm(`${HOME}/.claude/backups/settings/agy/settings.json.`)))
   expect(agyBackups()).toHaveLength(1)
   expect(files.get(agyBackups()[0]!)).toBe(oldAgy)
 
-  // Custom statusLine (e.g. statusline-doki.exe): settings.json is untouched while both color files still update.
+  // Custom statusLine (e.g. statusline-doki.exe): statusLine is kept while colorScheme follows Themmey and both color files update.
   const customAgy = JSON.stringify({ statusLine: { type: 'command', command: `${HOME}/.gemini/antigravity-cli/statusline-doki.exe`, enabled: true } }, null, 2)
   files.set(agySettings, customAgy)
   const second = await $.command.run({ ...RUN, args: nearby.slug })
   expect(second.text).toContain('agy status line colors')
-  expect(files.get(agySettings)).toBe(customAgy)
-  expect(agyBackups()).toHaveLength(1)
+  expect(second.text).toContain('agy theme')
+  expect(JSON.parse(files.get(agySettings)!)).toEqual({
+    statusLine: { type: 'command', command: `${HOME}/.gemini/antigravity-cli/statusline-doki.exe`, enabled: true },
+    colorScheme: 'themmey',
+  })
+  expect(agyBackups()).toHaveLength(2)
   expect(JSON.parse(files.get(agyColors)!)).toEqual(toAgyColors(nearby))
+  expect(files.get(agyTheme)).toBe(formatAgyTheme(nearby))
   expect(JSON.parse(files.get(LIVE_FILE)!)).toEqual(toLiveTheme(nearby))
 
-  // /theme follow: rewrites both ~/.claude/themes/themmey.json and agy-colors.json, and stays idempotent on later prompts.
+  // /theme follow: rewrites ~/.claude/themes/themmey.json, agy-colors.json, and agy themes/themmey.json, and stays idempotent on later prompts.
   files.set(SETTINGS, JSON.stringify({ theme: preferenceOf(ansi) }, null, 2))
   await $.prompt.submit(typed('follow after /theme'))
   expect(JSON.parse(files.get(LIVE_FILE)!)).toEqual(toLiveTheme(ansi))
   expect(JSON.parse(files.get(agyColors)!)).toEqual(toAgyColors(ansi))
+  expect(files.get(agyTheme)).toBe(formatAgyTheme(ansi))
   const before = backups(files)
   await $.prompt.submit(typed('already in step'))
   expect(backups(files)).toBe(before)
 
-  // Live try-on: resting on another dark card rewrites both themmey.json and agy-colors.json quietly.
+  // /theme follow repairs a removed agy status-line script or removed Themmey statusLine entry even with BOM + CRLF settings.
+  files.delete(agyScript)
+  files.set(agySettings, '\uFEFF{\r\n  "colorScheme": "themmey"\r\n}\r\n')
+  await $.prompt.submit(typed('repair missing script and statusLine'))
+  expect(files.get(agyScript)).toBe('// bundled agy statusline\n')
+  const repairedSettings = files.get(agySettings)!
+  expect(repairedSettings.startsWith('\uFEFF')).toBe(true)
+  expect(repairedSettings.includes('\r\n')).toBe(true)
+  expect(JSON.parse(repairedSettings.slice(1)).statusLine).toEqual({ type: 'command', command: `node "${agyScript}"`, enabled: true })
+
+  // Live try-on: resting on another dark card updates theme files quietly without mutating settings.json.
+  files.set(agySettings, customAgy)
   files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
   await $.session.start(START)
   await $.command.run({ ...RUN, args: '' })
@@ -1302,7 +1336,33 @@ test('agy status line and live theme file update on picks, /theme follow, and tr
   const tried = list[list.indexOf(ansi) + 1]!
   expect(JSON.parse(files.get(LIVE_FILE)!)).toEqual(toLiveTheme(tried))
   expect(JSON.parse(files.get(agyColors)!)).toEqual(toAgyColors(tried))
+  expect(files.get(agyTheme)).toBe(formatAgyTheme(tried))
+  expect(files.get(agySettings)).toBe(customAgy)
   await ui.unmount()
+
+  // A native theme publish failure must not block statusLine repair in settings.json, while leaving colorScheme unchanged.
+  files.set(agySettings, JSON.stringify({ colorScheme: 'dark' }, null, 2))
+  files.delete(agyTheme)
+  sealed.add(norm(agyTheme))
+  const rThemeErr = await $.command.run({ ...RUN, args: pick.slug })
+  sealed.delete(norm(agyTheme))
+  expect(rThemeErr.text).toContain('agy status line')
+  expect(rThemeErr.text).toContain('agy theme skipped')
+  expect(JSON.parse(files.get(agySettings)!)).toEqual({
+    colorScheme: 'dark',
+    statusLine: { type: 'command', command: `node "${agyScript}"`, enabled: true },
+  })
+
+  // Symmetrically, a status-line script write failure must not block native theme publication or colorScheme selection.
+  files.set(agySettings, JSON.stringify({ colorScheme: 'dark' }, null, 2))
+  files.delete(agyScript)
+  sealed.add(norm(agyScript))
+  const rStatusErr = await $.command.run({ ...RUN, args: nearby.slug })
+  sealed.delete(norm(agyScript))
+  expect(rStatusErr.text).toContain('agy status line skipped')
+  expect(rStatusErr.text).toContain('agy theme')
+  expect(files.get(agyTheme)).toBe(formatAgyTheme(nearby))
+  expect(JSON.parse(files.get(agySettings)!)).toEqual({ colorScheme: 'themmey' })
 })
 
 test('starting on a light theme updates themmey.json and agy-colors.json on light try-on and asks before flipping dark', async ($, on) => {
@@ -5830,7 +5890,10 @@ test('native Claude picker font toggle and Esc font-only cancel skip Codex and M
   expect(keys.written.has(codexTheme)).toBe(false)
   expect(keys.written.has(mcodeDark)).toBe(false)
   expect(keys.written.has(mcodeLight)).toBe(false)
-  // Canceling the font-only toggle with Esc restores WT font without writing Codex or MCode files.
+  // Canceling the font-only toggle with Esc restores WT font without writing Codex, MCode, or agy files.
+  const agySettings = `${HOME}/.gemini/antigravity-cli/settings.json`
+  const agyTheme = `${HOME}/.gemini/antigravity-cli/themes/themmey.json`
+  keys.written.set(agySettings, '{"colorScheme":"terminal"}')
   await keys.key('escape')
   await keys.timers[keys.timers.length - 1]!()
   await idle()
@@ -5838,6 +5901,163 @@ test('native Claude picker font toggle and Esc font-only cancel skip Codex and M
   expect(keys.written.has(codexTheme)).toBe(false)
   expect(keys.written.has(mcodeDark)).toBe(false)
   expect(keys.written.has(mcodeLight)).toBe(false)
+  expect(keys.written.has(agyTheme)).toBe(false)
   expect(keys.written.get(codexConfig)).toBe('[tui]\ntheme = "catppuccin-mocha"\n')
   expect(keys.written.get(mcodeSettings)).toBe('{"theme":"minimax/light","tuiMode":"fullscreen"}')
+  expect(keys.written.get(agySettings)).toBe('{"colorScheme":"terminal"}')
+})
+
+test('agy sync guards <1.6.0 versions, upgrades legacy v1 themmey.json, preserves custom themes, and handles CAS races', async ($, on) => {
+  const agyExe = 'C:/bin/agy.exe'
+  const pathAgy = `${HOME}/.gemini/bin/agy.exe`
+  const agySettings = `${HOME}/.gemini/antigravity-cli/settings.json`
+  const agyTheme = `${HOME}/.gemini/antigravity-cli/themes/themmey.json`
+  const versions = new Map<string, number>([[norm(agySettings), 1]])
+  let agyVerOutput = '1.5.30\n'
+  let failFirstSettingsCas = false
+  let injectCustomOnSettingsWrite = false
+  let filesRef!: Files
+
+  const wrappedOn = ((event: string, ...rest: unknown[]) => {
+    const handler = rest.at(-1) as (engine: EngineInterface, payload: any) => Promise<any>
+    if (event === 'fs.write') {
+      return (on as any)(event, ...rest.slice(0, -1), async (eng: EngineInterface, e: { path: string; text?: string; ifVersion?: number }) => {
+        if (failFirstSettingsCas && norm(e.path) === norm(agySettings)) {
+          failFirstSettingsCas = false
+          filesRef.set(agySettings, '{"colorScheme":"terminal","model":"new-model"}')
+          versions.set(norm(agySettings), 2)
+          return { value: { isSet: false, version: 2 } }
+        }
+        if (e.ifVersion !== undefined && e.ifVersion > 0) {
+          const curVer = versions.get(norm(e.path)) ?? 1
+          if (!filesRef.has(e.path) || curVer !== e.ifVersion) {
+            return { value: { isSet: false, version: curVer } }
+          }
+        }
+        const res = await handler(eng, e)
+        if (res?.value?.isSet === false) return res
+        const nextVer = (versions.get(norm(e.path)) ?? 0) + 1
+        versions.set(norm(e.path), nextVer)
+        if (injectCustomOnSettingsWrite && norm(e.path) === norm(agySettings)) {
+          injectCustomOnSettingsWrite = false
+          filesRef.set(agyTheme, '{"name":"themmey","custom":true}')
+          versions.set(norm(agyTheme), (versions.get(norm(agyTheme)) ?? 1) + 1)
+        }
+        if (e.ifVersion !== undefined) return { value: { isSet: true, version: nextVer } }
+        return res
+      })
+    }
+    return (on as any)(event, ...rest)
+  }) as On
+
+  const fromPlugin = (path: string) => !norm(path).startsWith(norm(HOME)) && norm(path).endsWith('\\agy-statusline\\statusline.mjs')
+  const { files } = world(wrappedOn, { AGY_CLI: agyExe }, fromPlugin, path => (fromPlugin(path) ? '// bundled agy statusline\n' : undefined))
+  const agyScript = `${HOME}/.claude/themmey/agy-statusline.mjs`
+  filesRef = files
+  files.set(agyExe, 'exe')
+  on('fs.stat', async (_$, e) => {
+    const content = files.get(e.path)
+    if (content === undefined) throw new Error(`ENOENT ${e.path}`)
+    return { value: { kind: 'file' as const, size: content.length, mtimeMs: 0, isLink: false, version: versions.get(norm(e.path)) ?? 1 } }
+  })
+  on('process.run', async (_$, e) => {
+    if (norm(e.argv[0]!) === norm(agyExe) && e.argv[1] === '--version') {
+      return { value: { exitCode: 0, stdout: agyVerOutput, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    if (norm(e.argv[0]!) === norm(pathAgy) && e.argv[1] === '--version') {
+      return { value: { exitCode: 0, stdout: '1.5.18\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    return { value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('prompt.submit', async (_$, e) => ({ text: e.text }))
+  files.set(SETTINGS, JSON.stringify({ theme: LIVE }, null, 2))
+  files.set(LIVE_FILE, JSON.stringify(toLiveTheme(fallback), null, 2) + '\n')
+  files.set(agySettings, '{"colorScheme":"terminal"}')
+  await $.session.start(START)
+
+  // 1. agy 1.5.30: writes themes/themmey.json safely, refuses to set colorScheme: "themmey", repairs statusLine, and follow() stays settled.
+  const rOld = await $.command.run({ ...RUN, args: nearby.slug })
+  expect(rOld.text).toContain('upgrade agy to 1.6+')
+  expect(files.get(agyTheme)).toBe(formatAgyTheme(nearby))
+  expect(JSON.parse(files.get(agySettings)!)).toEqual({
+    colorScheme: 'terminal',
+    statusLine: { type: 'command', command: `node "${agyScript}"`, enabled: true },
+  })
+  files.set(SETTINGS, JSON.stringify({ theme: preferenceOf(nearby) }, null, 2))
+  const beforeFollow = backups(files)
+  await $.prompt.submit(typed('settled on 1.5.30'))
+  expect(backups(files)).toBe(beforeFollow)
+  expect(JSON.parse(files.get(agySettings)!).colorScheme).toBe('terminal')
+
+  // 2. Upgrading agy to 1.6.1 immediately enables colorScheme: "themmey", and legacy v1 themmey.json upgrades seamlessly.
+  agyVerOutput = '1.6.1\n'
+  files.set(agyTheme, formatLegacyAgyTheme(nearby))
+  versions.set(norm(agyTheme), 2)
+  const rNew = await $.command.run({ ...RUN, args: pick.slug })
+  expect(rNew.text).toContain('agy theme')
+  expect(files.get(agyTheme)).toBe(formatAgyTheme(pick))
+  expect(JSON.parse(files.get(agySettings)!).colorScheme).toBe('themmey')
+
+  // 3. Hand-edited custom themmey.json is protected and stops settings.json from switching to "themmey".
+  const customBody = '{"name":"themmey","paintScreen":true,"colors":{"bg":"#111111"}}\n'
+  files.set(agyTheme, customBody)
+  versions.set(norm(agyTheme), 3)
+  files.set(agySettings, JSON.stringify({ colorScheme: 'terminal', statusLine: { type: 'command', command: `node "${agyScript}"`, enabled: true } }))
+  versions.set(norm(agySettings), 3)
+  const rCustom = await $.command.run({ ...RUN, args: nearby.slug })
+  expect(rCustom.text).toContain('custom themmey.json')
+  expect(files.get(agyTheme)).toBe(customBody)
+  expect(JSON.parse(files.get(agySettings)!).colorScheme).toBe('terminal')
+
+  // 4. Concurrent settings.json edit triggers CAS retry, preserves user edit ("model": "new-model"), and saves retry backup.
+  files.set(agyTheme, formatAgyTheme(nearby))
+  versions.set(norm(agyTheme), 4)
+  files.set(agySettings, '{"colorScheme":"terminal","model":"old-model"}')
+  versions.set(norm(agySettings), 1)
+  failFirstSettingsCas = true
+  await $.command.run({ ...RUN, args: pick.slug })
+  expect(JSON.parse(files.get(agySettings)!)).toEqual({
+    colorScheme: 'themmey',
+    model: 'new-model',
+    statusLine: { type: 'command', command: `node "${agyScript}"`, enabled: true },
+  })
+  const agyBakBodies = [...files.keys()]
+    .filter(k => k.includes('\\backups\\settings\\agy\\settings.'))
+    .map(k => files.get(k))
+  expect(agyBakBodies).toContain('{"colorScheme":"terminal","model":"old-model"}')
+  expect(agyBakBodies).toContain('{"colorScheme":"terminal","model":"new-model"}')
+
+  // 5. Custom themmey.json injected across the settings.json write boundary reverts ONLY colorScheme while preserving the repaired statusLine.
+  files.set(agyTheme, formatAgyTheme(pick))
+  versions.set(norm(agyTheme), 5)
+  files.set(agySettings, '{"colorScheme":"terminal"}')
+  versions.set(norm(agySettings), 5)
+  injectCustomOnSettingsWrite = true
+  const rRace = await $.command.run({ ...RUN, args: nearby.slug })
+  expect(rRace.text).toContain('custom themmey.json created concurrently')
+  expect(JSON.parse(files.get(agySettings)!)).toEqual({
+    colorScheme: 'terminal',
+    statusLine: { type: 'command', command: `node "${agyScript}"`, enabled: true },
+  })
+
+  // 6. Unverifiable version (no discoverable agy executable, even if agy.version.json claims 1.6.1) fails closed on colorScheme while still updating themes/themmey.json and statusLine.
+  files.delete(agyExe)
+  files.set(`${HOME}/.gemini/bin/agy.version.json`, JSON.stringify({ version: '1.6.1' }))
+  files.set(agyTheme, formatAgyTheme(pick))
+  versions.set(norm(agyTheme), 6)
+  files.set(agySettings, '{"colorScheme":"terminal"}')
+  versions.set(norm(agySettings), 6)
+  const rUnknown = await $.command.run({ ...RUN, args: nearby.slug })
+  expect(rUnknown.text).toContain('agy version unverified, colorScheme unchanged')
+  expect(files.get(agyTheme)).toBe(formatAgyTheme(nearby))
+  expect(JSON.parse(files.get(agySettings)!)).toEqual({
+    colorScheme: 'terminal',
+    statusLine: { type: 'command', command: `node "${agyScript}"`, enabled: true },
+  })
+
+  // 7. Missing AGY_CLI override falls through to PATH / ~/.gemini/bin discovery (does not bypass an outdated fallback binary).
+  files.set(pathAgy, 'old-exe')
+  const rFallback = await $.command.run({ ...RUN, args: pick.slug })
+  expect(rFallback.text).toContain('upgrade agy to 1.6+')
+  expect(JSON.parse(files.get(agySettings)!).colorScheme).toBe('terminal')
 })

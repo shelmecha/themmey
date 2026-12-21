@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { readThemes } from '../scripts/build-site-data.mjs';
@@ -292,6 +292,11 @@ test('themmey-cli applies themes, syncs Herdr/WT/agy/Claude, deduplicates picker
     assert.equal(JSON.parse(readFileSync(herdrRender, 'utf8')).antialiasingMode, 'aliased');
     assert.equal(JSON.parse(readFileSync(herdrSettings, 'utf8')).font, 'BigBlueTermPlus Nerd Font Mono');
     assert.ok(existsSync(join(home, '.claude', 'themmey', 'agy-colors.json')));
+    const agyThemeFile = join(home, '.gemini', 'antigravity-cli', 'themes', 'themmey.json');
+    assert.ok(existsSync(agyThemeFile));
+    assert.equal(JSON.parse(readFileSync(agyThemeFile, 'utf8')).name, 'themmey');
+    // --try-on updates the live theme file without mutating agy settings.json until a real apply.
+    assert.equal(JSON.parse(readFileSync(agySettings, 'utf8')).colorScheme, undefined);
 
     const backupsAfter1 = collectBackups(join(home, '.claude', 'backups')).length;
     assert.ok(backupsAfter1 >= 1);
@@ -2682,4 +2687,168 @@ test('syncMcode refreshes both variants and preserves user settings and theme fi
   assert.equal(rRetry.isSet, true);
   assert.equal(rRetry.deduped, undefined);
   assert.equal(readFileSync(retry1, 'utf8'), '{"theme":"minimax/dark"}');
+});
+
+test('Antigravity CLI theme sync uses atomic writes, respects --try-on/--restore, upgrades legacy v1, and guards <1.6.0', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'themmey-agy-cli-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+  const home = join(dir, 'home');
+  const agyDir = join(home, '.gemini', 'antigravity-cli');
+  const agySettings = join(agyDir, 'settings.json');
+  const agyThemesDir = join(agyDir, 'themes');
+  const agyThemeFile = join(agyThemesDir, 'themmey.json');
+  mkdirSync(agyDir, { recursive: true });
+  const original = '\uFEFF{\r\n  "colorScheme": "terminal",\r\n  "statusLine": {\r\n    "type": "command",\r\n    "command": "statusline-doki.exe",\r\n    "enabled": true\r\n  }\r\n}\r\n';
+  writeFileSync(agySettings, original, 'utf8');
+  const env = {
+    USERPROFILE: home,
+    HOME: home,
+    LOCALAPPDATA: join(dir, 'local'),
+    APPDATA: join(dir, 'roaming'),
+    SYSTEMROOT: join(dir, 'win'),
+    PATH: '',
+  };
+
+  // 1. Metadata alone without a discoverable executable fails closed (does not set colorScheme); an old executable (<1.6.0) also leaves settings.json untouched.
+  mkdirSync(join(home, '.gemini', 'bin'), { recursive: true });
+  writeFileSync(join(home, '.gemini', 'bin', 'agy.version.json'), JSON.stringify({ version: '1.6.1' }), 'utf8');
+  const rMetaOnly = await runThemmeyCli(['apply', 'everforest-light', '--skip-font-prompt'], { env, root: REPO_ROOT });
+  assert.equal(rMetaOnly.ok, true);
+  assert.ok(existsSync(agyThemeFile));
+  assert.equal(readFileSync(agySettings, 'utf8'), original);
+  assert.deepEqual(readdirSync(agyThemesDir), ['themmey.json']);
+
+  const fakeAgyExe = join(home, '.gemini', 'bin', process.platform === 'win32' ? 'agy.exe' : 'agy');
+  writeFileSync(fakeAgyExe, 'fake-exe', 'utf8');
+  let mockAgyVersion = '1.5.30\n';
+  const processRun = async (argv) => {
+    if (resolve(argv[0] || '').toLowerCase() === resolve(fakeAgyExe).toLowerCase() && argv[1] === '--version') {
+      return { exitCode: 0, stdout: mockAgyVersion, stderr: '', isStdoutTruncated: false, isStderrTruncated: false };
+    }
+    return undefined;
+  };
+  const rOld = await runThemmeyCli(['apply', 'nord', '--skip-font-prompt'], { env, root: REPO_ROOT, processRun });
+  assert.equal(rOld.ok, true);
+  assert.equal(readFileSync(agySettings, 'utf8'), original);
+
+  // 2. Verified agy 1.6.1 executable: legacy v1 themmey.json upgrades cleanly, full apply sets colorScheme: "themmey", keeps BOM/CRLF and custom statusLine, and leaves no stray .tmp files.
+  mockAgyVersion = '1.6.1\n';
+  // Seed an authentic v1-generated themmey.json to prove in-place upgrade without false custom-file skip.
+  const v1Everforest = JSON.stringify({
+    name: 'themmey',
+    base: 'light',
+    light: true,
+    paintScreen: false,
+    colors: {
+      bg: '#fdf6e3', fg: '#5c6a72', accent: '#c72a96', border: '#829181', userFg: '#277c5c',
+      agentFg: '#5c6901', addFg: '#5c6901', addBg: '#f0ecc8', addWordBg: '#e2e2ad',
+      removeFg: '#be0b08', removeBg: '#fce3d2', removeWordBg: '#fccfc0', lineNumFg: '#778776',
+      toolFg: '#277c5c', taskFg: '#697801', errorFg: '#be0b08', warningFg: '#936900',
+      linkFg: '#2e769e', mutedFg: '#677465', dimFg: '#778776', hoverBg: '#f0ebda',
+      searchBg: '#eaedc8', searchActiveBg: '#faeecd',
+    },
+    code: {
+      keyword: '#c72a96', string: '#697801', comment: '#677465', number: '#697801',
+      type: '#b75208', func: '#2e769e', atom: '#c72a96', variable: '#5c6a72',
+      builtin: '#277c5c', operator: '#277c5c', meta: '#697801', property: '#277c5c', tag: '#e00d09',
+    },
+  }, null, 2) + '\n';
+  writeFileSync(agyThemeFile, v1Everforest, 'utf8');
+  const rFull = await runThemmeyCli(['apply', 'dracula', '--skip-font-prompt'], { env, root: REPO_ROOT, processRun });
+  assert.equal(rFull.ok, true);
+  const updatedSettings = readFileSync(agySettings, 'utf8');
+  assert.ok(updatedSettings.startsWith('\uFEFF'));
+  assert.ok(updatedSettings.includes('\r\n'));
+  assert.equal(JSON.parse(updatedSettings.slice(1)).colorScheme, 'themmey');
+  assert.equal(JSON.parse(updatedSettings.slice(1)).statusLine.command, 'statusline-doki.exe');
+  assert.equal(JSON.parse(readFileSync(agyThemeFile, 'utf8')).colors.bg, '#282A36');
+  assert.deepEqual(readdirSync(agyThemesDir), ['themmey.json']);
+
+  // 3. --try-on updates themes/themmey.json without mutating settings.json; --restore skips agy completely.
+  writeFileSync(agySettings, original, 'utf8');
+  const rTry = await runThemmeyCli(['apply', 'nord', '--try-on', '--skip-font-prompt'], { env, root: REPO_ROOT, processRun });
+  assert.equal(rTry.ok, true);
+  const afterTry = readFileSync(agyThemeFile, 'utf8');
+  assert.equal(JSON.parse(afterTry).colors.bg.toLowerCase(), '#2e3440');
+  assert.equal(readFileSync(agySettings, 'utf8'), original);
+  const rRestore = await runThemmeyCli(['apply', 'dracula', '--restore', '--skip-font-prompt'], { env, root: REPO_ROOT, processRun });
+  assert.equal(rRestore.ok, true);
+  assert.equal(readFileSync(agyThemeFile, 'utf8'), afterTry);
+  assert.equal(readFileSync(agySettings, 'utf8'), original);
+
+  // 4. Unverifiable agy version (no binary and no version metadata) fails closed on colorScheme while still updating themes/themmey.json.
+  rmSync(fakeAgyExe);
+  rmSync(join(home, '.gemini', 'bin', 'agy.version.json'));
+  writeFileSync(agySettings, original, 'utf8');
+  const rUnverified = await runThemmeyCli(['apply', 'everforest-light', '--skip-font-prompt'], { env, root: REPO_ROOT });
+  assert.equal(rUnverified.ok, true);
+  assert.equal(JSON.parse(readFileSync(agyThemeFile, 'utf8')).colors.bg, '#fdf6e3');
+  assert.equal(readFileSync(agySettings, 'utf8'), original);
+
+  // 5. writeWatchedAtomic stages to a non-.json sibling, uses no-clobber linkSync on creation, aborts before rename on beforeReplace conflict, and throws on rename failure instead of direct overwrite.
+  const { writeWatchedAtomic } = await import('./themmey-cli.mjs');
+  const calls = [];
+  const fakeOps = (failRename = false, failExist = false) => ({
+    mkdirSync: () => {},
+    writeFileSync: (p, data) => { calls.push(['write', p, data]); },
+    linkSync: (src, dst) => {
+      calls.push(['link', src, dst]);
+      if (failExist) throw Object.assign(new Error('EEXIST'), { code: 'EEXIST' });
+    },
+    renameSync: (src, dst) => {
+      calls.push(['rename', src, dst]);
+      if (failRename) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+    },
+    unlinkSync: (p) => { calls.push(['unlink', p]); },
+  });
+  const target = join(agyThemesDir, 'themmey.json');
+  writeWatchedAtomic(target, '{"ok":1}\n', { createOnly: true, fsOps: fakeOps(false, false) });
+  assert.equal(calls[0][0], 'write');
+  assert.ok(!calls[0][1].endsWith('.json'), 'staged temp file must not end in .json');
+  assert.equal(calls[1][0], 'link');
+  assert.equal(calls[1][2], target);
+  assert.equal(calls[2][0], 'unlink');
+
+  calls.length = 0;
+  assert.throws(() => writeWatchedAtomic(target, '{"ok":2}\n', { createOnly: true, fsOps: fakeOps(false, true) }), { code: 'EEXIST' });
+  assert.equal(calls.some(([op, p]) => op === 'write' && p === target), false);
+  assert.equal(calls.at(-1)[0], 'unlink');
+
+  calls.length = 0;
+  assert.throws(() => writeWatchedAtomic(target, '{"ok":3}\n', { createOnly: false, fsOps: fakeOps(true, false) }), { code: 'EBUSY' });
+  assert.equal(calls.some(([op, p]) => op === 'write' && p === target), false, 'must never fall back to non-atomic direct write');
+  assert.equal(calls.at(-1)[0], 'unlink');
+
+  calls.length = 0;
+  assert.throws(
+    () => writeWatchedAtomic(target, '{"ok":4}\n', { createOnly: false, beforeReplace: () => false, fsOps: fakeOps(false, false) }),
+    { code: 'THEMMEY_CAS_CONFLICT' },
+  );
+  assert.equal(calls.some(([op]) => op === 'rename'), false, 'must abort before rename on staging-window CAS conflict');
+  assert.equal(calls.at(-1)[0], 'unlink');
+
+  // Transient EBUSY on first rename followed by an external edit before retry must abort before the second rename attempt.
+  calls.length = 0;
+  let versionMatches = true;
+  let renameAttempt = 0;
+  const retryOps = {
+    mkdirSync: () => {},
+    writeFileSync: (p, data) => { calls.push(['write', p, data]); },
+    linkSync: () => {},
+    renameSync: (src, dst) => {
+      calls.push(['rename', src, dst]);
+      renameAttempt++;
+      if (renameAttempt === 1) {
+        versionMatches = false;
+        throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+      }
+    },
+    unlinkSync: (p) => { calls.push(['unlink', p]); },
+  };
+  assert.throws(
+    () => writeWatchedAtomic(target, '{"ok":5}\n', { createOnly: false, beforeReplace: () => versionMatches, fsOps: retryOps }),
+    { code: 'THEMMEY_CAS_CONFLICT' },
+  );
+  assert.equal(renameAttempt, 1, 'must recheck beforeReplace before retrying rename after EBUSY');
+  assert.equal(calls.at(-1)[0], 'unlink');
 });

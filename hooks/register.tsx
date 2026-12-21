@@ -21,6 +21,12 @@ import {
   slugOfPreference,
   stamp,
   DEFAULT_THEME,
+  AGY_THEME_NAME,
+  agyCandidates,
+  agyVersionSupportsCustomThemes,
+  formatAgyTheme,
+  isThemmeyAgyTheme,
+  parseAgyVersion,
   statusLineSlug,
   toAgyColors,
   swatchCells,
@@ -37,6 +43,7 @@ import {
   toItermDynamicProfile,
   toKittyTheme,
   toLiveTheme,
+  toDshTheme,
   toPiTheme,
   orcaCandidates,
   toOrcaRequest,
@@ -57,8 +64,10 @@ import {
   updateKittyConfig,
   updateOrcaSettings,
   updateStatusLineTheme,
+  updateAgyColorScheme,
   updateAgySettings,
   updateCodexConfig,
+  updateDshThemePref,
   updatePiSettings,
   updateVscodeSettingsWithState,
   nextWarpFile,
@@ -589,8 +598,11 @@ const BACKUP_SECTIONS = {
   herdrSettings: 'settings/herdr',
   herdrTuiConfig: 'settings/herdr-terminal',
   agySettings: 'settings/agy',
+  agyTheme: 'themes/agy',
   piSettings: 'settings/pi',
   piTheme: 'themes/pi',
+  dshSettings: 'settings/dsh',
+  dshTheme: 'themes/dsh',
   codexConfig: 'settings/codex',
   codexTheme: 'themes/codex',
   mcodeSettings: 'settings/mcode',
@@ -3108,11 +3120,17 @@ async function applyOutside(
   // 5. The status line: a new `--theme` argument makes every open session run it again with the new accent.
   const statusLine = async (notes: Notes) => void notes.push(...(await redrawStatusLine($, root, theme, made)))
 
-  // 6. The Antigravity CLI (agy) status line: its colors, and its settings.json entry when agy is installed.
-  const agy = async (notes: Notes) => void notes.push(...(await syncAgy($, root, theme, made)))
+  // 6. Antigravity CLI (agy): status line colors, live native theme (v1.6.0+), and settings.json.
+  const agy = async (notes: Notes) => {
+    if (codexMode === 'skip') return
+    notes.push(...(await syncAgy($, root, theme, made, codexMode === 'full')))
+  }
 
   // 7. Pi coding agent: live theme file (`themes/themmey.json`, hot-reloaded by Pi) and settings.json when Pi is installed.
   const pi = async (notes: Notes) => void notes.push(...(await syncPi($, root, theme, made)))
+
+  // 7b. DeepSeek Harness (dsh-tui): custom theme (`~/.dsh-tui/themes/themmey.json`) and theme.json when dsh-tui exists.
+  const dsh = async (notes: Notes) => void notes.push(...(await syncDsh($, root, theme, made)))
 
   // 8. Codex CLI: live TextMate theme (`themes/themmey.tmTheme`) and `[tui].theme = "themmey"` when Codex config.toml exists.
   const codex = async (notes: Notes) => {
@@ -3125,7 +3143,7 @@ async function applyOutside(
     notes.push(...(await syncMcode($, root, theme, made, codexMode === 'full')))
   }
 
-  const apps = recoveryFence ? [retroApps] : [retroApps, kitty, iterm, alacritty, herdrTerminal, orca, accent, statusLine, agy, pi, codex, mcode]
+  const apps = recoveryFence ? [retroApps] : [retroApps, kitty, iterm, alacritty, herdrTerminal, orca, accent, statusLine, agy, pi, dsh, codex, mcode]
   const written = await allDone(apps.map(async app => {
     const notes: Notes = []
     await app(notes)
@@ -3359,31 +3377,301 @@ async function redrawStatusLine($: EngineInterface, root: string, theme: Theme, 
   }
 }
 
+async function agyCli($: EngineInterface, root: string): Promise<string | undefined> {
+  const explicit = (await $.env.get('AGY_CLI'))?.trim()
+  if (explicit) {
+    const clean = fsPath(explicit)
+    try {
+      if (await $.fs.exists(clean)) return clean
+    } catch {}
+  }
+  const path = (await $.env.get('PATH')) ?? (await $.env.get('Path'))
+  const windows = Boolean(path?.includes(';') || (await $.env.get('USERPROFILE')) || (await $.env.get('APPDATA')))
+  const candidates = [
+    ...agyCandidates(path, windows),
+    ...(windows ? [`${root}/.gemini/bin/agy.exe`, `${root}/.gemini/bin/agy`] : [`${root}/.gemini/bin/agy`]),
+  ]
+  for (const exe of new Set(candidates)) {
+    try {
+      if (await $.fs.exists(exe)) return exe
+    } catch {}
+  }
+  return undefined
+}
+
+type AgyThemeSupport = 'supported' | 'unsupported' | 'unknown'
+
 /**
- * Themes the Antigravity CLI's status line (mode, model, context and the /rename title). Does nothing when agy
- * has no settings file. The script is copied out of the plugin, like the Orca worker, because the plugin's own
- * folder changes with each update. An agy statusLine that is not Themmey's is left alone.
+ * Checks whether a discoverable `agy` CLI executable positively proves custom `colorScheme` support (`>= 1.6.0`).
+ * Never authorizes `colorScheme` from metadata files alone so stale metadata or unverifiable installs cannot
+ * trigger the blocking startup Settings Error screen.
  */
-async function syncAgy($: EngineInterface, root: string, theme: Theme, made: Set<string> | undefined): Promise<string[]> {
-  const settings = `${root}/.gemini/antigravity-cli/settings.json`
+async function agySupportsCustomThemes($: EngineInterface, root: string): Promise<AgyThemeSupport> {
+  const exe = await agyCli($, root)
+  if (!exe) return 'unknown'
+  try {
+    const ran = await $.process.run([exe, '--version'], { timeoutMs: 2500 })
+    if (ran.exitCode !== 0) return 'unknown'
+    const parsed = parseAgyVersion(`${ran.stdout ?? ''}\n${ran.stderr ?? ''}`)
+    if (!parsed) return 'unknown'
+    return agyVersionSupportsCustomThemes(parsed) ? 'supported' : 'unsupported'
+  } catch {
+    return 'unknown'
+  }
+}
+
+/**
+ * Themes the Antigravity CLI's status line and native live-reloading color scheme (`v1.6.0+`).
+ * Uses host-level `ifVersion` CAS checks on `themes/themmey.json` and `settings.json`, skips
+ * `settings.json` edits during try-on previews (`updateSettings = false`), guards `colorScheme`
+ * on `agy >= 1.6.0`, and preserves custom statusLine commands, `adaptive` mode, and custom themes.
+ */
+async function syncAgy(
+  $: EngineInterface,
+  root: string,
+  theme: Theme,
+  made: Set<string> | undefined,
+  updateSettings = true,
+): Promise<string[]> {
+  const agyDir = `${root}/.gemini/antigravity-cli`
+  const settings = `${agyDir}/settings.json`
+  const readVer = async (path: string): Promise<number | undefined> => {
+    try {
+      const st = await $.fs.stat(path)
+      return st && typeof st.version === 'number' ? st.version : undefined
+    } catch (err) {
+      if (err instanceof TypeError && /\bis not a function\b/i.test(err.message)) return undefined
+      if (/ENOENT|not found|no such/i.test(String(err))) return 0
+      return undefined
+    }
+  }
   try {
     const text = await readOr($, settings)
     if (text === undefined) return []
     const dir = `${root}/.claude/themmey`
+    const notes: string[] = []
+    const statusLineCmd = `node "${dir}/agy-statusline.mjs"`
     const script = await readOr($, `${$.plugin.root.replace(/\\/g, '/')}/agy-statusline/statusline.mjs`)
-    if (script === undefined) return []
-    if ((await readOr($, `${dir}/agy-statusline.mjs`)) !== script) await $.fs.write(`${dir}/agy-statusline.mjs`, script)
-    // The colors file sits beside the script.
-    const colors = JSON.stringify(toAgyColors(theme), null, 2) + '\n'
-    if ((await readOr($, `${dir}/agy-colors.json`)) !== colors) await $.fs.write(`${dir}/agy-colors.json`, colors)
-    const next = updateAgySettings(text, `node "${dir}/agy-statusline.mjs"`)
-    if (next === undefined) return ['agy status line colors']
-    await backup($, root, 'agySettings', 'settings.json', text, made)
-    await $.fs.write(settings, next)
-    return ['agy status line']
+    let statusLineReady = false
+    let statusLineSkippedNote: string | undefined
+    if (script !== undefined) {
+      try {
+        if ((await readOr($, `${dir}/agy-statusline.mjs`)) !== script) await $.fs.write(`${dir}/agy-statusline.mjs`, script)
+        // The colors file sits beside the script.
+        const colors = JSON.stringify(toAgyColors(theme), null, 2) + '\n'
+        if ((await readOr($, `${dir}/agy-colors.json`)) !== colors) await $.fs.write(`${dir}/agy-colors.json`, colors)
+        statusLineReady = true
+      } catch (err) {
+        statusLineSkippedNote = `agy status line skipped (${String(err).slice(0, 80)})`
+      }
+    }
+
+    // Native agy CLI (v1.6.0+) live-reloading color theme: write themes/themmey.json before setting colorScheme.
+    // Isolate publish failures here so an error writing themes/themmey.json never blocks statusLine setup.
+    const themePath = `${agyDir}/themes/${AGY_THEME_NAME}.json`
+    const nextTheme = formatAgyTheme(theme, AGY_THEME_NAME)
+    let themeReady = false
+    let themeNote = 'agy theme'
+    try {
+      const themeExists = await $.fs.exists(themePath)
+      const themeVer = await readVer(themePath)
+      const oldTheme = await readOr($, themePath)
+      if (themeExists && oldTheme === undefined) {
+        themeNote = 'agy theme skipped (themmey.json unreadable)'
+      } else if (oldTheme !== undefined && !isThemmeyAgyTheme(oldTheme)) {
+        themeNote = 'agy theme skipped (custom themmey.json)'
+      } else if (oldTheme === nextTheme) {
+        themeReady = true
+      } else if (oldTheme !== undefined) {
+        if (themeVer === undefined || themeVer <= 0) {
+          themeNote = 'agy theme (themmey.json version unavailable, skipped overwrite)'
+        } else {
+          await backup($, root, 'agyTheme', `${AGY_THEME_NAME}.json`, oldTheme, made, themePath)
+          const wr = await $.fs.write(themePath, nextTheme, { ifVersion: themeVer })
+          if (wr && typeof wr === 'object' && 'isSet' in wr && wr.isSet === false) {
+            themeNote = 'agy theme skipped (themmey.json changed concurrently)'
+          } else {
+            themeReady = true
+          }
+        }
+      } else {
+        const wr = await $.fs.write(themePath, nextTheme, { ifVersion: 0 })
+        if (wr && typeof wr === 'object' && 'isSet' in wr && wr.isSet === false) {
+          themeNote = 'agy theme skipped (themmey.json created concurrently)'
+        } else {
+          themeReady = true
+        }
+      }
+    } catch (err) {
+      themeNote = `agy theme skipped (${String(err).slice(0, 80)})`
+    }
+
+    if (!updateSettings) {
+      if (statusLineReady) notes.push('agy status line colors')
+      else if (statusLineSkippedNote) notes.push(statusLineSkippedNote)
+      notes.push(themeNote)
+      return notes
+    }
+
+    const checkThemeOwned = async (): Promise<boolean> => {
+      const exists = await $.fs.exists(themePath)
+      const current = await readOr($, themePath)
+      if (!exists || current === undefined) return false
+      return current === nextTheme && isThemmeyAgyTheme(current)
+    }
+
+    const revertSettings = async (prior: string, newVersion: number | undefined): Promise<boolean> => {
+      try {
+        if (typeof newVersion !== 'number' || newVersion <= 0) return false
+        const wr = await $.fs.write(settings, prior, { ifVersion: newVersion })
+        return wr?.isSet !== false
+      } catch {
+        return false
+      }
+    }
+
+    let statusLineUpdated = false
+    let supportsCustomCache: AgyThemeSupport | undefined
+    let schemeBlockedReason: 'unsupported' | 'unknown' | undefined
+    let settingsDone = false
+    let settingsOutcome: string | undefined
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const ver = await readVer(settings)
+      const fresh = await readOr($, settings)
+      if (fresh === undefined) {
+        settingsOutcome = (await $.fs.exists(settings)) ? 'agy settings unreadable, skipped edit' : undefined
+        settingsDone = true
+        break
+      }
+      let nextSettings = fresh
+      let changedStatusLine = false
+      let changedScheme = false
+
+      if (statusLineReady) {
+        const withStatusLine = updateAgySettings(nextSettings, statusLineCmd)
+        if (withStatusLine !== undefined) {
+          nextSettings = withStatusLine
+          changedStatusLine = true
+        }
+      }
+      const settingsWithoutScheme = nextSettings
+      if (themeReady) {
+        const withScheme = updateAgyColorScheme(nextSettings, AGY_THEME_NAME)
+        if (withScheme !== undefined) {
+          if (supportsCustomCache === undefined) supportsCustomCache = await agySupportsCustomThemes($, root)
+          if (supportsCustomCache === 'supported') {
+            if (!(await checkThemeOwned())) {
+              themeReady = false
+              themeNote = 'agy theme skipped (themmey.json changed concurrently)'
+            } else {
+              nextSettings = withScheme
+              changedScheme = true
+            }
+          } else {
+            schemeBlockedReason = supportsCustomCache
+          }
+        }
+      }
+
+      if (nextSettings === fresh) {
+        settingsDone = true
+        break
+      }
+      if (ver === undefined || ver <= 0) {
+        settingsOutcome = 'agy settings version unavailable, skipped edit'
+        settingsDone = true
+        break
+      }
+      if (changedScheme && !(await checkThemeOwned())) {
+        themeReady = false
+        themeNote = 'agy theme skipped (themmey.json changed concurrently)'
+        continue
+      }
+      await backup($, root, 'agySettings', attempt === 0 ? 'settings.json' : 'settings.retry.json', fresh, attempt === 0 ? made : undefined, settings)
+      const wr = await $.fs.write(settings, nextSettings, { ifVersion: ver })
+      if (wr && typeof wr === 'object' && 'isSet' in wr && wr.isSet === false) continue
+      if (changedScheme && !(await checkThemeOwned())) {
+        const newVersion = typeof wr?.version === 'number' ? wr.version : undefined
+        // Revert only the conflicting colorScheme change while preserving any independent statusLine repair.
+        const reverted = await revertSettings(settingsWithoutScheme, newVersion)
+        if (changedStatusLine) statusLineUpdated = true
+        themeReady = false
+        themeNote = reverted
+          ? 'agy theme skipped (custom themmey.json created concurrently)'
+          : 'agy theme (custom themmey.json conflicted, settings rollback failed)'
+        settingsDone = true
+        break
+      }
+      if (changedStatusLine) statusLineUpdated = true
+      settingsDone = true
+      break
+    }
+
+    if (statusLineReady) notes.push(statusLineUpdated ? 'agy status line' : 'agy status line colors')
+    else if (statusLineSkippedNote) notes.push(statusLineSkippedNote)
+    if (!settingsDone) {
+      notes.push('agy settings changed concurrently, kept user edit')
+    } else if (settingsOutcome) {
+      notes.push(settingsOutcome)
+    }
+    if (schemeBlockedReason === 'unsupported' && themeReady) {
+      notes.push('agy theme file (upgrade agy to 1.6+ for colorScheme)')
+    } else if (schemeBlockedReason === 'unknown' && themeReady) {
+      notes.push('agy theme file (agy version unverified, colorScheme unchanged)')
+    } else {
+      notes.push(themeNote)
+    }
+    return notes
   } catch (error) {
     return [`agy status line skipped (${String(error).slice(0, 80)})`]
   }
+}
+
+async function agyFollowSettled($: EngineInterface, root: string, theme: Theme): Promise<boolean> {
+  const agyDir = `${root}/.gemini/antigravity-cli`
+  const settingsPath = `${agyDir}/settings.json`
+  const settingsText = await readOr($, settingsPath)
+  if (settingsText === undefined) return true
+
+  const readVer = async (path: string): Promise<number | undefined> => {
+    try {
+      const st = await $.fs.stat(path)
+      return st && typeof st.version === 'number' ? st.version : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  const dir = `${root}/.claude/themmey`
+  const bundledScript = await readOr($, `${$.plugin.root.replace(/\\/g, '/')}/agy-statusline/statusline.mjs`)
+  if (bundledScript !== undefined) {
+    if ((await readOr($, `${dir}/agy-statusline.mjs`)) !== bundledScript) return false
+    if ((await readOr($, `${dir}/agy-colors.json`)) !== JSON.stringify(toAgyColors(theme), null, 2) + '\n') {
+      return false
+    }
+    if (updateAgySettings(settingsText, `node "${dir}/agy-statusline.mjs"`) !== undefined) {
+      if (((await readVer(settingsPath)) ?? 0) > 0) return false
+    }
+  }
+
+  const themePath = `${agyDir}/themes/${AGY_THEME_NAME}.json`
+  const themeExists = await $.fs.exists(themePath)
+  const themeText = await readOr($, themePath)
+  if (themeExists && themeText === undefined) return true
+  if (themeText !== undefined && !isThemmeyAgyTheme(themeText)) return true
+
+  const nextTheme = formatAgyTheme(theme, AGY_THEME_NAME)
+  const needsThemeWrite = themeText !== nextTheme
+  if (needsThemeWrite) {
+    if (themeText !== undefined && ((await readVer(themePath)) ?? 0) <= 0) return true
+    return false
+  }
+
+  const needsScheme = updateAgyColorScheme(settingsText, AGY_THEME_NAME) !== undefined
+  if (!needsScheme) return true
+  if (((await readVer(settingsPath)) ?? 0) <= 0) return true
+  return (await agySupportsCustomThemes($, root)) !== 'supported'
 }
 
 async function piAgentDir($: EngineInterface, root: string): Promise<string> {
@@ -3422,6 +3710,33 @@ async function syncPi($: EngineInterface, root: string, theme: Theme, made: Set<
     return ['Pi theme']
   } catch (error) {
     return [`Pi theme skipped (${String(error).slice(0, 80)})`]
+  }
+}
+
+/**
+ * Themes DeepSeek Harness (`~/.dsh-tui/themes/themmey.json` + `~/.dsh-tui/theme.json`).
+ * Does nothing when `~/.dsh-tui` does not exist. Leaves any custom non-default theme pick untouched.
+ */
+async function syncDsh($: EngineInterface, root: string, theme: Theme, made: Set<string> | undefined): Promise<string[]> {
+  try {
+    const dir = `${root}/.dsh-tui`
+    if (!(await $.fs.exists(`${dir}/settings.json`)) && !(await $.fs.exists(`${dir}/theme.json`))) return []
+    const themePath = `${dir}/themes/${LIVE_SLUG}.json`
+    const oldTheme = await readOr($, themePath)
+    const content = JSON.stringify(toDshTheme(theme, LIVE_SLUG), null, 2) + '\n'
+    if (oldTheme !== content) {
+      if (oldTheme !== undefined) await backup($, root, 'dshTheme', `${LIVE_SLUG}.json`, oldTheme, made)
+      await $.fs.write(themePath, content)
+    }
+    const prefPath = `${dir}/theme.json`
+    const oldPref = await readOr($, prefPath)
+    const nextPref = updateDshThemePref(oldPref, LIVE_SLUG)
+    if (nextPref === undefined) return ['dsh theme']
+    if (oldPref !== undefined) await backup($, root, 'dshSettings', 'theme.json', oldPref, made)
+    await $.fs.write(prefPath, nextPref)
+    return ['dsh theme']
+  } catch (error) {
+    return [`dsh theme skipped (${String(error).slice(0, 80)})`]
   }
 }
 
@@ -3747,8 +4062,6 @@ async function follow($: EngineInterface, preference: unknown): Promise<string[]
   const oldLive = await readOr($, livePath)
   const nextLive = JSON.stringify(toLiveTheme(theme), null, 2) + '\n'
   const mods = await $.fs.exists(`${root}/.claude/mods`)
-  const agy = (await $.fs.exists(`${root}/.gemini/antigravity-cli/settings.json`)) &&
-    (await $.fs.exists(`${$.plugin.root.replace(/\\/g, '/')}/agy-statusline/statusline.mjs`))
   const piDir = await piAgentDir($, root)
   const piSettingsText = await readOr($, `${piDir}/settings.json`)
   const codexDir = await codexHomeDir($, root)
@@ -3757,7 +4070,7 @@ async function follow($: EngineInterface, preference: unknown): Promise<string[]
   const codexThemePath = `${codexDir}/themes/${LIVE_SLUG}.tmTheme`
   const codexThemeText = codexConfigText !== undefined ? await readOr($, codexThemePath) : undefined
   const accentOk = !mods || (await readOr($, `${root}/.claude/mods/theme-accent.json`)) === JSON.stringify(toAccent(theme), null, 2) + '\n'
-  const agyOk = !agy || (await readOr($, `${root}/.claude/themmey/agy-colors.json`)) === JSON.stringify(toAgyColors(theme), null, 2) + '\n'
+  const agyOk = await agyFollowSettled($, root, theme)
   const piOk =
     piSettingsText === undefined ||
     ((await readOr($, `${piDir}/themes/${LIVE_SLUG}.json`)) === JSON.stringify(toPiTheme(theme, LIVE_SLUG), null, 2) + '\n' &&

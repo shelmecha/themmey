@@ -76,9 +76,21 @@ import {
   statusLineSlug,
   updateClaudeSettings,
   updateStatusLineTheme,
+  AGY_THEME_NAME,
+  agyCandidates,
+  agyVersionSupportsCustomThemes,
+  formatAgyTheme,
+  formatLegacyAgyTheme,
+  isThemmeyAgyTheme,
+  parseAgyVersion,
+  toAgyTheme,
+  toLegacyAgyTheme,
+  updateAgyColorScheme,
   updateAgySettings,
   toAgyColors,
+  toDshTheme,
   toPiTheme,
+  updateDshThemePref,
   updatePiSettings,
   toCodexTheme,
   toLegacyCodexTheme,
@@ -728,6 +740,50 @@ test('Herdr shows a tab in every theme: bars stand apart from the background, an
   expect(toHerdrColors(THEMES.find(t => t.slug === 'amoled')!).chrome).toBe('#0a0a0a')
 })
 
+test('authentic light-theme highlights stay off syntax tokens and Herdr never neon-shifts selected rows', () => {
+  const expectedLightSelections: Record<string, string> = {
+    'ayu-light': '#d7e4f6',
+    'everforest-light': '#eaedc8',
+    'flexoki-light': '#cecdc3',
+    'github-light': '#b6e3ff',
+    'gruvbox-light': '#d5c4a1',
+    'rose-pine-dawn': '#dfdad9',
+    'solarized-light': '#eee8d5',
+  }
+  const syntaxKeys = ['red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'accent', 'purple', 'func', 'constant', 'cls', 'bool', 'interface'] as const
+  for (const [slug, hex] of Object.entries(expectedLightSelections)) {
+    const t = THEMES.find(x => x.slug === slug)!
+    expect(t.colors.selection.toLowerCase(), slug).toBe(hex)
+    for (const k of syntaxKeys) {
+      expect(t.colors.selection.toLowerCase(), `${slug} selection != ${k}`).not.toBe(t.colors[k].toLowerCase())
+    }
+    expect(difference(t.colors.bg, t.colors.selection), `${slug} visible on bg`).toBeGreaterThanOrEqual(4)
+    expect(toHerdrColors(t).selected, `${slug} Herdr selected`).toBe(hex)
+  }
+
+  // When a theme's selection fails foreground contrast, Herdr blends toward the background instead of cranking HSL saturation.
+  const sat = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number]
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2
+    return max === min ? 0 : (max - min) / (l > 0.5 ? 2 - max - min : max + min)
+  }
+  for (const t of THEMES) {
+    const colors = toHerdrColors(t)
+    const orig = t.colors.selection.toLowerCase()
+    if (colors.selected === orig) continue
+    // A tint toward bg never jumps from a muted color into neon saturation.
+    expect(sat(colors.selected!) - sat(orig), `${t.slug} selected saturation jump`).toBeLessThanOrEqual(0.2)
+  }
+
+  // Exact unmodified pre-fix v0.15.0 Codex and MCode files for Everforest Light still pass ownership checks for safe upgrades.
+  const ef = THEMES.find(x => x.slug === 'everforest-light')!
+  const efPrior = { ...ef, colors: { ...ef.colors, selection: '#8da101' } }
+  expect(isThemmeyCodexTheme(toCodexTheme(efPrior))).toBe(true)
+  expect(isThemmeyCodexTheme(toLegacyCodexTheme(efPrior))).toBe(true)
+  expect(isThemmeyMcodeTheme(formatMcodeTheme(efPrior, 'light'))).toBe(true)
+  expect(isThemmeyMcodeTheme(formatMcodeTheme(efPrior, 'light').replace('"userMessageBg": "#EAE8BD"', '"userMessageBg": "#FFFFFF"'))).toBe(false)
+})
+
 test('readableOn takes the direction it is given on a mid-tone background', () => {
   // Orange Jam's shaded bar is just under mid luminance; its text must still go darker, as on the light background.
   const orange = THEMES.find(t => t.slug === 'orange-jam')!
@@ -1022,6 +1078,166 @@ test('agy status line: colors come from every theme, and only Themmey own status
   expect(moved({ command: 'node "D:/a;b/.claude/themmey/agy-statusline.mjs"' })).toEqual({ type: 'command', command: cmd, enabled: true })
   expect(updateAgySettings('not json', cmd)).toBeUndefined()
   expect(updateAgySettings('[]', cmd)).toBeUndefined()
+})
+
+test('toAgyTheme builds valid WCAG-readable native agy CLI themes for all 200 palettes and respects custom colorScheme', () => {
+  const colorKeys = [
+    'bg', 'fg', 'accent', 'border', 'userFg', 'agentFg', 'addFg', 'addBg', 'addWordBg',
+    'removeFg', 'removeBg', 'removeWordBg', 'lineNumFg', 'toolFg', 'taskFg', 'errorFg',
+    'warningFg', 'linkFg', 'mutedFg', 'dimFg', 'hoverBg', 'searchBg', 'searchActiveBg',
+  ]
+  const codeKeys = [
+    'keyword', 'string', 'comment', 'number', 'type', 'func', 'atom',
+    'variable', 'builtin', 'operator', 'meta', 'property', 'tag',
+  ]
+  const failures: string[] = []
+  let contrastChecks = 0
+  let stepChecks = 0
+  const sortedColorKeys = [...colorKeys].sort()
+  const sortedCodeKeys = [...codeKeys].sort()
+  for (const t of THEMES) {
+    const agy = toAgyTheme(t)
+    if (agy.name !== AGY_THEME_NAME) failures.push(`${t.slug} name=${agy.name}`)
+    if (agy.base !== (t.dark ? 'dark' : 'light')) failures.push(`${t.slug} base=${agy.base}`)
+    if (agy.light !== !t.dark) failures.push(`${t.slug} light=${agy.light}`)
+    if (agy.paintScreen !== false) failures.push(`${t.slug} paintScreen=${agy.paintScreen}`)
+    if (JSON.stringify(Object.keys(agy.colors).sort()) !== JSON.stringify(sortedColorKeys)) failures.push(`${t.slug} color keys`)
+    if (JSON.stringify(Object.keys(agy.code).sort()) !== JSON.stringify(sortedCodeKeys)) failures.push(`${t.slug} code keys`)
+    for (const hex of [...Object.values(agy.colors), ...Object.values(agy.code)]) {
+      if (!/^#[0-9a-f]{6}$/i.test(hex)) failures.push(`${t.slug} invalid hex ${hex}`)
+    }
+    const bg = agy.colors.bg!
+    const claudeUserBg = toClaudeTheme(t).overrides.userMessageBackground!
+    const uiSurfaces = [bg, agy.colors.hoverBg!, agy.colors.searchBg!, agy.colors.searchActiveBg!]
+    const codeSurfaces = [bg, agy.colors.addBg!, agy.colors.addWordBg!, agy.colors.removeBg!, agy.colors.removeWordBg!, agy.colors.searchBg!, agy.colors.searchActiveBg!]
+    const allSurfaces = [...uiSurfaces, agy.colors.addBg!, agy.colors.addWordBg!, agy.colors.removeBg!, agy.colors.removeWordBg!]
+
+    contrastChecks++
+    const userOnPromptBar = contrast(claudeUserBg, agy.colors.userFg!)
+    if (userOnPromptBar < 4.5) failures.push(`${t.slug} userFg on prompt bar ${claudeUserBg}: ${userOnPromptBar.toFixed(2)}`)
+    if (agy.colors.userFg!.toLowerCase() === agy.colors.fg!.toLowerCase()) {
+      failures.push(`${t.slug} userFg collides with fg (${agy.colors.fg})`)
+    }
+
+    for (const surf of allSurfaces) {
+      contrastChecks++
+      const r = contrast(surf, agy.colors.fg!)
+      if (r < 4.5) failures.push(`${t.slug} fg on ${surf}: ${r.toFixed(2)}`)
+    }
+    for (const key of ['accent', 'userFg', 'agentFg', 'addFg', 'removeFg', 'toolFg', 'taskFg', 'errorFg', 'warningFg', 'linkFg', 'mutedFg'] as const) {
+      for (const surf of uiSurfaces) {
+        contrastChecks++
+        const r = contrast(surf, agy.colors[key]!)
+        if (r < 4.5) failures.push(`${t.slug} ${key} on ${surf}: ${r.toFixed(2)}`)
+      }
+    }
+    for (const surf of [bg, agy.colors.addBg!, agy.colors.addWordBg!]) {
+      contrastChecks++
+      const r = contrast(surf, agy.colors.addFg!)
+      if (r < 4.5) failures.push(`${t.slug} addFg on ${surf}: ${r.toFixed(2)}`)
+    }
+    for (const surf of [bg, agy.colors.removeBg!, agy.colors.removeWordBg!]) {
+      contrastChecks++
+      const r = contrast(surf, agy.colors.removeFg!)
+      if (r < 4.5) failures.push(`${t.slug} removeFg on ${surf}: ${r.toFixed(2)}`)
+    }
+    for (const surf of [bg, agy.colors.hoverBg!, agy.colors.addBg!, agy.colors.removeBg!]) {
+      contrastChecks += 2
+      const rDim = contrast(surf, agy.colors.dimFg!)
+      const rLine = contrast(surf, agy.colors.lineNumFg!)
+      if (rDim < 3.0) failures.push(`${t.slug} dimFg on ${surf}: ${rDim.toFixed(2)}`)
+      if (rLine < 3.0) failures.push(`${t.slug} lineNumFg on ${surf}: ${rLine.toFixed(2)}`)
+    }
+    for (const key of codeKeys) {
+      for (const surf of codeSurfaces) {
+        contrastChecks++
+        const r = contrast(surf, agy.code[key]!)
+        if (r < 4.5) failures.push(`${t.slug} code.${key} on ${surf}: ${r.toFixed(2)}`)
+      }
+    }
+    // Every highlight and diff surface is visibly separated from bg and its paired interactive/diff step.
+    for (const [label, a, b] of [
+      ['hoverBg', bg, agy.colors.hoverBg!],
+      ['searchBg', bg, agy.colors.searchBg!],
+      ['searchBg vs hoverBg', agy.colors.hoverBg!, agy.colors.searchBg!],
+      ['searchActiveBg', bg, agy.colors.searchActiveBg!],
+      ['searchActive vs search', agy.colors.searchBg!, agy.colors.searchActiveBg!],
+      ['addBg', bg, agy.colors.addBg!],
+      ['addWord vs add', agy.colors.addBg!, agy.colors.addWordBg!],
+      ['removeBg', bg, agy.colors.removeBg!],
+      ['removeWord vs remove', agy.colors.removeBg!, agy.colors.removeWordBg!],
+    ] as const) {
+      stepChecks++
+      const d = difference(a, b)
+      if (d < 3) failures.push(`${t.slug} ${label}: dE=${d.toFixed(2)}`)
+    }
+  }
+  expect(contrastChecks).toBe(THEMES.length * (1 + 8 + 11 * 4 + 3 + 3 + 8 + 13 * 7))
+  expect(stepChecks).toBe(THEMES.length * 9)
+  expect(failures).toEqual([])
+
+  const ef = THEMES.find(t => t.slug === 'everforest-light')!
+  const efAgy = toAgyTheme(ef)
+  expect(efAgy.colors.bg).toBe('#fdf6e3')
+  expect(efAgy.colors.hoverBg).toBe('#f4f0d9')
+  expect(efAgy.colors.searchBg).toBe('#eaedc8')
+  expect(isThemmeyAgyTheme(formatAgyTheme(ef))).toBe(true)
+  expect(isThemmeyAgyTheme(formatLegacyAgyTheme(ef))).toBe(true)
+  expect(isThemmeyAgyTheme('\uFEFF' + formatAgyTheme(ef).replace(/\n/g, '\r\n'))).toBe(true)
+  expect(toLegacyAgyTheme(ef).colors.bg).toBe('#fdf6e3')
+  expect(isThemmeyAgyTheme(formatAgyTheme(ef).replace('#fdf6e3', '#ffffff'))).toBe(false)
+  expect(isThemmeyAgyTheme(formatLegacyAgyTheme(ef).replace('#fdf6e3', '#ffffff'))).toBe(false)
+
+  // Unset or built-in defaults switch to "themmey" (preserving BOM & CRLF); adaptive, accessibility, and custom schemes stay untouched.
+  const fromUnset = JSON.parse(updateAgyColorScheme('{"statusLine":{"type":"command","command":"mine.exe"}}')!)
+  expect(fromUnset).toEqual({ statusLine: { type: 'command', command: 'mine.exe' }, colorScheme: 'themmey' })
+  const bomCrlf = updateAgyColorScheme('\uFEFF{\r\n  "colorScheme": "terminal"\r\n}\r\n')!
+  expect(bomCrlf.startsWith('\uFEFF')).toBe(true)
+  expect(bomCrlf.includes('\r\n')).toBe(true)
+  expect(JSON.parse(bomCrlf.slice(1)).colorScheme).toBe('themmey')
+  const bomStatus = updateAgySettings(bomCrlf, 'node "C:/home/.claude/themmey/agy-statusline.mjs"')!
+  expect(bomStatus.startsWith('\uFEFF')).toBe(true)
+  expect(bomStatus.includes('\r\n')).toBe(true)
+  expect(JSON.parse(bomStatus.slice(1))).toEqual({
+    colorScheme: 'themmey',
+    statusLine: { type: 'command', command: 'node "C:/home/.claude/themmey/agy-statusline.mjs"', enabled: true },
+  })
+  expect(JSON.parse(updateAgyColorScheme('{"colorScheme":"Tokyo Night"}')!).colorScheme).toBe('themmey')
+  expect(updateAgyColorScheme('{"colorScheme":"themmey"}')).toBeUndefined()
+  expect(updateAgyColorScheme('{"colorScheme":"adaptive"}')).toBeUndefined()
+  expect(updateAgyColorScheme('{"colorScheme":"colorblind-friendly dark"}')).toBeUndefined()
+  expect(updateAgyColorScheme('{"colorScheme":"colorblind-friendly light"}')).toBeUndefined()
+  expect(updateAgyColorScheme('{"colorScheme":"my custom theme"}')).toBeUndefined()
+  expect(updateAgyColorScheme('not json')).toBeUndefined()
+
+  // Version & PATH discovery helpers guard agy < 1.6.0, reject unverified 1.6.0 prereleases, and prioritize explicit agy banners.
+  expect(parseAgyVersion('1.6.1\n')).toEqual([1, 6, 1])
+  expect(parseAgyVersion('1.6.1 (build abc123)\n')).toEqual([1, 6, 1])
+  expect(parseAgyVersion('agy 1.5.30-beta')).toEqual([1, 5, 30])
+  expect(parseAgyVersion('agy 1.6.0-rc1')).toBeUndefined()
+  expect(parseAgyVersion('1.6.0-beta.1')).toBeUndefined()
+  expect(parseAgyVersion('22.4.1\nagy 1.5.18\n')).toEqual([1, 5, 18])
+  expect(parseAgyVersion('22.4.1\nAntigravity CLI (Node 22.4.1) 1.5.18\n')).toBeUndefined()
+  expect(parseAgyVersion('WARNING: required agy 1.6.0 for custom palettes\n1.5.18\n')).toBeUndefined()
+  expect(parseAgyVersion('agy version 1.6.1')).toEqual([1, 6, 1])
+  expect(parseAgyVersion('Antigravity CLI 1.6.0')).toEqual([1, 6, 0])
+  expect(parseAgyVersion('Antigravity CLI (Node 22.4.1) 1.5.18')).toBeUndefined()
+  expect(parseAgyVersion('build 2026.12.21')).toBeUndefined()
+  expect(parseAgyVersion('2026.12.21')).toBeUndefined()
+  expect(parseAgyVersion('unknown')).toBeUndefined()
+  expect(agyVersionSupportsCustomThemes([1, 5, 30])).toBe(false)
+  expect(agyVersionSupportsCustomThemes([1, 6, 0])).toBe(true)
+  expect(agyVersionSupportsCustomThemes([1, 6, 1])).toBe(true)
+  expect(agyVersionSupportsCustomThemes([2, 0, 0])).toBe(true)
+  expect(agyCandidates('D:\\Apps\\agy;"C:\\bin"', true)).toEqual([
+    'D:/Apps/agy/agy.exe', 'D:/Apps/agy/agy', 'C:/bin/agy.exe', 'C:/bin/agy',
+  ])
+  expect(agyCandidates('/d/Apps/agy:/c/Windows', true)).toEqual([
+    'D:/Apps/agy/agy.exe', 'D:/Apps/agy/agy', 'C:/Windows/agy.exe', 'C:/Windows/agy',
+  ])
+  expect(agyCandidates('/usr/local/bin:/opt/agy/bin', false)).toEqual([
+    '/usr/local/bin/agy', '/opt/agy/bin/agy',
+  ])
 })
 
 test('Herdr smooths regular palettes with the proxy and keeps each OS font mode', () => {
@@ -3426,6 +3642,11 @@ test('toPiTheme generates WCAG-readable strict Pi themes for all 200 palettes an
     expect(contrast(pi.colors.customMessageBg!, pi.colors.customMessageLabel!), `${theme.slug} customLabel`).toBeGreaterThanOrEqual(4.5)
   }
 
+  // Everforest Light uses its warm cream widget surface instead of mixing olive selection (#8da101).
+  const everforestPi = toPiTheme(findTheme('everforest-light')!)
+  expect(everforestPi.colors.userMessageBg).toBe('#f4f0d9')
+  expect(everforestPi.export.infoBg).toBe('#f4f0d9')
+
   // Unset or built-in theme gets switched to "themmey"; any pinned or custom theme stays untouched.
   const fromUnset = updatePiSettings('{\n  "defaultProvider": "nanogpt"\n}\n')
   expect(fromUnset).toBeDefined()
@@ -3438,6 +3659,29 @@ test('toPiTheme generates WCAG-readable strict Pi themes for all 200 palettes an
   expect(updatePiSettings('{"theme":"themmey-my-custom"}')).toBeUndefined()
   expect(updatePiSettings('{"theme":"my-custom-theme"}')).toBeUndefined()
   expect(updatePiSettings('not json')).toBeUndefined()
+})
+
+test('toDshTheme generates readable custom dsh-tui themes for all 200 palettes and updateDshThemePref respects custom choices', () => {
+  for (const theme of THEMES) {
+    const dsh = toDshTheme(theme)
+    expect(dsh.name, theme.slug).toBe('themmey')
+    expect(dsh.base, theme.slug).toBe(theme.dark ? 'dark' : 'light')
+    expect(contrast(theme.colors.bg, dsh.colors.text!), `${theme.slug} text`).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(theme.colors.bg, dsh.colors.accent!), `${theme.slug} accent`).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(dsh.colors.background!, dsh.colors.inverseText!), `${theme.slug} badge`).toBeGreaterThanOrEqual(4.5)
+    expect(dsh.colors.inputBackground, theme.slug).toBe('')
+  }
+
+  const everforestDsh = toDshTheme(findTheme('everforest-light')!)
+  expect(everforestDsh.colors.toolCardBackground).toBe('#f4f0d9')
+  expect(everforestDsh.colors.toolCardBackground).not.toBe('#FFFFFF')
+
+  expect(JSON.parse(updateDshThemePref(undefined)!)).toEqual({ theme: 'themmey' })
+  expect(updateDshThemePref('{"theme":"auto"}')).toBeDefined()
+  expect(updateDshThemePref('{"theme":"light"}')).toBeDefined()
+  expect(updateDshThemePref('{"theme":"themmey"}')).toBeUndefined()
+  expect(updateDshThemePref('{"theme":"pink-day"}')).toBeUndefined()
+  expect(updateDshThemePref('not json')).toBeUndefined()
 })
 
 test('toCodexTheme covers Markdown/diff/status-line scopes with WCAG AA (4.5:1) across all 200 palettes', () => {

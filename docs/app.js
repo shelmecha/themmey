@@ -397,6 +397,13 @@
   document.getElementById("site-tagline").textContent = DATA.site.tagline;
   document.getElementById("author-name").textContent = `@${DATA.site.author}`;
   document.getElementById("author-link").href = DATA.site.repo;
+  const releaseNote = document.getElementById("release-note");
+  if (releaseNote && DATA.site.release && DATA.site.release.version && DATA.site.release.summary) {
+    document.getElementById("release-version").textContent = DATA.site.release.version;
+    document.getElementById("release-summary").textContent = DATA.site.release.summary;
+    releaseNote.href = DATA.site.release.url || `${DATA.site.repo.replace(/\/+$/, "")}/releases`;
+    releaseNote.hidden = false;
+  }
   document.getElementById("footer-repo").href = DATA.site.repo;
   const footerCredits = document.getElementById("footer-credits");
   if (footerCredits && DATA.site.repo) {

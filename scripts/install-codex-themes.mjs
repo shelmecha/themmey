@@ -14,7 +14,7 @@ const hook = registerHooks({
     return next(context.parentURL === source.href && specifier === './themes' ? './themes.ts' : specifier, context)
   },
 })
-const { THEMES, toCodexTheme, toLegacyCodexTheme } = await import(source.href).finally(() => hook.deregister())
+const { THEMES, isThemmeyCodexTheme, toCodexTheme } = await import(source.href).finally(() => hook.deregister())
 
 export function toTmTheme(theme) {
   return toCodexTheme(theme)
@@ -38,8 +38,7 @@ export function installCodexThemes(home, check = false) {
     else {
       const existing = readFileSync(file, 'utf8')
       if (existing === data) continue
-      const legacy = toLegacyCodexTheme(theme)
-      if (existing === legacy) upgrades.set(file, { data, legacy })
+      if (isThemmeyCodexTheme(existing, theme)) upgrades.set(file, { data, legacy: existing })
       else conflicts.push(file)
     }
   }

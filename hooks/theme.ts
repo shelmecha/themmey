@@ -1293,6 +1293,64 @@ export function orcaCandidates(path: string | undefined, windows = path !== unde
     .map(dir => `${dir.replace(/\/+$/, '')}/${windows ? 'orca.exe' : 'orca'}`)
 }
 
+/** Antigravity CLI (`agy`) executable candidates in PATH order. */
+export function agyCandidates(path: string | undefined, windows = path !== undefined && (path.includes(';') || /^[a-zA-Z]:[\\/]/.test(path))): string[] {
+  const raw = path ?? ''
+  // Respect colon-separated POSIX/MSYS PATH values even when USERPROFILE is present on Windows.
+  const useSemicolon = raw.includes(';') || (windows && !raw.includes(':')) || /^[a-zA-Z]:[\\/]/.test(raw)
+  const dirs = raw
+    .split(useSemicolon ? ';' : ':')
+    .map(dir => dir.trim().replace(/^"|"$/g, '').replace(/\\/g, '/'))
+    .filter(Boolean)
+  const out: string[] = []
+  for (const dir of dirs) {
+    const normalized = windows ? dir.replace(/^\/([a-zA-Z])(?=\/|$)/, (_, d: string) => `${d.toUpperCase()}:`) : dir
+    const clean = normalized.replace(/\/+$/, '')
+    if (windows) {
+      out.push(`${clean}/agy.exe`, `${clean}/agy`)
+    } else {
+      out.push(`${clean}/agy`)
+    }
+  }
+  return out
+}
+
+/**
+ * Parses an Antigravity CLI version banner (such as `1.6.1`, `agy 1.5.30-beta`, `agy version 1.6.1`,
+ * or `1.6.1 (build abc)`) into `[major, minor, patch]`. Explicit line-leading `agy`/`antigravity`
+ * banners take precedence (never matching mid-sentence warning text); unlabelled bare version lines
+ * are accepted only when output is a single non-empty line; prereleases at the `1.6.0` compatibility
+ * floor are rejected as unverified (`undefined`), and runtime versions (`Node 22.4.1`) or dates
+ * (`2026.12.21`) never match.
+ */
+export function parseAgyVersion(raw: string): [number, number, number] | undefined {
+  const lines = raw.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+  const accept = (m: RegExpExecArray): [number, number, number] | undefined => {
+    const maj = Number(m[1])
+    const min = Number(m[2])
+    const pat = Number(m[3] ?? '0')
+    const pre = m[4] ?? ''
+    if (maj >= 1900) return undefined
+    // Do not assume an unverified 1.6.0 prerelease (e.g. 1.6.0-rc1) satisfies the stable 1.6.0 floor.
+    if (maj === 1 && min === 6 && pat === 0 && pre.startsWith('-')) return undefined
+    return [maj, min, pat]
+  }
+  for (const trimmed of lines) {
+    const named = /^(?:agy(?:\.exe)?|antigravity(?:\s+cli)?)(?:\s+version)?\s+v?(\d+)\.(\d+)(?:\.(\d+))?(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?(?:\s+\([^)]*\))?$/i.exec(trimmed)
+    if (named) return accept(named)
+  }
+  if (lines.length === 1) {
+    const bare = /^v?(\d+)\.(\d+)(?:\.(\d+))?(-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?(?:\s+\([^)]*\))?$/.exec(lines[0]!)
+    if (bare) return accept(bare)
+  }
+  return undefined
+}
+
+/** Custom color schemes in `~/.gemini/antigravity-cli/themes/` landed in Antigravity CLI 1.6.0. */
+export function agyVersionSupportsCustomThemes(version: readonly [number, number, number]): boolean {
+  return version[0] > 1 || (version[0] === 1 && version[1] >= 6)
+}
+
 // Warp's custom theme files in %APPDATA%\warp\Warp\data\themes. Warp does not reload a theme file that changes,
 // so each pick writes the other file and points settings.toml at it; Warp reloads settings.toml at once.
 export const WARP_FILES = ['themmey-a.yaml', 'themmey-b.yaml'] as const
@@ -1555,7 +1613,27 @@ export function toHerdrColors(theme: Theme): Record<string, string> {
     return readableOn(worstSurface, base, floorMin, theme.dark)
   }
   const foreground = lc(ink(c.fg, ROLE_CONTRAST))
-  const selected = lc(rowOn(c.selection, [chrome, c.bg], [hover], foreground, theme.dark, ROLE_CONTRAST))
+  const showsRow = (color: string, surfaces: readonly string[], others: readonly string[], text: string, minContrast: number) =>
+    surfaces.every(s => difference(s, color) >= PANEL_MIN_STEP) &&
+    others.every(o => difference(o, color) >= PANEL_MIN_STEP) &&
+    contrast(color, text) >= minContrast
+  const tintSelected = (color: string, surfaces: readonly string[], others: readonly string[], text: string) => {
+    if (showsRow(color, surfaces, [], text, ROLE_CONTRAST)) return color
+    // When a selection color is too bright/dark/saturated for readable UI text, blend it toward the theme background
+    // instead of shifting HSL lightness at full saturation (which turns olive/blue/teal highlights into neon).
+    const lacksStep = surfaces.some(s => difference(s, color) < PANEL_MIN_STEP)
+    if (contrast(color, text) < ROLE_CONTRAST) {
+      const clearSets: readonly (readonly string[])[] = lacksStep ? [others, []] : [[]]
+      for (const othersToClear of clearSets) {
+        for (let i = 85; i >= 8; i -= 1) {
+          const blended = mix(c.bg, color, i / 100)
+          if (showsRow(blended, surfaces, othersToClear, text, ROLE_CONTRAST)) return blended
+        }
+      }
+    }
+    return rowOn(color, surfaces, others, text, theme.dark, ROLE_CONTRAST)
+  }
+  const selected = lc(tintSelected(c.selection, [chrome, c.bg], [hover], foreground))
   const accent = lc(ink(c.accent, TERMINAL_CONTRAST))
   const colors: Record<string, string> = {
     background: lc(c.bg),
@@ -3248,9 +3326,11 @@ const isThemmeyAgyCommand = (command: string): boolean => {
  * JSON, or the file is not an object.
  */
 export function updateAgySettings(text: string, command: string): string | undefined {
+  const bom = text.startsWith('\uFEFF') ? '\uFEFF' : ''
+  const raw = bom ? text.slice(1) : text
   let settings: Record<string, unknown>
   try {
-    const parsed = JSON.parse(text) as unknown
+    const parsed = JSON.parse(raw) as unknown
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
     settings = parsed as Record<string, unknown>
   } catch {
@@ -3262,7 +3342,401 @@ export function updateAgySettings(text: string, command: string): string | undef
     if (line.command === command) return undefined
   }
   settings.statusLine = { type: 'command', command, enabled: line?.enabled !== false }
-  return matchStyle(text, JSON.stringify(settings, null, 2))
+  return bom + matchStyle(raw, JSON.stringify(settings, null, 2))
+}
+
+export const AGY_THEME_NAME = LIVE_SLUG
+
+export type AgyTheme = {
+  name: string
+  base: 'dark' | 'light'
+  light: boolean
+  paintScreen: boolean
+  colors: Record<string, string>
+  code: Record<string, string>
+}
+
+const AGY_MANAGED_SCHEMES = new Set([
+  'terminal',
+  'light',
+  'dark',
+  'solarized light',
+  'solarized dark',
+  'tokyo night',
+  AGY_THEME_NAME,
+])
+
+const AGY_MIN_STEP = 3
+const AGY_SUBTLE_CONTRAST = 3.0
+
+/**
+ * Fits a subtle tinted surface (hover/search/diff) for Antigravity CLI by blending `bg` toward
+ * `tint` inside a bounded luminance contrast band `[min, max]`, keeping chromatic hues intact
+ * when `requireTint` is true and visually clear of `bg` and any `avoid` surfaces.
+ */
+function fitAgySurface(
+  bg: string,
+  tint: string | undefined,
+  dark: boolean,
+  target: number,
+  min: number,
+  max: number,
+  opts: { avoid?: readonly string[]; requireTint?: boolean; minChroma?: number } = {},
+): string {
+  const { avoid = [], requireTint = false, minChroma = 0.04 } = opts
+  const bgLum = luminance(bg)
+  const tintChroma = tint ? chroma(tint) : 0
+  const wantTint = requireTint && tintChroma >= 0.06
+  let best: string | undefined
+  let bestScore = Infinity
+
+  const tryCand = (cand: string, isNeutralFallback = false) => {
+    const lum = luminance(cand)
+    const ratio = (Math.max(bgLum, lum) + 0.05) / (Math.min(bgLum, lum) + 0.05)
+    const step = difference(bg, cand)
+    const avoidOk = avoid.every(a => difference(a, cand) >= AGY_MIN_STEP)
+    const inBand = ratio >= min && ratio <= max && step >= AGY_MIN_STEP
+    const wrongDir = dark ? bgLum < 0.2 && lum <= bgLum : bgLum > 0.5 && lum >= bgLum
+    const lowChroma = wantTint && chroma(cand) < Math.min(minChroma, tintChroma * 0.5)
+    const score =
+      Math.abs(ratio - target) +
+      (inBand
+        ? 0
+        : 10 +
+          Math.max(0, min - ratio) * 25 +
+          Math.max(0, ratio - max) * 25 +
+          (step < AGY_MIN_STEP ? 6 : 0)) +
+      (avoidOk ? 0 : 4) +
+      (wrongDir ? 2 : 0) +
+      (lowChroma ? 8 : 0) +
+      (isNeutralFallback ? 5 : 0)
+    if (score < bestScore) {
+      bestScore = score
+      best = cand
+    }
+  }
+
+  if (tint) {
+    for (let p = 6; p <= 82; p += 2) tryCand(mix(bg, tint, p / 100))
+    for (const lift of [0.05, 0.09, 0.14, 0.20]) {
+      const lifted = lightness(bg, (dark ? 1 : -1) * lift)
+      for (const t of [0.30, 0.45, 0.60, 0.75]) {
+        tryCand(mix(lifted, tint, t))
+      }
+    }
+  }
+  if (!wantTint) {
+    for (let p = 4; p <= 35; p += 2) {
+      tryCand(mix(bg, dark ? '#ffffff' : '#000000', p / 100), true)
+    }
+    for (let d = 3; d <= 20; d += 2) {
+      tryCand(lightness(bg, (dark ? 1 : -1) * (d / 100)), true)
+    }
+  }
+  return best ?? lightness(bg, dark ? 0.08 : -0.08)
+}
+
+function onAgySurfaces(surfaces: readonly string[], color: string, min: number, dark: boolean): string {
+  const lums = surfaces.map(luminance)
+  const lo = Math.min(...lums)
+  const hi = Math.max(...lums)
+  const cr = (a: number, b: number) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+  const worst = (hex: string) => {
+    const l = luminance(hex)
+    return Math.min(cr(l, lo), cr(l, hi))
+  }
+  if (worst(color) >= min) return color
+  const step = dark ? 0.01 : -0.01
+  for (let i = 1; i <= 100; i++) {
+    const cand = lightness(color, step * i)
+    if (worst(cand) >= min) return cand
+  }
+  return Math.min(cr(0, lo), cr(0, hi)) >= Math.min(cr(1, lo), cr(1, hi)) ? '#000000' : '#ffffff'
+}
+
+const agyThemeCache = new WeakMap<Theme, AgyTheme>()
+const agyLegacyThemeCache = new WeakMap<Theme, AgyTheme>()
+
+/**
+ * Antigravity CLI (v1.6.0+) native JSON theme derived from a Themmey palette.
+ * Keeps `paintScreen: false` so Herdr / Windows Terminal own the terminal canvas while agy
+ * live-reloads all 23 UI color roles and 13 syntax tokens from `~/.gemini/antigravity-cli/themes/themmey.json`
+ * with multi-surface WCAG AA contrast across plain, hover, search, and diff backgrounds.
+ */
+export function toAgyTheme(theme: Theme, name = AGY_THEME_NAME): AgyTheme {
+  let built = agyThemeCache.get(theme)
+  if (!built) {
+    const c = theme.colors
+    const bg = c.bg
+    const dark = theme.dark
+    const onBg = (color: string, min = ROLE_CONTRAST) => readableOn(bg, color, min, dark)
+
+    // hoverBg: calm neutral surface (prefer theme hover/widget when subtle, else gentle blend toward fg).
+    const rawHover = c.hover ?? c.widget
+    const hoverRatio = rawHover ? contrast(bg, rawHover) : 0
+    const hoverBg =
+      rawHover && hoverRatio >= 1.04 && hoverRatio <= (dark ? 1.32 : 1.22) && difference(bg, rawHover) >= AGY_MIN_STEP
+        ? rawHover
+        : fitAgySurface(bg, c.fg, dark, dark ? 1.15 : 1.09, 1.06, dark ? 1.28 : 1.18)
+
+    // searchBg: preserve authentic selection hex when inside a calm highlight band and distinct from hoverBg (e.g. everforest-light #eaedc8).
+    const selRatio = contrast(bg, c.selection)
+    const searchBg =
+      selRatio >= 1.06 &&
+      selRatio <= (dark ? 1.48 : 1.30) &&
+      difference(bg, c.selection) >= AGY_MIN_STEP &&
+      difference(hoverBg, c.selection) >= AGY_MIN_STEP
+        ? c.selection
+        : fitAgySurface(bg, c.selection ?? c.accent, dark, dark ? 1.24 : 1.15, 1.08, dark ? 1.40 : 1.26, {
+            avoid: [hoverBg],
+            requireTint: true,
+          })
+
+    // searchActiveBg: warm highlight clearly distinct from searchBg.
+    const searchActiveBg = fitAgySurface(bg, c.yellow, dark, dark ? 1.36 : 1.23, 1.14, dark ? 1.52 : 1.34, {
+      avoid: [searchBg],
+      requireTint: true,
+    })
+
+    // Diff surfaces: green-tinted added and red-tinted removed, word highlight noticeably stronger than line tint.
+    const addBg = fitAgySurface(bg, c.green, dark, dark ? 1.15 : 1.09, 1.06, dark ? 1.26 : 1.18, { requireTint: true })
+    const addWordBg = fitAgySurface(bg, c.green, dark, dark ? 1.33 : 1.21, 1.15, dark ? 1.48 : 1.34, {
+      avoid: [addBg],
+      requireTint: true,
+    })
+    const removeBg = fitAgySurface(bg, c.error, dark, dark ? 1.15 : 1.09, 1.06, dark ? 1.26 : 1.18, { requireTint: true })
+    const removeWordBg = fitAgySurface(bg, c.error, dark, dark ? 1.33 : 1.21, 1.15, dark ? 1.48 : 1.34, {
+      avoid: [removeBg],
+      requireTint: true,
+    })
+
+    const uiSurfaces = [bg, hoverBg, searchBg, searchActiveBg]
+    const codeSurfaces = [bg, addBg, addWordBg, removeBg, removeWordBg, searchBg, searchActiveBg]
+    const allSurfaces = [...uiSurfaces, addBg, addWordBg, removeBg, removeWordBg]
+
+    const fg = onAgySurfaces(allSurfaces, c.fg, ROLE_CONTRAST, dark)
+    const addFg = onAgySurfaces([bg, addBg, addWordBg, hoverBg, searchBg, searchActiveBg], c.green, ROLE_CONTRAST, dark)
+    const removeFg = onAgySurfaces([bg, removeBg, removeWordBg, hoverBg, searchBg, searchActiveBg], c.error, ROLE_CONTRAST, dark)
+    const accent = onAgySurfaces(uiSurfaces, c.accent, ROLE_CONTRAST, dark)
+    const border = onBg(c.border ?? c.subtle, dark ? DARK_BORDER_CONTRAST : 2.5)
+    const mutedFg = onAgySurfaces(uiSurfaces, c.muted, ROLE_CONTRAST, dark)
+    const dimFg = onAgySurfaces([bg, hoverBg, addBg, removeBg], c.subtle, dark ? AGY_SUBTLE_CONTRAST : Math.max(LIGHT_SUBTLE_CONTRAST, AGY_SUBTLE_CONTRAST), dark)
+    const linkFg = onAgySurfaces(uiSurfaces, c.blue, ROLE_CONTRAST, dark)
+    const warningFg = onAgySurfaces(uiSurfaces, c.yellow, ROLE_CONTRAST, dark)
+    const toolFg = onAgySurfaces(uiSurfaces, c.cyan, ROLE_CONTRAST, dark)
+    const taskFg = onAgySurfaces(uiSurfaces, c.purple, ROLE_CONTRAST, dark)
+    const userFg = onAgySurfaces(uiSurfaces, c.interface, ROLE_CONTRAST, dark)
+
+    built = {
+      name: AGY_THEME_NAME,
+      base: dark ? 'dark' : 'light',
+      light: !dark,
+      paintScreen: false,
+      colors: {
+        bg,
+        fg,
+        accent,
+        border,
+        userFg,
+        agentFg: addFg,
+        addFg,
+        addBg,
+        addWordBg,
+        removeFg,
+        removeBg,
+        removeWordBg,
+        lineNumFg: dimFg,
+        toolFg,
+        taskFg,
+        errorFg: removeFg,
+        warningFg,
+        linkFg,
+        mutedFg,
+        dimFg,
+        hoverBg,
+        searchBg,
+        searchActiveBg,
+      },
+      code: {
+        keyword: onAgySurfaces(codeSurfaces, c.accent, ROLE_CONTRAST, dark),
+        string: onAgySurfaces(codeSurfaces, c.green, ROLE_CONTRAST, dark),
+        comment: onAgySurfaces(codeSurfaces, c.muted, ROLE_CONTRAST, dark),
+        number: onAgySurfaces(codeSurfaces, c.constant, ROLE_CONTRAST, dark),
+        type: onAgySurfaces(codeSurfaces, c.cls, ROLE_CONTRAST, dark),
+        func: onAgySurfaces(codeSurfaces, c.blue, ROLE_CONTRAST, dark),
+        atom: onAgySurfaces(codeSurfaces, c.bool, ROLE_CONTRAST, dark),
+        variable: fg,
+        builtin: onAgySurfaces(codeSurfaces, c.cyan, ROLE_CONTRAST, dark),
+        operator: onAgySurfaces(codeSurfaces, c.interface, ROLE_CONTRAST, dark),
+        meta: onAgySurfaces(codeSurfaces, c.purple, ROLE_CONTRAST, dark),
+        property: onAgySurfaces(codeSurfaces, c.interface, ROLE_CONTRAST, dark),
+        tag: onAgySurfaces(codeSurfaces, c.red, ROLE_CONTRAST, dark),
+      },
+    }
+    agyThemeCache.set(theme, built)
+  }
+  return { ...built, name, colors: { ...built.colors }, code: { ...built.code } }
+}
+
+/** Exact v1 `toAgyTheme` output, kept so unmodified v1 `themmey.json` files upgrade safely without false custom skips. */
+export function toLegacyAgyTheme(theme: Theme, name = AGY_THEME_NAME): AgyTheme {
+  let built = agyLegacyThemeCache.get(theme)
+  if (!built) {
+    const c = theme.colors
+    const bg = c.bg
+    const dark = theme.dark
+    const onAll = (surfaces: readonly string[], color: string, min = ROLE_CONTRAST): string => {
+      const step = dark ? 0.01 : -0.01
+      for (let i = 0; i <= 100; i++) {
+        const cand = i === 0 ? color : lightness(color, step * i)
+        if (surfaces.every(s => contrast(s, cand) >= min)) return cand
+      }
+      const blackMin = Math.min(...surfaces.map(s => contrast(s, '#000000')))
+      const whiteMin = Math.min(...surfaces.map(s => contrast(s, '#ffffff')))
+      return blackMin >= whiteMin ? '#000000' : '#ffffff'
+    }
+    const onBg = (color: string, min = ROLE_CONTRAST) => readableOn(bg, color, min, dark)
+    const fitHighlight = (raw: string | undefined, fallback: string, minFg: number, textHex: string): string => {
+      if (raw && contrast(raw, textHex) >= minFg && difference(bg, raw) >= PANEL_MIN_STEP) return raw
+      const base = raw ?? fallback
+      for (const t of [0.35, 0.25, 0.18, 0.12, 0.08]) {
+        const cand = mix(bg, base, t)
+        if (contrast(cand, textHex) >= minFg && difference(bg, cand) >= PANEL_MIN_STEP) return cand
+      }
+      for (const t of [0.22, 0.15, 0.10, 0.06]) {
+        const cand = mix(bg, fallback, t)
+        if (contrast(cand, textHex) >= minFg && difference(bg, cand) >= PANEL_MIN_STEP) return cand
+      }
+      return lightness(bg, dark ? 0.09 : -0.09)
+    }
+
+    let fg = onBg(c.fg, ROLE_CONTRAST)
+    const hoverBg = fitHighlight(c.hover, c.fg, ROLE_CONTRAST, fg)
+    const searchBg = fitHighlight(c.selection, c.accent, ROLE_CONTRAST, fg)
+    const searchActiveBg = fitHighlight(mix(bg, c.yellow, dark ? 0.32 : 0.28), c.yellow, ROLE_CONTRAST, fg)
+    fg = onAll([bg, hoverBg, searchBg, searchActiveBg], fg, ROLE_CONTRAST)
+
+    const fitDiff = (hue: string, baseT: number, wordT: number): { line: string; word: string; ink: string } => {
+      for (const [lt, wt] of [[baseT, wordT], [baseT * 0.75, wordT * 0.65], [baseT * 0.5, wordT * 0.4], [0.06, 0.12]] as const) {
+        const line = mix(bg, hue, lt)
+        const word = mix(bg, hue, wt)
+        const ink = onAll([bg, line, word], hue, ROLE_CONTRAST)
+        if ([bg, line, word].every(s => contrast(s, ink) >= ROLE_CONTRAST)) return { line, word, ink }
+      }
+      return { line: bg, word: bg, ink: onBg(hue, ROLE_CONTRAST) }
+    }
+    const added = fitDiff(c.green, dark ? 0.16 : 0.12, dark ? 0.30 : 0.24)
+    const removed = fitDiff(c.error, dark ? 0.16 : 0.12, dark ? 0.30 : 0.24)
+    const addBg = added.line
+    const addWordBg = added.word
+    const removeBg = removed.line
+    const removeWordBg = removed.word
+
+    const accent = onBg(c.accent, ROLE_CONTRAST)
+    const border = onBg(c.border ?? c.subtle, dark ? DARK_BORDER_CONTRAST : 2.5)
+    const mutedFg = onBg(c.muted, ROLE_CONTRAST)
+    const dimFg = onBg(c.subtle, dark ? DARK_SUBTLE_CONTRAST : LIGHT_SUBTLE_CONTRAST)
+    const addFg = added.ink
+    const removeFg = removed.ink
+    const linkFg = onBg(c.blue, ROLE_CONTRAST)
+    const warningFg = onBg(c.yellow, ROLE_CONTRAST)
+    const toolFg = onBg(c.cyan, ROLE_CONTRAST)
+    const taskFg = onBg(c.purple, ROLE_CONTRAST)
+    const userFg = onBg(c.interface, ROLE_CONTRAST)
+
+    built = {
+      name: AGY_THEME_NAME,
+      base: dark ? 'dark' : 'light',
+      light: !dark,
+      paintScreen: false,
+      colors: {
+        bg,
+        fg,
+        accent,
+        border,
+        userFg,
+        agentFg: addFg,
+        addFg,
+        addBg,
+        addWordBg,
+        removeFg,
+        removeBg,
+        removeWordBg,
+        lineNumFg: dimFg,
+        toolFg,
+        taskFg,
+        errorFg: removeFg,
+        warningFg,
+        linkFg,
+        mutedFg,
+        dimFg,
+        hoverBg,
+        searchBg,
+        searchActiveBg,
+      },
+      code: {
+        keyword: accent,
+        string: onBg(c.green, ROLE_CONTRAST),
+        comment: mutedFg,
+        number: onBg(c.constant, ROLE_CONTRAST),
+        type: onBg(c.cls, ROLE_CONTRAST),
+        func: linkFg,
+        atom: onBg(c.bool, ROLE_CONTRAST),
+        variable: fg,
+        builtin: toolFg,
+        operator: userFg,
+        meta: taskFg,
+        property: userFg,
+        tag: onBg(c.red, ROLE_CONTRAST),
+      },
+    }
+    agyLegacyThemeCache.set(theme, built)
+  }
+  return { ...built, name, colors: { ...built.colors }, code: { ...built.code } }
+}
+
+export function formatAgyTheme(theme: Theme, name = AGY_THEME_NAME): string {
+  return JSON.stringify(toAgyTheme(theme, name), null, 2) + '\n'
+}
+
+export function formatLegacyAgyTheme(theme: Theme, name = AGY_THEME_NAME): string {
+  return JSON.stringify(toLegacyAgyTheme(theme, name), null, 2) + '\n'
+}
+
+export function isThemmeyAgyTheme(text: string): boolean {
+  const normalized = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
+  if (!normalized.includes(`"name": "${AGY_THEME_NAME}"`) || !normalized.includes('"paintScreen": false') || !normalized.includes('"searchActiveBg"')) {
+    return false
+  }
+  return THEMES.some(
+    theme =>
+      normalized.includes(`"bg": ${JSON.stringify(theme.colors.bg)}`) &&
+      priorSelectionVariants(theme).some(variant => formatAgyTheme(variant) === normalized || formatLegacyAgyTheme(variant) === normalized),
+  )
+}
+
+/**
+ * Points agy's `colorScheme` at Themmey's live theme file (`"themmey"`) when unset or set to a
+ * built-in default scheme. Leaves `"adaptive"` and any custom user theme untouched.
+ */
+export function updateAgyColorScheme(text: string, themeName = AGY_THEME_NAME): string | undefined {
+  const bom = text.startsWith('\uFEFF') ? '\uFEFF' : ''
+  const raw = bom ? text.slice(1) : text
+  let settings: Record<string, unknown>
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+    settings = parsed as Record<string, unknown>
+  } catch {
+    return undefined
+  }
+  const current = settings.colorScheme
+  if (current === themeName) return undefined
+  if (current !== undefined && (typeof current !== 'string' || !AGY_MANAGED_SCHEMES.has(current.toLowerCase()))) {
+    return undefined
+  }
+  settings.colorScheme = themeName
+  return bom + matchStyle(raw, JSON.stringify(settings, null, 2))
 }
 
 export const PI_THEME_SCHEMA = 'https://pi.dev/schemas/theme.schema.json'
@@ -3327,7 +3801,12 @@ export function toPiTheme(theme: Theme, name = LIVE_SLUG): PiTheme {
   if (contrast(selectedBg, text) < ROLE_CONTRAST) text = onAllSurfaces([bg, selectedBg], text, ROLE_CONTRAST)
   if (contrast(selectedBg, accent) < ROLE_CONTRAST) accent = onAllSurfaces([bg, selectedBg], accent, ROLE_CONTRAST)
 
-  const userMessageBg = mix(bg, c.selection, dark ? 0.45 : 0.35)
+  // Use the theme's own surface color when visibly distinct from bg; never wash user messages
+  // or prompt panels with a saturated selection hue (e.g. Everforest Light's olive #8da101).
+  const widgetContrast = contrast(bg, c.widget)
+  const userMessageBg = widgetContrast >= 1.06 && widgetContrast <= 1.45
+    ? c.widget
+    : mix(bg, c.fg, dark ? 0.09 : 0.065)
   const customMessageBg = mix(bg, c.purple, dark ? 0.16 : 0.11)
   const toolPendingBg = lift(0.05)
   const toolSuccessBg = mix(bg, c.green, dark ? 0.12 : 0.09)
@@ -3407,6 +3886,163 @@ export function toPiTheme(theme: Theme, name = LIVE_SLUG): PiTheme {
       infoBg: userMessageBg,
     },
   }
+}
+
+export type DshTheme = {
+  name: string
+  displayName: string
+  base: 'dark' | 'light'
+  colors: Record<string, string>
+}
+
+/**
+ * dsh-tui (DeepSeek Harness) custom theme JSON derived from a Themmey palette.
+ * Keeps tool cards and prompt chrome on the theme's own surface instead of dsh-tui's
+ * built-in pure-white (#FFFFFF) / mist-blue light theme defaults.
+ */
+export function toDshTheme(theme: Theme, name = LIVE_SLUG): DshTheme {
+  const c = theme.colors
+  const bg = c.bg
+  const dark = theme.dark
+  const onBg = (hex: string, min = ROLE_CONTRAST) => readableOn(bg, hex, min, dark)
+  const widgetContrast = contrast(bg, c.widget)
+  const cardBg = widgetContrast >= 1.06 && widgetContrast <= 1.45
+    ? c.widget
+    : mix(bg, c.fg, dark ? 0.09 : 0.065)
+  const cardDimBg = mix(bg, cardBg, 0.65)
+  const hoverBg = mix(bg, c.accent, dark ? 0.14 : 0.09)
+  const selBg = mix(bg, c.selection, dark ? 0.25 : 0.18)
+
+  const text = onBg(c.fg, ROLE_CONTRAST)
+  const accent = onBg(c.accent, ROLE_CONTRAST)
+  const muted = onBg(c.muted, ROLE_CONTRAST)
+  const subtle = onBg(c.subtle, dark ? DARK_SUBTLE_CONTRAST : LIGHT_SUBTLE_CONTRAST)
+  const border = onBg(c.border ?? c.subtle, dark ? DARK_BORDER_CONTRAST : 2.5)
+  const success = onBg(c.green, ROLE_CONTRAST)
+  const error = onBg(c.error, ROLE_CONTRAST)
+  const warning = onBg(c.yellow, ROLE_CONTRAST)
+  const blue = onBg(c.blue, ROLE_CONTRAST)
+  const cyan = onBg(c.cyan, ROLE_CONTRAST)
+  const purple = onBg(c.purple, ROLE_CONTRAST)
+  const magenta = onBg(c.magenta, ROLE_CONTRAST)
+  const badgeBg = accent
+  const inverseText = inkOn(badgeBg, bg, ROLE_CONTRAST)
+
+  const diffAdded = mix(bg, c.green, dark ? 0.18 : 0.14)
+  const diffRemoved = mix(bg, c.error, dark ? 0.18 : 0.14)
+  const diffAddedDimmed = mix(bg, c.green, dark ? 0.10 : 0.08)
+  const diffRemovedDimmed = mix(bg, c.error, dark ? 0.10 : 0.08)
+  const diffAddedWord = mix(bg, c.green, dark ? 0.32 : 0.26)
+  const diffRemovedWord = mix(bg, c.error, dark ? 0.32 : 0.26)
+
+  const shimmer = (hex: string) => onBg(lightness(hex, dark ? 0.08 : -0.06), 3)
+
+  return {
+    name,
+    displayName: 'Themmey',
+    base: dark ? 'dark' : 'light',
+    colors: {
+      accent,
+      accentShimmer: shimmer(accent),
+      activity: accent,
+      activityShimmer: shimmer(accent),
+      autoAccept: purple,
+      permission: accent,
+      permissionShimmer: shimmer(accent),
+      planMode: success,
+      ide: blue,
+      bashBorder: warning,
+      promptBorder: border,
+      promptBorderShimmer: accent,
+      text,
+      inverseText,
+      inactive: muted,
+      inactiveShimmer: text,
+      subtle,
+      suggestion: accent,
+      remember: accent,
+      background: badgeBg,
+      success,
+      error,
+      warning,
+      warningShimmer: shimmer(warning),
+      merged: purple,
+      diffAdded,
+      diffRemoved,
+      diffAddedDimmed,
+      diffRemovedDimmed,
+      diffAddedWord,
+      diffRemovedWord,
+      toolCardBackground: cardBg,
+      toolCardBackgroundDim: cardDimBg,
+      presentCardWarm: mix(bg, c.yellow, dark ? 0.12 : 0.10),
+      presentCardTint: purple,
+      toolNameMutate: warning,
+      toolNameExec: cyan,
+      toolDotExec: success,
+      toolDotRead: cyan,
+      toolDotWrite: purple,
+      toolDotWeb: blue,
+      toolDotTask: magenta,
+      syntaxKeyword: blue,
+      syntaxString: success,
+      syntaxComment: muted,
+      syntaxNumber: onBg(c.constant, ROLE_CONTRAST),
+      syntaxFunction: onBg(c.func, ROLE_CONTRAST),
+      syntaxType: onBg(c.cls, ROLE_CONTRAST),
+      syntaxVariable: text,
+      syntaxOperator: onBg(c.interface, ROLE_CONTRAST),
+      syntaxPunctuation: muted,
+      syntaxConstant: magenta,
+      professionalBlue: blue,
+      chromeYellow: warning,
+      inputBackground: '',
+      userMessageBackground: '',
+      userMessageBackgroundHover: hoverBg,
+      messageActionsBackground: cardBg,
+      selectionBg: selBg,
+      bashMessageBackgroundColor: cardBg,
+      memoryBackgroundColor: cardBg,
+      rate_limit_fill: accent,
+      rate_limit_empty: cardDimBg,
+      fastMode: warning,
+      fastModeShimmer: shimmer(warning),
+      userPromptLabel: accent,
+      subagentBullet: accent,
+      subagentDescription: text,
+      subagentModel: muted,
+      subagentElapsed: muted,
+      subagentToolName: cyan,
+      subagentStatusRunning: accent,
+      subagentStatusCompleted: success,
+      subagentStatusFailed: error,
+    },
+  }
+}
+
+const DSH_MANAGED_THEMES = new Set(['auto', 'dark', 'light', LIVE_SLUG])
+
+/**
+ * Points ~/.dsh-tui/theme.json at Themmey's live theme file (`"themmey"`) when unset or on a
+ * built-in default (`auto`, `dark`, `light`). Leaves any explicit user choice untouched.
+ */
+export function updateDshThemePref(text: string | undefined, themeName = LIVE_SLUG): string | undefined {
+  if (text === undefined) return JSON.stringify({ theme: themeName }, null, 2) + '\n'
+  let settings: Record<string, unknown>
+  try {
+    const parsed = JSON.parse(text) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+    settings = parsed as Record<string, unknown>
+  } catch {
+    return undefined
+  }
+  const current = settings.theme
+  if (current === themeName) return undefined
+  if (current !== undefined && (typeof current !== 'string' || !DSH_MANAGED_THEMES.has(current))) {
+    return undefined
+  }
+  settings.theme = themeName
+  return matchStyle(text, JSON.stringify(settings, null, 2))
 }
 
 const PI_MANAGED_THEMES = new Set(['system', 'dark', 'light', 'light/dark', LIVE_SLUG])
@@ -3620,11 +4256,30 @@ export function formatMcodeTheme(theme: Theme, appearance?: 'dark' | 'light', na
   return JSON.stringify(toMcodeTheme(theme, appearance, name), null, 2) + '\n'
 }
 
+/** Exact pre-highlight-fix selection hexes for the 7 light themes so unmodified v0.11/v0.15 installs still upgrade safely. */
+const PRIOR_LIGHT_SELECTIONS: Readonly<Record<string, string>> = {
+  'ayu-light': '#22a4e6',
+  'everforest-light': '#8da101',
+  'flexoki-light': '#bc5215',
+  'github-light': '#0969da',
+  'gruvbox-light': '#076678',
+  'rose-pine-dawn': '#286983',
+  'solarized-light': '#268bd2',
+}
+
+function priorSelectionVariants(theme: Theme): Theme[] {
+  const prior = PRIOR_LIGHT_SELECTIONS[theme.slug]
+  return prior && prior.toLowerCase() !== theme.colors.selection.toLowerCase()
+    ? [theme, { ...theme, colors: { ...theme.colors, selection: prior } }]
+    : [theme]
+}
+
 export function isThemmeyMcodeTheme(text: string): boolean {
   if (!text.includes('"name": "themmey"') || !text.includes(MCODE_DESCRIPTION)) return false
   // The description narrows the search. Ownership still requires byte equality.
   return THEMES.some(theme => text.includes(JSON.stringify(`${MCODE_DESCRIPTION} (${theme.label})`.slice(0, 120))) &&
-    (text === formatMcodeTheme(theme, 'dark') || text === formatMcodeTheme(theme, 'light')))
+    priorSelectionVariants(theme).some(variant =>
+      text === formatMcodeTheme(variant, 'dark') || text === formatMcodeTheme(variant, 'light')))
 }
 
 export function updateMcodeSettings(text: string, themeName = LIVE_SLUG): string | undefined {
@@ -3644,17 +4299,18 @@ export function updateMcodeSettings(text: string, themeName = LIVE_SLUG): string
   return bom + (JSON.stringify({ ...fields, theme: themeName }, null, 2) + '\n').replace(/\n/g, eol)
 }
 
-/** True only when a `.tmTheme` file matches exact unmodified Themmey output (current or v0.11.0 legacy) for a catalog palette. */
-export function isThemmeyCodexTheme(text: string): boolean {
+/** True only when a `.tmTheme` file matches exact unmodified Themmey output (current or v0.11.0 legacy) for a catalog palette (or the specified `expectedTheme`). */
+export function isThemmeyCodexTheme(text: string, expectedTheme?: Theme): boolean {
+  const candidates = expectedTheme ? [expectedTheme] : THEMES
   if (text.includes(CODEX_THEMMEY_MARKER)) {
-    return THEMES.some(theme => toCodexTheme(theme) === text)
+    return candidates.some(theme => priorSelectionVariants(theme).some(variant => toCodexTheme(variant) === text))
   }
   if (
     !text.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>\n<key>name</key><string>Themmey ')
   ) {
     return false
   }
-  return THEMES.some(theme => toLegacyCodexTheme(theme) === text)
+  return candidates.some(theme => priorSelectionVariants(theme).some(variant => toLegacyCodexTheme(variant) === text))
 }
 
 /** Exact v0.11.0 `.tmTheme` output, used to recognize and safely upgrade unmodified legacy static installs. */

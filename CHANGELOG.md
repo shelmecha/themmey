@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.16.0
+
+- Native Antigravity CLI (`v1.6.0+`) theme sync & Windows prompt-bar filter (`hooks/theme.ts`, `hooks/register.tsx`, `agy-plugin/themmey-cli.mjs`, `agy-vt/`):
+  - **Native `agy` CLI themes:** Every committed `/themmey` pick (and Claude Code `/theme` follow) now writes `~/.gemini/antigravity-cli/themes/themmey.json` with all 23 UI color roles and 13 syntax tokens meeting multi-surface WCAG AA (≥ 4.5:1) across plain, hover, search, and diff surfaces for all 200 palettes (`paintScreen: false` so your terminal canvas stays intact), and sets `"colorScheme": "themmey"` when `agy` is verified at `v1.6.0+` and on an unset or built-in default (preserving `"adaptive"`, colorblind presets, custom themes, custom status lines, and BOM/CRLF formatting with atomic CAS writes and seamless v1 upgrades).
+  - **Antigravity CLI VT filter (`agy-vt/`, Windows):** Added a zero-dependency Rust ConPTY filter (`node agy-vt/install.mjs` -> `~/.local/bin/agy-vt.exe`, auto-loading Herdr's bundled OpenConsole `conpty.dll` for lossless VT/mouse/OSC 7577/UTF-8 passthrough) that paints a full-width prompt bar matching Claude Code's exact `userMessageBackground` across all 200 Themmey themes, removes the thin `border`-colored horizontal line above sent prompts, strips Glamour's hardcoded gray pill behind inline code while keeping syntax colors, and hot-reloads active theme changes without file locks (`AGY_NO_VT=1` disables wrapping; `AGY_VT_KEEP_LINE=1` keeps the divider line; `AGY_VT_PROMPT_BG=#rrggbb` overrides the bar tint).
+- DeepSeek Harness (`dsh-tui`) live theme sync & interactive Pi `/themmey` picker (`hooks/theme.ts`, `hooks/register.tsx`, `pi-extension/themmey.ts`):
+  - Every `/themmey` pick now writes `~/.dsh-tui/themes/themmey.json` and updates `~/.dsh-tui/theme.json` when `dsh-tui` is installed (preserving explicit custom selections), keeping tool cards and prompt chrome on the theme's own surface across all 200 palettes.
+  - Updated Pi's `userMessageBg` to use the theme's calm widget/canvas surface instead of washing panels with saturated selection hues, and upgraded `pi-extension/themmey.ts` to an interactive tabbed `/themmey` TUI picker with live swatches and instant try-on.
+- Light-mode selection highlights (`hooks/themes.ts`, `hooks/theme.ts`, `scripts/install-codex-themes.mjs`, `docs/data.js`):
+  - Replaced syntax-colored `selection` values on 7 light palettes (`Ayu Light`, `Everforest Light`, `Flexoki Light`, `GitHub Light`, `Gruvbox Light`, `Rosé Pine Dawn`, `Solarized Light`) with authentic calm selection surfaces, updated Herdr `selected` row tinting to blend toward the background instead of neon HSL shifts, and preserved clean upgrades for existing Codex and MCode installs.
+- Themmey showcase app (`docs/`, `scripts/build-site-data.mjs`):
+  - Added a live version announcement pill linked to the latest GitHub Release and refreshed the supported-app tagline.
+
 ## 0.15.0
 
 - Live Codex CLI & MCode CLI theme sync & light-mode readability (`hooks/theme.ts`, `hooks/register.tsx`, `agy-plugin/themmey-cli.mjs`, `herdr-mod/main.js`, `scripts/install-codex-themes.mjs`):

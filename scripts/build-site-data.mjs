@@ -28,9 +28,14 @@ export function buildSiteData() {
   const data = {
     site: {
       title: plugin.name,
-      tagline: `${themes.length} color themes (dark, light, and vintage OS) for Claude Code, VS Code-family IDEs, and terminals on Windows, Mac and Linux.`,
+      tagline: `${themes.length} dark, light, and vintage OS themes for Claude Code, Antigravity CLI, Pi, Codex, MCode, DeepSeek, IDEs, and terminals.`,
       author: plugin.author.name,
       repo: plugin.repository,
+      release: {
+        version: `v${plugin.version}`,
+        summary: 'Native Antigravity CLI themes, prompt bar & DeepSeek sync',
+        url: `${plugin.repository.replace(/\/+$/, '')}/releases/tag/v${plugin.version}`,
+      },
       install: [`/plugin marketplace add ${plugin.author.name}/${plugin.name}`, `/plugin install ${plugin.name}@${plugin.name}`],
       defaultDark: 'sakura-fog',
       defaultLight: 'dragonfruit-light',

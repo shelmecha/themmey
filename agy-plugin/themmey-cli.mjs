@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -158,8 +158,11 @@ function readJsonObj(filePath) {
 }
 
 // Windows briefly refuses renames onto a file that antivirus, the indexer or a reader holds open.
-function renameWithRetry(from, to) {
+function renameWithRetry(from, to, beforeAttempt) {
   for (let attempt = 0; ; attempt++) {
+    if (typeof beforeAttempt === 'function' && beforeAttempt() === false) {
+      throw Object.assign(new Error('CAS conflict before atomic replace'), { code: 'THEMMEY_CAS_CONFLICT' });
+    }
     try {
       renameSync(from, to);
       return;
@@ -179,6 +182,48 @@ function writeAtomic(filePath, text) {
   } catch {
     try { unlinkSync(tmp); } catch {}
     writeFileSync(filePath, text, 'utf8');
+  }
+}
+
+// Strict atomic publisher for files watched live by agy (`themes/*.json`, `settings.json`).
+// Always stages full bytes to a non-.json sibling temp file first, re-checks `beforeReplace`
+// immediately before every publish attempt (shrinking both staging-window and retry-window CAS
+// races), uses no-clobber linkSync on creation (`createOnly`), and fails safely without fallback.
+export function writeWatchedAtomic(filePath, text, opts = {}) {
+  const createOnly = Boolean(opts.createOnly);
+  const beforeReplace = typeof opts.beforeReplace === 'function' ? opts.beforeReplace : null;
+  const fsOps = opts.fsOps || { mkdirSync, writeFileSync, linkSync, renameSync: renameWithRetry, unlinkSync };
+  const useCustomRename = Boolean(opts.fsOps && opts.fsOps.renameSync);
+  fsOps.mkdirSync(dirname(filePath), { recursive: true });
+  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    fsOps.writeFileSync(tmp, text, 'utf8');
+    if (createOnly) {
+      if (beforeReplace && beforeReplace() === false) {
+        throw Object.assign(new Error('CAS conflict before atomic create'), { code: 'THEMMEY_CAS_CONFLICT' });
+      }
+      fsOps.linkSync(tmp, filePath);
+    } else if (useCustomRename) {
+      for (let attempt = 0; ; attempt++) {
+        if (beforeReplace && beforeReplace() === false) {
+          throw Object.assign(new Error('CAS conflict before atomic replace'), { code: 'THEMMEY_CAS_CONFLICT' });
+        }
+        try {
+          fsOps.renameSync(tmp, filePath);
+          break;
+        } catch (err) {
+          if (attempt >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(err?.code)) throw err;
+        }
+      }
+    } else {
+      fsOps.renameSync(tmp, filePath, beforeReplace);
+    }
+  } catch (err) {
+    try { fsOps.unlinkSync(tmp); } catch {}
+    throw err;
+  }
+  if (createOnly) {
+    try { fsOps.unlinkSync(tmp); } catch {}
   }
 }
 
@@ -623,7 +668,7 @@ export function removePendingFontPrompt(home, id, now = Date.now()) {
   });
 }
 
-function createHost({ root, env, store, pickerSessionId, tryOn, skipFontPrompt, herdrPreview }) {
+function createHost({ root, env, store, pickerSessionId, tryOn, skipFontPrompt, herdrPreview, processRun }) {
   const home = (env.USERPROFILE || env.HOME || homedir()).replace(/\\/g, '/').replace(/\/+$/, '');
   const states = new Map();
   const handlers = new Map();
@@ -801,10 +846,16 @@ function createHost({ root, env, store, pickerSessionId, tryOn, skipFontPrompt, 
         const targetVer = hasIfVersion ? options.ifVersion : undefined;
         const performWrite = () => {
           mkdirSync(dirname(path), { recursive: true });
+          const normWrite = String(path).replace(/\\/g, '/');
+          const isAgyWatched = !isBytes && /\/\.gemini\/antigravity-cli\/(?:themes\/[^/]+\.json|settings\.json)$/i.test(normWrite);
           if (hasIfVersion) {
             if (targetVer === 0) {
               try {
-                writeFileSync(path, payload, isBytes ? { flag: 'wx' } : { flag: 'wx', encoding: 'utf8' });
+                if (isAgyWatched) {
+                  writeWatchedAtomic(path, payload, { createOnly: true });
+                } else {
+                  writeFileSync(path, payload, isBytes ? { flag: 'wx' } : { flag: 'wx', encoding: 'utf8' });
+                }
                 const version = bumpFileVersion(path);
                 return { isSet: true, version };
               } catch (err) {
@@ -817,7 +868,19 @@ function createHost({ root, env, store, pickerSessionId, tryOn, skipFontPrompt, 
               return { isSet: false, version: curVer };
             }
           }
-          if (!isBytes && (herdrPreview || path === `${home}/.claude/themmey/retro-state.json`)) {
+          if (isAgyWatched) {
+            try {
+              writeWatchedAtomic(path, payload, {
+                createOnly: false,
+                beforeReplace: hasIfVersion ? () => getFileVersion(path) === targetVer : undefined,
+              });
+            } catch (err) {
+              if (err?.code === 'THEMMEY_CAS_CONFLICT') {
+                return { isSet: false, version: getFileVersion(path) };
+              }
+              throw err;
+            }
+          } else if (!isBytes && (herdrPreview || path === `${home}/.claude/themmey/retro-state.json`)) {
             writeAtomic(path, payload);
           } else {
             writeFileSync(path, payload, isBytes ? undefined : 'utf8');
@@ -844,6 +907,10 @@ function createHost({ root, env, store, pickerSessionId, tryOn, skipFontPrompt, 
     },
     process: {
       async run(argv, opts) {
+        if (typeof processRun === 'function') {
+          const override = await processRun(argv, opts);
+          if (override !== undefined) return override;
+        }
         const cmd = argv?.[0];
         if (!cmd) return { exitCode: 1, stdout: '', stderr: 'Missing command', isStdoutTruncated: false, isStderrTruncated: false };
         if (
@@ -1034,8 +1101,8 @@ export async function resolveThemeMatch(query, opts = {}) {
   };
 }
 
-async function runCommandViaHost({ root, env, store, regMod, home, commandArgs, pickerSession, tryOn, skipFontPrompt }) {
-  const host = createHost({ root, env, store, pickerSessionId: pickerSession, tryOn, skipFontPrompt });
+async function runCommandViaHost({ root, env, store, regMod, home, commandArgs, pickerSession, tryOn, skipFontPrompt, processRun }) {
+  const host = createHost({ root, env, store, pickerSessionId: pickerSession, tryOn, skipFontPrompt, processRun });
   regMod.register(host.on);
 
   for (const h of host.handlers.get('session.start') || []) {
@@ -1783,6 +1850,7 @@ export async function runThemmeyCli(argv, opts = {}) {
     pickerSession,
     tryOn,
     skipFontPrompt: effectiveSkipFontPrompt,
+    processRun: opts.processRun,
   });
 
   const finalSlug = await detectActiveSlug(home, themeMod);

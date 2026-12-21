@@ -33,6 +33,10 @@ test('the site data holds each theme one time and a dark and a light default tha
   assert.ok(themes.some((theme) => theme.slug === data.site.defaultDark && theme.dark))
   assert.ok(themes.some((theme) => theme.slug === data.site.defaultLight && !theme.dark))
   assert.match(data.site.tagline, new RegExp(`^${themes.length} `))
+  const plugin = JSON.parse(readFileSync(new URL('../.claude-plugin/plugin.json', import.meta.url), 'utf8'))
+  assert.equal(data.site.release.version, `v${plugin.version}`)
+  assert.ok(data.site.release.summary.length > 0)
+  assert.equal(data.site.release.url, `${plugin.repository.replace(/\/+$/, '')}/releases/tag/v${plugin.version}`)
 })
 
 test('docs/styles.css lets retro-font era line-height apply to .term-line children', () => {
