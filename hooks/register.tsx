@@ -186,8 +186,13 @@ async function matches($: EngineInterface, section: Tab, text: string) {
 // Live try-on: every app follows the highlight once it rests, Enter keeps it and Esc puts back the theme
 // the picker opened on. Module values: a reload mid-pick only forgets the undo, the files stay consistent.
 // The rest is long enough to pass over a held arrow key or a turning wheel, and short enough to feel at once.
-export const TRY_ON_MS = 150
+export const TRY_ON_MS = 80
 let tryOn = 0 // bumped by each highlight change; a waiting try-on runs only while it is still the latest
+/**
+ * A try-on writes Herdr first and gives up its other color writes once the highlight moves on: the next try-on makes
+ * them. True until an apply reaches every app again: the next try-on and Esc then write, even for the theme in use.
+ */
+let cutShort = false
 let applying: Promise<unknown> = Promise.resolve() // applies run one at a time
 type PendingCursorRestore = {
   retroPath: string
@@ -232,9 +237,10 @@ function queueApply(
   made?: Set<string>,
   stillWanted: () => boolean | Promise<boolean> = () => true,
   codexMode?: CodexSyncMode,
+  moved?: () => boolean,
 ) {
   return queue(async () => {
-    if (await stillWanted()) await apply($, theme, quiet, made, !quiet, theme, quiet, codexMode)
+    if (await stillWanted()) await apply($, theme, quiet, made, !quiet, theme, quiet, codexMode, moved)
   }).catch(error => $.ui.toast(`Could not apply ${theme.name}: ${String(error)}`))
 }
 
@@ -244,6 +250,17 @@ function queueApply(
  */
 const paneOnly = () => !!pick && !findTheme(pick.opened)
 
+/** Writes the apps that a cut-short try-on left, when no other theme comes to write them. Runs in the queue. */
+async function finishCut($: EngineInterface, made?: Set<string>) {
+  if (!cutShort) return
+  const root = await home($)
+  const theme = findTheme(await read($, outside))
+  if (!root || !theme) return
+  const winFont = (await $.store.get('windowsFont')) !== false
+  const res = await applyOutside($, root, theme, made, false, winFont, undefined, undefined, 'theme-only')
+  if (theme.slug === (await read($, current))) await update($, appliedFont, () => res.appliedFont)
+}
+
 function scheduleTryOn($: EngineInterface, force = false, codexMode?: CodexSyncMode) {
   const mine = ++tryOn
   if (paneOnly()) return
@@ -252,7 +269,15 @@ function scheduleTryOn($: EngineInterface, force = false, codexMode?: CodexSyncM
     if (mine !== tryOn) return
     const theme = findTheme(await read($, highlight))
     // The theme in use is read when this try-on's turn comes: a try-on that still writes has not changed it yet.
-    if (theme) void queueApply($, theme, true, set, async () => mine === tryOn && (force || theme.slug !== (await read($, current))), codexMode)
+    if (!theme) {
+      // A search with no match: no try-on follows the one the highlight left, so its other apps are written now.
+      void queue(async () => {
+        if (mine === tryOn) await finishCut($, set)
+      }).catch(() => {})
+      return
+    }
+    const wanted = async () => mine === tryOn && (force || cutShort || theme.slug !== (await read($, current)))
+    void queueApply($, theme, true, set, wanted, codexMode, () => mine !== tryOn)
   })
 }
 
@@ -333,7 +358,7 @@ async function undo($: EngineInterface) {
     const expectedFont = Boolean(expectedTarget && isOsTheme(expectedTarget) && (toggledFont ? openedFont : storeFont))
     const fontDrifted = toggledFont && openedFont !== undefined && fontApplied !== expectedFont
     const curOutside = await read($, outside)
-    const outsideDrifted = Boolean(backOutside && curOutside && backOutside.slug !== curOutside)
+    const outsideDrifted = cutShort || Boolean(backOutside && curOutside && backOutside.slug !== curOutside)
     const curSlug = await read($, current)
     let cursorNeedsRestore = false
     if (pendingCursorRestore) {
@@ -721,6 +746,7 @@ async function apply(
   outsideTheme: Theme = theme,
   skipFontPrompt = quiet,
   codexMode: CodexSyncMode = quiet ? 'theme-only' : 'full',
+  moved?: () => boolean,
 ): Promise<string[]> {
   const root = await home($)
   // With no home folder every path would start at the drive root: nothing is written there.
@@ -801,7 +827,7 @@ async function apply(
     }
   } else {
     await update($, pending, () => '')
-    const outsideRes = await applyOutsideAsked($, root, outsideTheme, quiet, made, winFontAtApply, askFlip, skipFontPrompt, codexMode)
+    const outsideRes = await applyOutsideAsked($, root, outsideTheme, quiet, made, winFontAtApply, askFlip, skipFontPrompt, codexMode, moved)
     notes.push(...outsideRes.notes)
     if (outsideRes.didRun) appliedFontResult = outsideRes.appliedFont
   }
@@ -1948,9 +1974,11 @@ async function applyOutsideAsked(
   askFlip = !quiet,
   skipFontPrompt = quiet,
   codexMode: CodexSyncMode = quiet ? 'theme-only' : 'full',
+  moved?: () => boolean,
 ): Promise<{ notes: string[]; didRun: boolean; appliedFont: boolean }> {
   if (askFlip && !quiet && (await willFlipBrightness($, theme))) {
     if (!(await askBrightnessFlip($))) {
+      await finishCut($, made)
       return { notes: ['terminals kept their colors'], didRun: false, appliedFont: false }
     }
   }
@@ -2013,7 +2041,7 @@ async function applyOutsideAsked(
     }
   }
   await update($, outside, () => theme.slug)
-  const res = await applyOutside($, root, theme, made, !quiet, effectiveWinFont, undefined, prefetchedInv, codexMode)
+  const res = await applyOutside($, root, theme, made, !quiet, effectiveWinFont, undefined, prefetchedInv, codexMode, moved)
   return { ...res, didRun: true }
 }
 
@@ -2033,6 +2061,8 @@ async function detectRetroFont(
  * What Claude Code's own theme setting does not reach: every terminal and editor, the accent file and the status
  * lines. No two apps share a file, so the apps are written together: a pick costs the time of the slowest one, not
  * the sum. The notes keep the order of the list. wait: false is a try-on, which does not wait for Orca's CLI.
+ * moved: a try-on whose highlight may move on. Its other apps start after Herdr shows the theme, and only if it is
+ * still wanted.
  */
 async function applyOutside(
   $: EngineInterface,
@@ -2044,6 +2074,7 @@ async function applyOutside(
   recoveryFence?: { pending?: PendingCursorRestore },
   prefetchedInv?: FontInventory,
   codexMode: CodexSyncMode = wait ? 'full' : 'theme-only',
+  moved?: () => boolean,
 ): Promise<{ notes: string[]; appliedFont: boolean; superseded?: boolean }> {
   const local = fsPath((await $.env.get('LOCALAPPDATA')) || '')
   const appData = fsPath((await $.env.get('APPDATA')) || '')
@@ -2155,6 +2186,19 @@ async function applyOutside(
     }
     return true
   }
+
+  // The apps a try-on left are written now, also by an apply that would skip the unchanged ones.
+  if (cutShort && codexMode === 'skip' && !recoveryFence) codexMode = 'theme-only'
+  let cut = false
+  const givesUp = () => {
+    if (!moved?.()) return false
+    cut = cutShort = true
+    return true
+  }
+  let herdrShown!: () => void
+  const herdrGate = new Promise<void>(resolve => {
+    herdrShown = resolve
+  })
 
   let resolveOrcaGate!: (offlineSynced: boolean) => void
   const orcaGate = new Promise<boolean>(resolve => {
@@ -2840,6 +2884,9 @@ async function applyOutside(
       await planWt()
       await allDone([planIdes(), planWarp(), planHerdr(), planGhostty(), planOrca()])
 
+      // A try-on shows in Herdr first. The sort is stable: the other apps keep their order.
+      if (moved) plans.sort((a, b) => Number(b.group === 'herdr') - Number(a.group === 'herdr'))
+
       let preState: RetroState = state
       let anyPreChanged = false
       const stagedByPlan = plans.map(plan => mergeRestoring(plan.prev, plan.nextSlot))
@@ -2866,6 +2913,11 @@ async function applyOutside(
       for (let i = 0; i < plans.length; i++) {
         const plan = plans[i]!
         const staged = stagedByPlan[i]
+        if (plan.group !== 'herdr') {
+          herdrShown()
+          // Only a plain color write can be left to the next try-on: a tracked font or cursor change is finished here.
+          if (!plan.slotChanged && JSON.stringify(staged) === JSON.stringify(plan.nextSlot) && givesUp()) continue
+        }
         const degraded = saveDegraded && plan.slotChanged
         if (degraded) {
           if (wantRetroFont && !plan.hadFont) fontDegraded = true
@@ -3027,6 +3079,7 @@ async function applyOutside(
       }
       notes.push(`retro settings skipped (${String(error).slice(0, 80)})`)
     } finally {
+      herdrShown()
       resolveOrcaGate(orcaOfflineDone)
     }
   }
@@ -3146,9 +3199,14 @@ async function applyOutside(
   const apps = recoveryFence ? [retroApps] : [retroApps, kitty, iterm, alacritty, herdrTerminal, orca, accent, statusLine, agy, pi, dsh, codex, mcode]
   const written = await allDone(apps.map(async app => {
     const notes: Notes = []
+    if (moved && app !== retroApps && app !== herdrTerminal) {
+      await herdrGate
+      if (givesUp()) return notes
+    }
     await app(notes)
     return notes
   }))
+  if (!recoveryFence && !cut && codexMode !== 'skip') cutShort = false
   if (superseded) {
     pendingCursorRestore = undefined
     return { notes: [], appliedFont: false, superseded: true }
@@ -4124,7 +4182,11 @@ export const openPicker = async ($: EngineInterface) => {
   // A keep or an undo that still writes: its theme is the one this picker opens on.
   const now = pendingSettle?.slug ?? shown
   const start = findTheme(now) ?? DEFAULT_THEME
-  tryOn++
+  const mine = ++tryOn
+  // A picker opened again while a try-on writes cuts it short, and no try-on follows it.
+  void queue(async () => {
+    if (mine === tryOn) await finishCut($)
+  }).catch(() => {})
   clearPickerInv()
   const root = await home($)
   const [openedFont, openedOutside, openedLock, openedRetroRaw, openedLiveRaw] = await Promise.all([

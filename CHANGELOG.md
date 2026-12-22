@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.16.1
+
+- Terminal colors (`hooks/themes.ts`, `hooks/theme.ts`):
+  - Every theme now has its own 16 terminal colors instead of colors filled in from its syntax roles, which could show blue as orange. Theme files written by earlier versions are still recognized and updated.
+  - Everforest Light and Everforest Dark use Everforest's green as their accent instead of pink.
+- Faster theme try-on (`hooks/register.tsx`, `hooks/theme.ts`):
+  - The picker waits less before a try-on and updates Herdr first. When the highlight moves on, the other apps wait for the theme it rests on.
+  - The check for Themmey's own Codex theme files no longer slows down each switch.
+
 ## 0.16.0
 
 - Native Antigravity CLI (`v1.6.0+`) theme sync & Windows prompt-bar filter (`hooks/theme.ts`, `hooks/register.tsx`, `agy-plugin/themmey-cli.mjs`, `agy-vt/`):

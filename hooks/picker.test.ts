@@ -3,7 +3,7 @@ import type { Engine } from 'claude-code/testing'
 import type { EngineInterface, On, UiKeyInput } from 'claude-code'
 import { FLIP_NO, FLIP_QUESTION, FLIP_YES, idle, NO_HOME, openPicker, pickerKey, TRY_ON_MS } from './register'
 import { BUNDLED_FONTS, FONT_PROMPT_OPTIONS, fontManifestPath, invalidateFontInventoryCache } from './fonts'
-import { DEFAULT_THEME, formatAgyTheme, formatLegacyAgyTheme, isOsTheme, ordered, parseJsonc, preferenceOf, slugOfLiveTheme, toAgyColors, toCodexTheme, toLiveTheme, toOrcaRequest, VSCODE_DARK_SCOPE } from './theme'
+import { DEFAULT_THEME, formatAgyTheme, formatLegacyAgyTheme, isOsTheme, ordered, parseJsonc, preferenceOf, slugOfLiveTheme, toAgyColors, toCodexTheme, toHerdrColors, toLiveTheme, toOrcaRequest, VSCODE_DARK_SCOPE } from './theme'
 import { formatMcodeTheme } from './theme'
 
 const list = ordered()
@@ -376,7 +376,7 @@ test('moving tries each theme on in every app once it rests; Esc puts back the t
   const wheel = () => $.ui.scroll({ ...pane, offset: 1, by: 1, bodyRows: 30, contentRows: 40, pointer: { column: 4, row: 8 }, origin: person })
   const before = files.get(LIVE_FILE)
   await wheel()
-  await clock.advance(100)
+  await clock.advance(TRY_ON_MS - 20)
   await wheel()
   // Only the theme the highlight rests on is tried on, quietly, in every app: nothing changes while it moves.
   await clock.advance(TRY_ON_MS - 1)
@@ -1430,6 +1430,147 @@ test('previewing a light theme from a dark picker auto-switches live file and te
   expect(JSON.parse(keys.written.get(LIVE_FILE)!).base).toBe('dark-daltonized')
   expect(JSON.parse(keys.written.get(WT)!).profiles.list[0].colorScheme).toBe(scheme(fallback))
   expect(JSON.parse(keys.written.get(herdrSettings)!).appearance).toBe('dark')
+})
+
+/** A picker open on the fallback theme, with Herdr and Windows Terminal installed, and the order of their writes. */
+async function tryOnWorld() {
+  const order: string[] = []
+  const herdrSettings = `${HOME}/.config/herdr-app/settings.json`
+  const keys = keyWorld(undefined, {
+    onWrite: path => {
+      if (norm(path) === norm(herdrSettings)) order.push('herdr')
+      if (norm(path) === norm(WT)) order.push('wt')
+    },
+  })
+  keys.state.set('current', fallback.slug)
+  keys.state.set('outside', fallback.slug)
+  keys.written.set(`${HOME}/.config/herdr-app`, '')
+  keys.written.set(herdrSettings, JSON.stringify({ appearance: 'dark' }, null, 2))
+  keys.written.set(
+    WT,
+    JSON.stringify({
+      schemes: [{ name: scheme(fallback) }],
+      profiles: { list: [{ guid: '{61c54bbd-c2c6-5271-96e7-009a87ff44bf}', colorScheme: scheme(fallback) }] },
+    }),
+  )
+  await keys.open()
+  const rest = () => keys.timers[keys.timers.length - 1]!()
+  return {
+    keys,
+    order,
+    rest,
+    herdr: () => JSON.parse(keys.written.get(herdrSettings)!).colors?.background,
+    wt: () => JSON.parse(keys.written.get(WT)!).profiles.list[0].colorScheme,
+    /** The highlight rests, and moves on by `next` (or the picker opens again) while Herdr's file is written. */
+    cutBy: async (next: string | undefined) => {
+      let finish = () => {}
+      keys.setPause(herdrSettings, new Promise<void>(resolve => { finish = resolve }))
+      const running = rest()
+      await drained()
+      if (next) await keys.key(next)
+      else await keys.open()
+      keys.setPause()
+      finish()
+      await running
+      await idle()
+    },
+  }
+}
+
+test('a try-on writes Herdr first; when the highlight moves on, the other apps wait for the next try-on', async () => {
+  const w = await tryOnWorld()
+  const [first, second] = [list[list.indexOf(fallback) + 1]!, list[list.indexOf(fallback) + 2]!]
+  await w.keys.key('down')
+  await w.cutBy('down')
+  expect(w.herdr()).toBe(toHerdrColors(first).background)
+  expect(w.wt()).toBe(scheme(fallback))
+  await w.rest()
+  await idle()
+  expect(w.herdr()).toBe(toHerdrColors(second).background)
+  expect(w.wt()).toBe(scheme(second))
+  expect(w.order).toEqual(['herdr', 'herdr', 'wt'])
+})
+
+test('after a try-on that was cut short, going back to its theme still writes every app', async () => {
+  const w = await tryOnWorld()
+  const first = list[list.indexOf(fallback) + 1]!
+  await w.keys.key('down')
+  await w.cutBy('down')
+  expect(w.keys.state.get('current')).toBe(first.slug)
+  expect(w.wt()).toBe(scheme(fallback))
+  await w.keys.key('up')
+  await w.rest()
+  await idle()
+  expect(w.wt()).toBe(scheme(first))
+})
+
+test('Esc after a try-on back to the opening theme was cut short still writes every app', async () => {
+  const w = await tryOnWorld()
+  const first = list[list.indexOf(fallback) + 1]!
+  await w.keys.key('down')
+  await w.rest()
+  await idle()
+  expect(w.wt()).toBe(scheme(first))
+  await w.keys.key('up')
+  await w.cutBy('down')
+  expect(w.keys.state.get('current')).toBe(fallback.slug)
+  expect(w.wt()).toBe(scheme(first))
+  await w.keys.key('escape')
+  await w.rest()
+  await idle()
+  expect(w.herdr()).toBe(toHerdrColors(fallback).background)
+  expect(w.wt()).toBe(scheme(fallback))
+})
+
+test('a picker opened again while a try-on writes lets every app get its theme', async () => {
+  const w = await tryOnWorld()
+  const first = list[list.indexOf(fallback) + 1]!
+  await w.keys.key('down')
+  await w.cutBy(undefined)
+  await idle()
+  expect(w.herdr()).toBe(toHerdrColors(first).background)
+  expect(w.wt()).toBe(scheme(first))
+})
+
+test('a search with no match after a cut-short try-on still writes every app with the theme Herdr shows', async () => {
+  const w = await tryOnWorld()
+  const first = list[list.indexOf(fallback) + 1]!
+  await w.keys.key('down')
+  await w.cutBy('down')
+  expect(w.wt()).toBe(scheme(fallback))
+  await w.keys.key('/')
+  for (const letter of 'zqxzqx') await w.keys.key(letter)
+  expect(w.keys.state.get('highlight')).toBe('')
+  // A highlight change with no theme starts no timer of its own: the last one still waits.
+  await w.rest()
+  await idle()
+  expect(w.herdr()).toBe(toHerdrColors(first).background)
+  expect(w.wt()).toBe(scheme(first))
+})
+
+test('/themmey <light> whose brightness change is declined still finishes the try-on it cut short', async ($, on) => {
+  const { files, log } = world(on)
+  const clock = mock.clock(on)
+  const herdrSettings = `${HOME}/.config/herdr-app/settings.json`
+  files.set(herdrSettings, JSON.stringify({ appearance: 'dark' }, null, 2))
+  await open($)
+  const ui = await mount($)
+  let finish = () => {}
+  log.slow = { path: herdrSettings, done: new Promise<void>(resolve => { finish = resolve }) }
+  await $.ui.scroll({ ...pane, offset: 1, by: 1, bodyRows: 30, contentRows: 40, pointer: { column: 4, row: 8 }, origin: person })
+  await clock.advance(TRY_ON_MS)
+  await drained()
+  log.answer = FLIP_NO
+  const run = $.command.run({ ...RUN, args: light.slug })
+  await drained()
+  log.slow = undefined
+  finish()
+  expect((await run).text).toContain('terminals kept their colors')
+  expect(log.asked).toEqual([FLIP_QUESTION])
+  const herdrBg = JSON.parse(files.get(herdrSettings)!).colors.background
+  expect(herdrBg).toBe(toHerdrColors(nearby).background)
+  expect(JSON.parse(files.get(WT)!).profiles.list[0].colorScheme).toBe(scheme(nearby))
+  await ui.unmount()
 })
 
 test('Esc restores the terminals opening theme when it differed from Claude Code', async () => {

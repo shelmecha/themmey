@@ -3711,7 +3711,7 @@ export function isThemmeyAgyTheme(text: string): boolean {
   return THEMES.some(
     theme =>
       normalized.includes(`"bg": ${JSON.stringify(theme.colors.bg)}`) &&
-      priorSelectionVariants(theme).some(variant => formatAgyTheme(variant) === normalized || formatLegacyAgyTheme(variant) === normalized),
+      priorPaletteVariants(theme).some(variant => formatAgyTheme(variant) === normalized || formatLegacyAgyTheme(variant) === normalized),
   )
 }
 
@@ -4267,18 +4267,110 @@ const PRIOR_LIGHT_SELECTIONS: Readonly<Record<string, string>> = {
   'solarized-light': '#268bd2',
 }
 
-function priorSelectionVariants(theme: Theme): Theme[] {
-  const prior = PRIOR_LIGHT_SELECTIONS[theme.slug]
-  return prior && prior.toLowerCase() !== theme.colors.selection.toLowerCase()
-    ? [theme, { ...theme, colors: { ...theme.colors, selection: prior } }]
-    : [theme]
+/** What the palettes that gained their upstream terminal colors held before, so files generated from them still upgrade. */
+const PRIOR_COLORS: Readonly<Record<string, Partial<Theme['colors']>>> = {
+  ayu: { yellow: '#e4a75c', blue: '#66c6f1', magenta: '#242a33', cyan: '#66c6f1' },
+  catppuccin: { yellow: '#F9E2AF', blue: '#89B4FA', magenta: '#89B4FA', cyan: '#89B4FA' },
+  'catppuccin-frappe': { blue: '#81c8be', magenta: '#414559' },
+  'catppuccin-macchiato': { blue: '#8bd5ca', magenta: '#363a4f' },
+  'cobalt2': { blue: '#ff9d00', magenta: '#284156', cyan: '#ff9d00' },
+  cursor: { yellow: '#f1b467', magenta: '#242424', cyan: '#81a1c1' },
+  dracula: { yellow: '#F1FA8C', blue: '#8BE9FD', magenta: '#6272A4', cyan: '#8BE9FD' },
+  everforest: { accent: '#d699b6', cursor: '#d699b6', yellow: '#e69875', blue: '#83c092', magenta: '#373e44' },
+  flexoki: { yellow: '#da702c', blue: '#3aa99f', magenta: '#1a1916' },
+  github: { yellow: '#e3b341', blue: '#d29922', magenta: '#21262d', cyan: '#d29922' },
+  gruvbox: { yellow: '#fabd2f', blue: '#d3869b', magenta: '#32302f', cyan: '#d3869b' },
+  kanagawa: { yellow: '#d7a657', blue: '#76946a', magenta: '#292a3f', cyan: '#76946a' },
+  material: { blue: '#ffcb6b', magenta: '#37474f', cyan: '#ffcb6b' },
+  monokai: { yellow: '#E6DB74', blue: '#66D9E8', magenta: '#66D9E8', cyan: '#66D9E8' },
+  'night-owl': { yellow: '#ecc48d', magenta: '#021a2b', cyan: '#82aaff' },
+  nord: { yellow: '#EBCB8B', blue: '#5E81AC', magenta: '#4C566A', cyan: '#5E81AC' },
+  'one-dark': { yellow: '#E5C07B', blue: '#56B6C2', magenta: '#C678DD', cyan: '#56B6C2' },
+  'one-dark-pro': { blue: '#56b6c2', magenta: '#2c313a' },
+  opencode: { blue: '#56b6c2', magenta: '#151515' },
+  'osaka-jade': {},
+  palenight: { blue: '#f78c6c', magenta: '#383d4f', cyan: '#f78c6c' },
+  'rose-pine': { magenta: '#262330', cyan: '#9ccfd8' },
+  'shades-of-purple': { yellow: '#FF9D00', blue: '#9EFFFF', magenta: '#1E1E3F', cyan: '#9EFFFF' },
+  solarized: { yellow: '#B58900', blue: '#2AA198', magenta: '#2AA198', cyan: '#2AA198' },
+  'synthwave-84': { yellow: '#fede5d', blue: '#ff8b39', magenta: '#35334a', cyan: '#ff8b39' },
+  'tokyo-night': { yellow: '#E0AF68', blue: '#7DCFFF', magenta: '#BB9AF7', cyan: '#7DCFFF' },
+  vercel: { yellow: '#ffb224', blue: '#52a8ff', magenta: '#1a1a1a', cyan: '#52a8ff' },
+  vesper: { yellow: '#ffc799', blue: '#ffc799', magenta: '#181818', cyan: '#ffc799' },
+  zenburn: { blue: '#dfaf8f', magenta: '#4f4f4f', cyan: '#dfaf8f' },
+  'everforest-light': { accent: '#df69ba', cursor: '#df69ba' },
+  'github-light': {},
+  'solarized-light': {},
+  amoled: { blue: '#18ffff', magenta: '#333333', cyan: '#18ffff' },
+  aura: { blue: '#82e2ff', magenta: '#2a2834', cyan: '#82e2ff' },
+  carbonfox: { blue: '#78a9ff', magenta: '#454545', cyan: '#78a9ff' },
+  default: { blue: '#3B82F6', magenta: '#6B7280', cyan: '#3B82F6' },
+  'high-contrast': { blue: '#00CCFF', magenta: '#FFFF00', cyan: '#00CCFF' },
+  'lucent-orng': { blue: '#56b6c2', magenta: '#3d2521', cyan: '#56b6c2' },
+  matrix: { blue: '#30b3ff', magenta: '#0f140f', cyan: '#30b3ff' },
+  mercury: { blue: '#77becf', magenta: '#1e1e28', cyan: '#77becf' },
+  'mint-fizz': { red: '#00dfdb', green: '#00b4ff', yellow: '#ff4297', blue: '#00c15a', cyan: '#ff74b8', error: '#00dfdb' },
+  'oc-2': { blue: '#edb2f1', magenta: '#262626', cyan: '#edb2f1' },
+  orng: { blue: '#56b6c2', magenta: '#151515', cyan: '#56b6c2' },
+  'high-contrast-light': { blue: '#004499', magenta: '#6600CC', cyan: '#004499' },
+}
+
+/** Terminal colors a palette already had before they were corrected (every other changed palette had none). */
+const PRIOR_ANSI: Readonly<Record<string, Theme['ansi']>> = {
+  'mint-fizz': {
+    black: '#161616',
+    red: '#00dfdb',
+    green: '#00b4ff',
+    yellow: '#ff4297',
+    blue: '#00c15a',
+    purple: '#c693ff',
+    cyan: '#ff74b8',
+    white: '#f2f4f8',
+    brightBlack: '#585858',
+    brightRed: '#00dfdb',
+    brightGreen: '#00b4ff',
+    brightYellow: '#ff4297',
+    brightBlue: '#00c15a',
+    brightPurple: '#c693ff',
+    brightCyan: '#ff74b8',
+    brightWhite: '#f2f4f8',
+  },
+}
+
+/** Doki palettes, which all held one shared set of six terminal colors (with red and magenta swapped) before. */
+const DOKI_SLUGS = new Set(`
+  almond-fog apricot-jam berry-fudge berry-slate black-cherry bluebell cherry-cocoa cherry-jam citrus-pop
+  clover-tea coral-reef cotton-candy deep-lagoon denim-dusk dragonfruit dusk-blue dusty-petal frost-wave
+  grape-soda guava-fizz hibiscus-tea honey-butter honey-cocoa honeybee kiwi-grape kiwi-sky lagoon-fog
+  lavender-ink lemon-plum lychee-plum maple-mocha mint-mocha mint-pebble mint-truffle misty-harbor mocha-foam
+  navy-berry ocean-fizz ocean-ink orchid-jam peach-indigo peony-dusk persimmon plum-cherry pomegranate
+  rainy-sky raspberry red-velvet ruby-wine saffron-fig sakura-fog sea-breeze sea-glass silver-mist sky-frost
+  soda-pop spiced-berry starry-honey sunset-plum taro-boba taro-cocoa tide-pool toasted-chai vanilla-dusk
+  apple-milk apricot-jam-light cherry-jam-light citrus-pop-light clover-tea-light coral-mist
+  cotton-candy-light cream-soda dragonfruit-light grape-milk honey-butter-light honeybee-light lilac-cream
+  lychee-milk mango-tart orange-jam orchid-jam-light peach-cream peach-indigo-light pistachio sakura-sky
+  sea-breeze-light soda-pop-light taro-boba-light
+`.trim().split(/\s+/))
+
+function priorColorsOf(theme: Theme): Partial<Theme['colors']> | undefined {
+  if (!DOKI_SLUGS.has(theme.slug)) return PRIOR_COLORS[theme.slug]
+  return { red: '#E356A7', green: theme.dark ? '#42E66C' : '#38B85C', yellow: '#EFA554', blue: '#9B6BDF', magenta: '#E64747', cyan: '#75D7EC' }
+}
+
+function priorPaletteVariants(theme: Theme): Theme[] {
+  const colors = priorColorsOf(theme)
+  const palettes = colors ? [theme, { ...theme, ansi: PRIOR_ANSI[theme.slug], colors: { ...theme.colors, ...colors } }] : [theme]
+  const selection = PRIOR_LIGHT_SELECTIONS[theme.slug]
+  return selection && selection.toLowerCase() !== theme.colors.selection.toLowerCase()
+    ? palettes.flatMap(p => [p, { ...p, colors: { ...p.colors, selection } }])
+    : palettes
 }
 
 export function isThemmeyMcodeTheme(text: string): boolean {
   if (!text.includes('"name": "themmey"') || !text.includes(MCODE_DESCRIPTION)) return false
   // The description narrows the search. Ownership still requires byte equality.
   return THEMES.some(theme => text.includes(JSON.stringify(`${MCODE_DESCRIPTION} (${theme.label})`.slice(0, 120))) &&
-    priorSelectionVariants(theme).some(variant =>
+    priorPaletteVariants(theme).some(variant =>
       text === formatMcodeTheme(variant, 'dark') || text === formatMcodeTheme(variant, 'light')))
 }
 
@@ -4301,16 +4393,17 @@ export function updateMcodeSettings(text: string, themeName = LIVE_SLUG): string
 
 /** True only when a `.tmTheme` file matches exact unmodified Themmey output (current or v0.11.0 legacy) for a catalog palette (or the specified `expectedTheme`). */
 export function isThemmeyCodexTheme(text: string, expectedTheme?: Theme): boolean {
-  const candidates = expectedTheme ? [expectedTheme] : THEMES
+  // The name narrows the search, as building every palette's file takes hundreds of milliseconds. Ownership still requires byte equality.
+  const candidates = (expectedTheme ? [expectedTheme] : THEMES).filter(theme => text.includes(`<string>${xmlEscape(`Themmey ${theme.label}`)}</string>`))
   if (text.includes(CODEX_THEMMEY_MARKER)) {
-    return candidates.some(theme => priorSelectionVariants(theme).some(variant => toCodexTheme(variant) === text))
+    return candidates.some(theme => priorPaletteVariants(theme).some(variant => toCodexTheme(variant) === text))
   }
   if (
     !text.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>\n<key>name</key><string>Themmey ')
   ) {
     return false
   }
-  return candidates.some(theme => priorSelectionVariants(theme).some(variant => toLegacyCodexTheme(variant) === text))
+  return candidates.some(theme => priorPaletteVariants(theme).some(variant => toLegacyCodexTheme(variant) === text))
 }
 
 /** Exact v0.11.0 `.tmTheme` output, used to recognize and safely upgrade unmodified legacy static installs. */

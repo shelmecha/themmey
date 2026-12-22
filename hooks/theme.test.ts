@@ -176,19 +176,19 @@ const DEFAULT_WT = {
   black: '#2B252B',
   blue: '#9B6BDF',
   brightBlack: '#666879',
-  brightBlue: '#9D8DF6',
-  brightCyan: '#A1E9FF',
-  brightGreen: '#85FFEF',
-  brightPurple: '#EF57BF',
-  brightRed: '#FF5555',
+  brightBlue: '#B490E7',
+  brightCyan: '#98E1F1',
+  brightGreen: '#71EC91',
+  brightPurple: '#EA80BD',
+  brightRed: '#EC7575',
   brightWhite: '#FFFFFF',
-  brightYellow: '#FBFF90',
+  brightYellow: '#F3BC7F',
   cursorColor: '#E594BF',
   cyan: '#75D7EC',
   foreground: '#F8F8F2',
   green: '#42E66C',
-  purple: '#E88DEF',
-  red: '#E356A7',
+  purple: '#E356A7',
+  red: '#E74B4B',
   selectionBackground: '#7A546F',
   white: '#F8F8F2',
   yellow: '#EFA554',
@@ -415,6 +415,99 @@ test('the credited light palettes carry their own colors', () => {
   for (const slug of ['catppuccin-latte', 'gruvbox-light', 'ayu-light', 'flexoki-light', 'rose-pine-dawn', 'cute-pink-light']) {
     expect(Object.keys(own(slug).ansi ?? {}).sort(), slug).toEqual(names)
   }
+})
+
+/** The palettes taken from Doki Theme, whose upstream stores a pink as red and a red as magenta. */
+const DOKI = `
+  almond-fog apricot-jam berry-fudge berry-slate black-cherry bluebell cherry-cocoa cherry-jam citrus-pop
+  clover-tea coral-reef cotton-candy deep-lagoon denim-dusk dragonfruit dusk-blue dusty-petal frost-wave
+  grape-soda guava-fizz hibiscus-tea honey-butter honey-cocoa honeybee kiwi-grape kiwi-sky lagoon-fog
+  lavender-ink lemon-plum lychee-plum maple-mocha mint-mocha mint-pebble mint-truffle misty-harbor mocha-foam
+  navy-berry ocean-fizz ocean-ink orchid-jam peach-indigo peony-dusk persimmon plum-cherry pomegranate
+  rainy-sky raspberry red-velvet ruby-wine saffron-fig sakura-fog sea-breeze sea-glass silver-mist sky-frost
+  soda-pop spiced-berry starry-honey sunset-plum taro-boba taro-cocoa tide-pool toasted-chai vanilla-dusk
+  apple-milk apricot-jam-light cherry-jam-light citrus-pop-light clover-tea-light coral-mist
+  cotton-candy-light cream-soda dragonfruit-light grape-milk honey-butter-light honeybee-light lilac-cream
+  lychee-milk mango-tart orange-jam orchid-jam-light peach-cream peach-indigo-light pistachio sakura-sky
+  sea-breeze-light soda-pop-light taro-boba-light
+`.trim().split(/\s+/)
+
+test('every theme names its own terminal colors, and each slot in the corrected palettes has the hue of its name', () => {
+  const hue = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number]
+    const max = Math.max(r, g, b)
+    const d = max - Math.min(r, g, b)
+    return ((max === r ? (g - b) / d : max === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60 + 360) % 360
+  }
+  // No theme may fall back to syntax colors, where a "blue" can be orange.
+  expect(THEMES.filter(t => !t.ansi).map(t => t.slug)).toEqual([])
+  expect(DOKI.length).toBe(88)
+  // Doki's own blue is a violet-blue (#9b6bdf, light #5c358d), so blue reaches 275.
+  const ranges = { red: [340, 20], green: [85, 170], yellow: [20, 75], blue: [185, 275], purple: [255, 340], cyan: [160, 210] } as const
+  const others = ['amoled', 'aura', 'carbonfox', 'default', 'high-contrast', 'high-contrast-light', 'lucent-orng', 'matrix', 'mercury', 'mint-fizz', 'oc-2', 'orng']
+  // These palettes have pinker reds, or an orange as yellow, upstream.
+  const own: Record<string, Partial<Record<keyof typeof ranges, readonly [number, number]>>> = {
+    mercury: { yellow: [15, 75] },
+    'mint-fizz': { red: [330, 20] },
+  }
+  for (const slug of [...DOKI, ...others]) {
+    const w = toWtScheme(THEMES.find(t => t.slug === slug)!) as unknown as Record<string, string>
+    for (const [name, range] of Object.entries(ranges) as [keyof typeof ranges, readonly [number, number]][]) {
+      const [from, to] = own[slug]?.[name] ?? range
+      for (const key of [name, `bright${name[0]!.toUpperCase()}${name.slice(1)}`]) {
+        const h = hue(w[key]!)
+        expect(from > to ? h >= from || h <= to : h >= from && h <= to, `${slug}: ${key} ${w[key]} hue ${Math.round(h)}`).toBe(true)
+      }
+    }
+  }
+})
+
+test('theme files made before the terminal colors were corrected are still recognized, and edited ones are not', () => {
+  const before = (slug: string, colors: Partial<(typeof THEMES)[number]['colors']>): (typeof THEMES)[number] => {
+    const t = THEMES.find(x => x.slug === slug)!
+    return { ...t, ansi: undefined, colors: { ...t.colors, ...colors } }
+  }
+  const old = [
+    before('almond-fog', { red: '#E356A7', green: '#42E66C', yellow: '#EFA554', blue: '#9B6BDF', magenta: '#E64747', cyan: '#75D7EC' }),
+    before('coral-mist', { red: '#E356A7', green: '#38B85C', yellow: '#EFA554', blue: '#9B6BDF', magenta: '#E64747', cyan: '#75D7EC' }),
+    before('lucent-orng', { blue: '#56b6c2', magenta: '#3d2521', cyan: '#56b6c2' }),
+  ]
+  for (const t of old) {
+    for (const [text, owned] of [[formatAgyTheme(t), isThemmeyAgyTheme], [formatMcodeTheme(t), isThemmeyMcodeTheme], [toCodexTheme(t), isThemmeyCodexTheme]] as [string, (text: string) => boolean][]) {
+      expect(owned(text), t.slug).toBe(true)
+      const at = text.lastIndexOf('#')
+      expect(owned(text.slice(0, at) + '#123456' + text.slice(at + 7)), `${t.slug} edited`).toBe(false)
+    }
+  }
+})
+
+test('well-known palettes show their own blue, magenta and yellow in the terminal, not a syntax color', () => {
+  const hue = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number]
+    const max = Math.max(r, g, b)
+    const d = max - Math.min(r, g, b)
+    return ((max === r ? (g - b) / d : max === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60 + 360) % 360
+  }
+  const within = (hex: string, from: number, to: number, what: string) => {
+    expect(hue(hex), `${what} ${hex}`).toBeGreaterThanOrEqual(from)
+    expect(hue(hex), `${what} ${hex}`).toBeLessThanOrEqual(to)
+  }
+  for (const slug of [
+    'everforest', 'everforest-light', 'catppuccin', 'catppuccin-frappe', 'catppuccin-macchiato', 'dracula', 'flexoki',
+    'github', 'github-light', 'kanagawa', 'night-owl', 'nord', 'one-dark', 'one-dark-pro', 'opencode', 'solarized',
+    'solarized-light', 'tokyo-night', 'vercel', 'ayu', 'cobalt2', 'material', 'palenight', 'synthwave-84',
+  ]) {
+    const s = toWtScheme(THEMES.find(t => t.slug === slug)!)
+    within(s.blue!, 170, 275, `${slug} blue`)
+    within(s.brightBlue!, 170, 275, `${slug} brightBlue`)
+    within(s.purple!, 250, 345, `${slug} purple`)
+    // Night Owl's own yellow is a yellow-green (#addb67).
+    within(s.yellow!, 25, slug === 'night-owl' ? 85 : 70, `${slug} yellow`)
+    within(s.brightYellow!, 20, 70, `${slug} brightYellow`)
+  }
+  // Upstream Osaka Jade prints yellow as a second green; warnings must not look like success.
+  within(toWtScheme(THEMES.find(t => t.slug === 'osaka-jade')!).yellow!, 25, 70, 'osaka-jade yellow')
+  expect(toHerdrColors(THEMES.find(t => t.slug === 'everforest-light')!).accent).toBe('#738301')
 })
 
 test('every Windows Terminal scheme has the 16 ansi colors', async () => {
