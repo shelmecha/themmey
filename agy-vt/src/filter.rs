@@ -1,4 +1,7 @@
+use crate::repair::{plan_rows, repair, RowLook};
+use crate::screen::{Color, Screen};
 use crate::theme::{Rgb, ThemeSpec};
+use crate::width::char_width;
 
 #[derive(Clone, Debug)]
 struct ScreenState {
@@ -9,9 +12,6 @@ struct ScreenState {
     scroll_bottom: usize,
     saved_cursor: (usize, usize),
     row_is_prompt: Vec<bool>,
-    /// Exclusive end column of the last painted prompt text on each row (used to preserve
-    /// mid-line partial ECH edits while still upgrading tail-covering ECH to EL 0).
-    row_prompt_end_col: Vec<usize>,
     /// True if a `colors.border` pure `─` prompt separator on this row was hidden.
     row_is_hidden_sep: Vec<bool>,
 }
@@ -27,7 +27,6 @@ impl ScreenState {
             scroll_bottom: rows - 1,
             saved_cursor: (0, 0),
             row_is_prompt: vec![false; rows],
-            row_prompt_end_col: vec![0; rows],
             row_is_hidden_sep: vec![false; rows],
         }
     }
@@ -42,8 +41,6 @@ impl ScreenState {
         self.saved_cursor = (0, 0);
         self.row_is_prompt.clear();
         self.row_is_prompt.resize(rows, false);
-        self.row_prompt_end_col.clear();
-        self.row_prompt_end_col.resize(rows, 0);
         self.row_is_hidden_sep.clear();
         self.row_is_hidden_sep.resize(rows, false);
     }
@@ -59,21 +56,18 @@ impl ScreenState {
         self.saved_cursor.0 = self.saved_cursor.0.min(rows - 1);
         self.saved_cursor.1 = self.saved_cursor.1.min(cols - 1);
         self.row_is_prompt.resize(rows, false);
-        self.row_prompt_end_col.resize(rows, 0);
         self.row_is_hidden_sep.resize(rows, false);
     }
 
     fn clear_row(&mut self, row: usize) {
         if row < self.row_is_prompt.len() {
             self.row_is_prompt[row] = false;
-            self.row_prompt_end_col[row] = 0;
             self.row_is_hidden_sep[row] = false;
         }
     }
 
     fn clear_all_rows(&mut self) {
         self.row_is_prompt.fill(false);
-        self.row_prompt_end_col.fill(0);
         self.row_is_hidden_sep.fill(false);
     }
 }
@@ -86,11 +80,27 @@ impl ScreenState {
 ///    token usage lines `824 in | 43 out`), with zero ghost stripes on scroll/redraw/alt-screen.
 /// 3. Hides pure `border`-colored horizontal separator rows (`─×N`) above sent prompts and below
 ///    sticky prompt headers while preserving exact row/column coordinates.
+///
+/// The bytes are changed as they pass, which covers rows that agy draws whole. At the end of each
+/// frame `repair` compares two screen models and rewrites any row that still looks wrong.
 pub struct VtFilter {
     cols: usize,
     rows: usize,
     screen: ScreenState,
     saved_primary_screen: Option<ScreenState>,
+
+    /// What agy believes is on screen.
+    raw: Screen,
+    /// What the terminal shows after filtering.
+    display: Screen,
+    /// Where the bytes start that `display` has not seen yet.
+    out_mark: usize,
+    /// False until agy places the cursor itself, at the start and after a resize.
+    cursor_known: bool,
+    /// The same for the main screen, while the alternate screen is showing.
+    main_cursor_known: bool,
+    /// Between `CSI ?2026h` and `CSI ?2026l`.
+    in_sync_frame: bool,
 
     cur_fg_rgb: Option<Rgb>,
     cur_bold: bool,
@@ -160,6 +170,12 @@ impl VtFilter {
             rows,
             screen: ScreenState::new(rows),
             saved_primary_screen: None,
+            raw: Screen::new(cols, rows),
+            display: Screen::new(cols, rows),
+            out_mark: 0,
+            cursor_known: false,
+            main_cursor_known: false,
+            in_sync_frame: false,
             cur_fg_rgb: None,
             cur_bold: false,
             cur_reverse: false,
@@ -186,13 +202,85 @@ impl VtFilter {
         if let Some(primary) = self.saved_primary_screen.as_mut() {
             primary.resize(self.cols, self.rows);
         }
+        self.raw.resize(self.cols, self.rows);
+        self.display.resize(self.cols, self.rows);
+        self.cursor_known = false;
+        self.main_cursor_known = false;
         self.just_filled_eol = None;
     }
 
     pub fn process(&mut self, input: &[u8], theme: Option<&ThemeSpec>, out: &mut Vec<u8>) {
+        self.out_mark = out.len();
+        self.raw.strip_inline_code_bg = self.strip_inline_code_bg;
+        self.raw.set_theme(theme);
         for &b in input {
+            // `raw` goes second: while a byte is handled it still shows the row as it was.
             self.feed_byte(b, theme, out);
+            self.raw.feed_byte(b);
         }
+        self.catch_up_display(out);
+    }
+
+    /// Repairs the screen when agy stops sending and does not mark its frames. Call it when
+    /// there is no more output waiting.
+    pub fn settle(&mut self, theme: Option<&ThemeSpec>, out: &mut Vec<u8>) {
+        let busy = self.in_sync_frame
+            || self.parse_state != ParseState::Ground
+            || !self.utf8_buf.is_empty()
+            || matches!(
+                self.prompt_state,
+                PromptState::Candidate { .. } | PromptState::SeparatorCandidate { .. }
+            );
+        if busy {
+            return;
+        }
+        let start = out.len();
+        self.out_mark = start;
+        out.extend_from_slice(b"\x1b[?2026h");
+        if self.repair_rows(theme, out) {
+            out.extend_from_slice(b"\x1b[?2026l");
+            self.catch_up_display(out);
+        } else {
+            out.truncate(start);
+        }
+    }
+
+    fn catch_up_display(&mut self, out: &[u8]) {
+        self.display.feed(&out[self.out_mark..]);
+        self.out_mark = out.len();
+    }
+
+    /// Rewrites the rows that do not look right. Returns false when all of them did.
+    fn repair_rows(&mut self, theme: Option<&ThemeSpec>, out: &mut Vec<u8>) -> bool {
+        let Some(th) = theme.filter(|_| self.paint_prompt_bar && self.cursor_known) else {
+            return false;
+        };
+        self.catch_up_display(out);
+        let looks = plan_rows(&self.raw, th, self.hide_prompt_separator);
+        // Text drawn on these rows later gets the bar at once, so they need no second repair.
+        for (r, look) in looks.iter().enumerate() {
+            self.screen.row_is_prompt[r] = matches!(look, RowLook::Bar(_));
+            self.screen.row_is_hidden_sep[r] = *look == RowLook::HiddenLine;
+        }
+        // While a message row is being drawn, the bar color is meant to stay active.
+        let mut pen = self.raw.pen;
+        if let PromptState::Active { prompt_bg } = self.prompt_state {
+            pen.bg = Color::Rgb(prompt_bg);
+        }
+        let changed = repair(&self.raw, &self.display, &looks, &pen, out);
+        if changed {
+            self.just_filled_eol = None;
+        }
+        changed
+    }
+
+    /// True when agy has nothing but plain blanks from `col` to the right edge.
+    fn tail_is_blank(&self, col: usize) -> bool {
+        self.raw
+            .row(self.screen.cur_row)
+            .iter()
+            .skip(col)
+            .all(|c| c.is_blank() && !c.pen.highlighted())
     }
 
     pub fn finish(&mut self, out: &mut Vec<u8>) {
@@ -481,7 +569,7 @@ impl VtFilter {
                 self.just_filled_eol = None;
                 if let Ok(s) = std::str::from_utf8(&bytes) {
                     if let Some(ch) = s.chars().next() {
-                        let w = char_display_width(ch);
+                        let w = char_width(ch);
                         self.handle_printable_char(ch, &bytes, w, theme, out);
                         return;
                     }
@@ -495,20 +583,6 @@ impl VtFilter {
         let r = self.screen.cur_row;
         if r < self.screen.row_is_prompt.len() {
             self.screen.row_is_prompt[r] = true;
-        }
-    }
-
-    fn record_prompt_col_extent(&mut self) {
-        let r = self.screen.cur_row;
-        if r < self.screen.row_prompt_end_col.len() {
-            let end = if self.screen.pending_wrap {
-                self.cols
-            } else {
-                self.screen.cur_col
-            };
-            if end > self.screen.row_prompt_end_col[r] {
-                self.screen.row_prompt_end_col[r] = end;
-            }
         }
     }
 
@@ -618,9 +692,8 @@ impl VtFilter {
                         self.prompt_state = PromptState::Active { prompt_bg };
                         self.mark_current_row_prompt();
                         for c in lead_chars {
-                            self.advance_col(char_display_width(c));
+                            self.advance_col(char_width(c));
                         }
-                        self.record_prompt_col_extent();
                     }
                     return;
                 }
@@ -645,7 +718,6 @@ impl VtFilter {
         self.advance_col(width);
         if matches!(self.prompt_state, PromptState::Active { .. }) {
             self.mark_current_row_prompt();
-            self.record_prompt_col_extent();
         }
     }
 
@@ -662,7 +734,6 @@ impl VtFilter {
         self.advance_col(width);
         if matches!(self.prompt_state, PromptState::Active { .. }) {
             self.mark_current_row_prompt();
-            self.record_prompt_col_extent();
         }
     }
 
@@ -730,7 +801,7 @@ impl VtFilter {
                 out.extend_from_slice(&raw_sgr);
                 out.extend_from_slice(&lead_bytes);
                 for c in lead_chars {
-                    self.advance_col(char_display_width(c));
+                    self.advance_col(char_width(c));
                 }
             }
             PromptState::SeparatorCandidate {
@@ -758,7 +829,7 @@ impl VtFilter {
     }
 
     fn fill_prompt_eol_if_needed(&mut self, out: &mut Vec<u8>) {
-        if !self.screen.pending_wrap && self.screen.cur_col < self.cols {
+        if !self.screen.pending_wrap && self.tail_is_blank(self.screen.cur_col) {
             out.extend_from_slice(b"\x1b[K");
             self.just_filled_eol = Some((self.screen.cur_row, self.screen.cur_col));
         }
@@ -818,7 +889,6 @@ impl VtFilter {
         let last_keep = bot - n;
         for r in top..=last_keep {
             self.screen.row_is_prompt[r] = self.screen.row_is_prompt[r + n];
-            self.screen.row_prompt_end_col[r] = self.screen.row_prompt_end_col[r + n];
             self.screen.row_is_hidden_sep[r] = self.screen.row_is_hidden_sep[r + n];
         }
         for r in (last_keep + 1)..=bot {
@@ -844,7 +914,6 @@ impl VtFilter {
         }
         for r in (top + n..=bot).rev() {
             self.screen.row_is_prompt[r] = self.screen.row_is_prompt[r - n];
-            self.screen.row_prompt_end_col[r] = self.screen.row_prompt_end_col[r - n];
             self.screen.row_is_hidden_sep[r] = self.screen.row_is_hidden_sep[r - n];
         }
         for r in top..(top + n) {
@@ -876,6 +945,8 @@ impl VtFilter {
                 }
                 b'7' => self.screen.saved_cursor = (self.screen.cur_row, self.screen.cur_col),
                 b'8' => {
+                    // The colors come back too, so the bar color is no longer the active one.
+                    self.prompt_state = PromptState::Inactive;
                     self.screen.cur_row = self.screen.saved_cursor.0.min(self.rows - 1);
                     self.screen.cur_col = self.screen.saved_cursor.1.min(self.cols - 1);
                     self.screen.pending_wrap = false;
@@ -931,6 +1002,12 @@ impl VtFilter {
 
         if let Some(priv_body) = body.strip_prefix(b"?") {
             if final_byte == b'h' || final_byte == b'l' {
+                if priv_body.split(|&c| c == b';').any(|tok| tok == b"2026") {
+                    if final_byte == b'l' {
+                        self.repair_rows(theme, out);
+                    }
+                    self.in_sync_frame = final_byte == b'h';
+                }
                 let mut kept: Vec<&[u8]> = Vec::new();
                 let mut stripped_any = false;
                 for tok in priv_body.split(|&c| c == b';') {
@@ -938,11 +1015,13 @@ impl VtFilter {
                         if final_byte == b'h' {
                             if self.saved_primary_screen.is_none() {
                                 self.saved_primary_screen = Some(self.screen.clone());
+                                self.main_cursor_known = self.cursor_known;
                             }
                             self.screen.reset_all(self.rows);
                         } else if let Some(mut primary) = self.saved_primary_screen.take() {
                             primary.resize(self.cols, self.rows);
                             self.screen = primary;
+                            self.cursor_known = self.main_cursor_known;
                         } else {
                             self.screen.reset_all(self.rows);
                         }
@@ -990,6 +1069,7 @@ impl VtFilter {
                 self.screen.cur_row = r.min(self.rows - 1);
                 self.screen.cur_col = c.min(self.cols - 1);
                 self.screen.pending_wrap = false;
+                self.cursor_known = true;
                 out.extend_from_slice(seq);
             }
             b'G' | b'`' => {
@@ -1084,7 +1164,6 @@ impl VtFilter {
                             if let Some(prev_bg) = self.cur_explicit_bg.as_ref() {
                                 out.extend_from_slice(prev_bg);
                             }
-                            self.screen.row_prompt_end_col[r] = self.screen.cur_col;
                             return;
                         }
                     }
@@ -1097,17 +1176,26 @@ impl VtFilter {
                 if matches!(self.prompt_state, PromptState::Inactive)
                     && r < self.rows
                     && self.screen.row_is_prompt[r]
-                    && self.screen.cur_col.saturating_add(count)
-                        >= self.screen.row_prompt_end_col[r]
+                    && self.tail_is_blank(self.screen.cur_col.saturating_add(count))
                 {
                     out.extend_from_slice(b"\x1b[K");
                     if self.screen.cur_col == 0 {
                         self.screen.clear_row(r);
-                    } else {
-                        self.screen.row_prompt_end_col[r] = self.screen.cur_col;
                     }
                 } else {
                     out.extend_from_slice(seq);
+                }
+            }
+            b'b' => {
+                // Repeats the last character. A repair may have printed another one since, so
+                // write it out instead of asking the terminal to remember.
+                let n = parse_csi_u32(body, 0, 1).max(1) as usize;
+                if let Some(ch) = self.raw.last_char {
+                    let mut buf = [0; 4];
+                    let bytes = ch.encode_utf8(&mut buf).as_bytes();
+                    for _ in 0..n.min(self.cols * self.rows) {
+                        self.handle_printable_char(ch, bytes, char_width(ch), theme, out);
+                    }
                 }
             }
             b'S' => {
@@ -1165,6 +1253,7 @@ impl VtFilter {
             }
             b'u' => {
                 if !body.starts_with(b"<") && !body.starts_with(b">") && !body.starts_with(b"?") {
+                    self.prompt_state = PromptState::Inactive;
                     self.screen.cur_row = self.screen.saved_cursor.0.min(self.rows - 1);
                     self.screen.cur_col = self.screen.saved_cursor.1.min(self.cols - 1);
                     self.screen.pending_wrap = false;
@@ -1494,43 +1583,6 @@ fn parse_csi_u32(body: &[u8], index: usize, default: u32) -> u32 {
         .unwrap_or(default)
 }
 
-fn char_display_width(c: char) -> usize {
-    let cp = c as u32;
-    if cp == 0 || cp < 0x20 || (0x7F..0xA0).contains(&cp) {
-        return 0;
-    }
-    if cp < 0x0300 {
-        return 1;
-    }
-    if (0x0300..=0x036F).contains(&cp)
-        || (0x1AB0..=0x1AFF).contains(&cp)
-        || (0x1DC0..=0x1DFF).contains(&cp)
-        || (0x200B..=0x200F).contains(&cp)
-        || (0x20D0..=0x20FF).contains(&cp)
-        || (0xFE00..=0xFE0F).contains(&cp)
-        || (0xFE20..=0xFE2F).contains(&cp)
-        || cp == 0xFEFF
-    {
-        return 0;
-    }
-    if (0x1100..=0x115F).contains(&cp)
-        || (0x2329..=0x232A).contains(&cp)
-        || (0x2600..=0x27BF).contains(&cp)
-        || (0x2E80..=0xA4CF).contains(&cp)
-        || (0xAC00..=0xD7A3).contains(&cp)
-        || (0xF900..=0xFAFF).contains(&cp)
-        || (0xFE10..=0xFE19).contains(&cp)
-        || (0xFE30..=0xFE6F).contains(&cp)
-        || (0xFF00..=0xFF60).contains(&cp)
-        || (0xFFE0..=0xFFE6).contains(&cp)
-        || (0x1F300..=0x1FAFF).contains(&cp)
-        || (0x20000..=0x3FFFD).contains(&cp)
-    {
-        return 2;
-    }
-    1
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1594,8 +1646,11 @@ mod tests {
             "\x1b[1;4H\x1b[38;2;35;109;81;1mUMMARY:\x1b[m\x1b[K\r\n",
         );
         let out = run(input.as_bytes(), 80, 20);
-        assert!(out.contains("\x1b[1;4H\x1b[38;2;35;109;81;1;48;2;232;230;211mUMMARY:\x1b[K\x1b[m\r\n"));
-        assert!(!out.contains("\x1b[m\x1b[K"));
+        // The old text is still there after `UMMARY:`, so only agy's own `CSI K` may erase it.
+        assert!(out.contains(concat!(
+            "\x1b[1;4H\x1b[38;2;35;109;81;1;48;2;232;230;211mUMMARY:\x1b[m",
+            "\x1b[48;2;232;230;211m\x1b[K\x1b[49m\r\n"
+        )));
     }
 
     #[test]
@@ -1756,5 +1811,484 @@ mod tests {
         );
         let out = run(input.as_bytes(), 80, 10);
         assert!(out.contains("\x1b[H\x1b[49m\x1b[K\x1b[48;2;245;222;163mhighlighted text"));
+    }
+
+    // The tests below look at the finished screen instead of the bytes.
+
+    const USER: &str = "\x1b[38;2;35;109;81;1m";
+    const LINE: &str = "\x1b[38;2;130;145;129m";
+
+    /// One synchronized frame.
+    fn frame(body: &str) -> String {
+        format!("\x1b[?2026h\x1b[H{body}\x1b[?2026l")
+    }
+
+    /// Feeds each step to one filter, and all of its output to a separate terminal model.
+    fn show(steps: &[&str], cols: usize, rows: usize) -> (VtFilter, Screen) {
+        let th = everforest_light();
+        let mut f = VtFilter::new(cols, rows);
+        let mut terminal = Screen::new(cols, rows);
+        for step in steps {
+            let mut out = Vec::new();
+            f.process(step.as_bytes(), Some(&th), &mut out);
+            terminal.feed(&out);
+        }
+        (f, terminal)
+    }
+
+    /// One character per row: `#` full bar, `.` no bar, `?` anything in between.
+    fn bars(screen: &Screen, bar: Rgb) -> String {
+        let bar = Color::Rgb(bar);
+        (0..screen.rows())
+            .map(|r| {
+                let row = screen.row(r);
+                match row.iter().filter(|c| c.pen.bg == bar).count() {
+                    0 => '.',
+                    n if n == row.len() => '#',
+                    _ => '?',
+                }
+            })
+            .collect()
+    }
+
+    fn text(screen: &Screen, r: usize) -> String {
+        let line: String = screen
+            .row(r)
+            .iter()
+            .filter(|c| c.width > 0)
+            .map(|c| c.ch)
+            .collect();
+        line.trim_end().to_string()
+    }
+
+    fn light_bars(steps: &[&str], cols: usize, rows: usize) -> String {
+        bars(&show(steps, cols, rows).1, everforest_light().prompt_bg)
+    }
+
+    #[test]
+    fn rows_redrawn_without_their_leading_blanks_get_the_bar() {
+        // agy skips the blanks: row 2 starts at column 3 and row 3 at column 8.
+        let body = format!(
+            "{USER}> one\x1b[m\x1b[2;3H{USER}two\x1b[m\x1b[3;8H{USER}three\x1b[m\x1b[5;1HReply"
+        );
+        assert_eq!(light_bars(&[&frame(&body)], 30, 6), "###...");
+        // The same without frame marks, once agy stops sending.
+        let (mut f, mut terminal) = show(&[&format!("\x1b[H{body}")], 30, 6);
+        let bar = everforest_light().prompt_bg;
+        assert_eq!(bars(&terminal, bar), "#.....");
+        let mut out = Vec::new();
+        f.settle(Some(&everforest_light()), &mut out);
+        terminal.feed(&out);
+        assert_eq!(bars(&terminal, bar), "###...");
+        // Nothing is left to do the second time.
+        out.clear();
+        f.settle(Some(&everforest_light()), &mut out);
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn a_repaired_row_needs_no_second_repair() {
+        let repairs = |out: &[u8]| out.windows(5).any(|w| w == b"\x1b[?7l");
+        let (mut f, mut out) = (VtFilter::new(30, 4), Vec::new());
+        let first = frame(&format!("{USER}> one\x1b[m\x1b[2;3H{USER}two\x1b[m"));
+        f.process(first.as_bytes(), Some(&everforest_light()), &mut out);
+        assert!(repairs(&out));
+        out.clear();
+        let second = frame(&format!("\x1b[2;3H{USER}new\x1b[m"));
+        f.process(second.as_bytes(), Some(&everforest_light()), &mut out);
+        assert!(!repairs(&out), "{:?}", String::from_utf8_lossy(&out));
+    }
+
+    #[test]
+    fn settle_waits_for_an_open_frame_and_for_the_first_cursor_move() {
+        let body = format!("\x1b[1;3H{USER}two\x1b[m");
+        for unfinished in [
+            format!("\x1b[?2026h{body}"),
+            format!("{body}\x1b[2"),
+        ]
+        .iter()
+        .map(String::as_bytes)
+        .chain([[body.as_bytes(), &[0xE4, 0xB8]].concat().as_slice()])
+        {
+            let mut f = VtFilter::new(20, 3);
+            let mut out = Vec::new();
+            f.process(unfinished, Some(&everforest_light()), &mut out);
+            out.clear();
+            f.settle(Some(&everforest_light()), &mut out);
+            assert!(out.is_empty(), "{unfinished:?}");
+        }
+    }
+
+    #[test]
+    fn nothing_is_repaired_while_the_cursor_position_is_unknown() {
+        let th = everforest_light();
+        // A frame without a cursor move: where these rows are on the screen is a guess.
+        let blind = format!("\x1b[?2026h\r\n  {USER}two\x1b[m\x1b[?2026l");
+        let send = |f: &mut VtFilter, input: &str| {
+            let mut out = Vec::new();
+            f.process(input.as_bytes(), Some(&th), &mut out);
+            f.settle(Some(&th), &mut out);
+            String::from_utf8(out).unwrap()
+        };
+        let mut f = VtFilter::new(20, 4);
+        assert!(!send(&mut f, &blind).contains("\x1b[?7l"));
+        assert!(send(&mut f, "\x1b[H").contains("\x1b[?7l"));
+        f.resize(30, 5);
+        assert!(!send(&mut f, &blind).contains("\x1b[?7l"));
+        assert!(send(&mut f, "\x1b[H").contains("\x1b[?7l"));
+    }
+
+    #[test]
+    fn leaving_the_alternate_screen_repairs_no_shell_text() {
+        let th = everforest_light();
+        let quit = |before: &str| {
+            let mut f = VtFilter::new(30, 6);
+            let input = format!("{before}\x1b[?1049h\x1b[H{USER}> hi\x1b[m\x1b[?1049l\r\n  {USER}bye\x1b[m");
+            let mut out = Vec::new();
+            f.process(input.as_bytes(), Some(&th), &mut out);
+            f.settle(Some(&th), &mut out);
+            String::from_utf8(out).unwrap().contains("\x1b[?7l")
+        };
+        // The shell left the cursor somewhere on the main screen: agy never said where.
+        assert!(!quit(""));
+        assert!(quit("\x1b[H"));
+    }
+
+    #[test]
+    fn a_repair_restores_the_link_and_the_pending_wrap() {
+        // The cursor waits at the right edge inside a link while row 1 gets its bar.
+        let body = format!("{USER}> one\x1b[m\x1b[2;3H{USER}two\x1b[m\x1b[4;1H\x1b]8;;https://a.b\x1b\\0123456789");
+        let (f, mut s) = show(&[&frame(&body)], 10, 5);
+        assert_eq!(bars(&s, everforest_light().prompt_bg), "##...");
+        assert_eq!(s.cursor, f.raw.cursor);
+        assert!(s.cursor.pending_wrap);
+        assert!(s.link.is_some());
+        s.feed(b"x");
+        assert_eq!((text(&s, 3).as_str(), text(&s, 4).as_str()), ("0123456789", "x"));
+        assert_eq!(s.row(4)[0].link, s.row(3)[0].link);
+    }
+
+    #[test]
+    fn a_partial_redraw_keeps_the_text_agy_did_not_resend() {
+        let first = frame(&format!("{USER}> file-03.test.mjs\x1b[m"));
+        let second = frame(&format!("\x1b[1;8H{USER}04\x1b[m"));
+        let (_, s) = show(&[&first, &second], 40, 2);
+        assert_eq!(text(&s, 0), "> file-04.test.mjs");
+        assert_eq!(bars(&s, everforest_light().prompt_bg), "#.");
+    }
+
+    #[test]
+    fn row_edits_keep_the_bar_full() {
+        let first = frame(&format!("{USER}> abcdefgh\x1b[m\r\n{USER}  second\x1b[m"));
+        for edit in ["\x1b[2P", "\x1b[2@", "\x1b[2X", "\x1b[1K", "\x1b[K", "\x1b[7m \x1b[m\x1b[1D\x1b[1X"] {
+            let (f, s) = show(&[&first, &frame(&format!("\x1b[2;5H{edit}"))], 24, 3);
+            assert_eq!(bars(&s, everforest_light().prompt_bg), "##.", "{edit:?}");
+            assert_eq!(text(&s, 1), text(&f.raw, 1), "{edit:?}");
+        }
+    }
+
+    #[test]
+    fn only_blank_rows_inside_a_message_are_filled() {
+        let body = format!(
+            "\x1b[2;1H{USER}> one\x1b[m\x1b[4;3H{USER}two\x1b[m\x1b[7;1HReply\x1b[9;3H{USER}not a message\x1b[m"
+        );
+        assert_eq!(light_bars(&[&frame(&body)], 30, 10), ".###......");
+        // Cut by the top of the screen or by the line under the sticky header.
+        let cut = format!("\x1b[2;3H{USER}rest\x1b[m\x1b[4;1HReply");
+        assert_eq!(light_bars(&[&frame(&cut)], 30, 5), "##...");
+        let sticky = format!(
+            "{USER}> one\x1b[m\r\n{LINE}{}\x1b[m\r\n\x1b[3;3H{USER}rest\x1b[m",
+            "─".repeat(30)
+        );
+        assert_eq!(light_bars(&[&frame(&sticky)], 30, 4), "#.#.");
+    }
+
+    #[test]
+    fn other_rows_in_the_message_color_stay_plain() {
+        for other in [
+            format!("  {USER}⎿  \x1b[mExited /model command"),
+            format!("{USER}  ⎿  \x1b[mExited /model command"),
+            format!("● {USER}Read\x1b[m(foo.rs)"),
+            format!("  ● {USER}Read\x1b[m(foo.rs)"),
+            format!("{USER}824 in | 43 out\x1b[m"),
+            format!("  text with {USER}bold\x1b[m"),
+            format!("{USER}>quoted\x1b[m"),
+            "> \x1b[1mplain\x1b[m".to_string(),
+            "\x1b[38;2;35;109;81m> not bold\x1b[m".to_string(),
+        ] {
+            let body = format!("{USER}> hi\x1b[m\r\n{other}");
+            let (f, s) = show(&[&frame(&body)], 40, 3);
+            assert_eq!(bars(&s, everforest_light().prompt_bg), "#..", "{other:?}");
+            assert_eq!(text(&s, 1), text(&f.raw, 1));
+        }
+    }
+
+    #[test]
+    fn pasted_result_rows_stay_part_of_the_message() {
+        let body = format!(
+            "{USER}> see this log\x1b[m\r\n{USER}  ● Read(file)\x1b[m\r\n{USER}    ⎿  Read 20 lines\x1b[m\r\n\
+             {USER}  ⎿ corner\x1b[m\r\n{USER}  ⎿\x1b[m\r\n{USER}  please fix\x1b[m\r\nReply"
+        );
+        assert_eq!(light_bars(&[&frame(&body)], 30, 8), "######..");
+        // The same rows with the start of the message scrolled away.
+        let cut = body.split_once("\r\n").unwrap().1;
+        assert_eq!(light_bars(&[&frame(cut)], 30, 8), "#####...");
+        // A real result row with its first row scrolled away.
+        let result = format!("{USER}  ⎿  \x1b[mhi\r\n\r\nReply");
+        assert_eq!(light_bars(&[&frame(&result)], 30, 4), "....");
+    }
+
+    #[test]
+    fn the_start_banner_is_not_a_message() {
+        let banner = format!("\x1b[2;1H{USER}  Antigravity CLI 1.6.1\x1b[m\r\n  D:/work");
+        assert_eq!(light_bars(&[&frame(&banner)], 30, 5), ".....");
+        let below_line = format!("{LINE}{}\x1b[m{banner}", "─".repeat(30));
+        assert_eq!(light_bars(&[&frame(&below_line)], 30, 5), ".....");
+        // The same words inside a message are part of it.
+        let quoted = format!("{USER}> about\x1b[m\r\n{USER}  Antigravity CLI 1.6.1\x1b[m");
+        assert_eq!(light_bars(&[&frame(&quoted)], 30, 3), "##.");
+        // So are rows that only start with them, also with the first row scrolled away.
+        for row in ["Antigravity CLI is what I use", "Antigravity CLI 1.6.1 fails"] {
+            let cut = format!("{USER}  {row}\x1b[m\r\n{USER}  end\x1b[m");
+            assert_eq!(light_bars(&[&frame(&cut)], 40, 3), "##.", "{row}");
+        }
+        // Exactly these words on the top row could be either; the rows below are still a message.
+        let cut = format!("{USER}  Antigravity CLI 1.6.1\x1b[m\r\n{USER}  b\x1b[m\r\n\r\n{USER}  c\x1b[m\r\nReply");
+        assert_eq!(light_bars(&[&frame(&cut)], 40, 5), ".###.");
+    }
+
+    #[test]
+    fn a_line_neither_starts_nor_ends_a_message() {
+        let line = format!("{LINE}{}\x1b[m", "─".repeat(30));
+        let row = format!("{USER}  row\x1b[m");
+        // agy's sticky header with the rest of its message below the line.
+        let sticky = format!("{USER}> hi\x1b[m\r\n{line}\r\n{row}\r\nReply");
+        assert_eq!(light_bars(&[&frame(&sticky)], 30, 5), "#.#..");
+        // Text in the same style below a line that follows an answer, such as a menu.
+        let menu = format!("{USER}> hi\x1b[m\r\nReply\r\n{line}\r\n{row}");
+        assert_eq!(light_bars(&[&frame(&menu)], 30, 5), "#....");
+    }
+
+    #[test]
+    fn a_highlighted_result_row_is_not_part_of_the_message() {
+        for hit in ["\x1b[7mExited\x1b[m", "\x1b[7mExi\x1b[mted", "\x1b[48;2;245;222;163mExited\x1b[m"] {
+            let body = format!("{USER}> /model\x1b[m\r\n  {USER}⎿  \x1b[m{hit}\r\nReply");
+            assert_eq!(light_bars(&[&frame(&body)], 30, 4), "#...", "{hit:?}");
+        }
+        // In pasted text the highlighted words still have the message color.
+        let body = format!("{USER}> a\x1b[m\r\n{USER}  ⎿  \x1b[7mlog\x1b[m\r\n{USER}  b\x1b[m");
+        let (_, s) = show(&[&frame(&body)], 30, 4);
+        let bar = Color::Rgb(everforest_light().prompt_bg);
+        let painted = |r: usize| s.row(r).iter().filter(|c| c.pen.bg == bar).count();
+        assert_eq!([painted(0), painted(1), painted(2), painted(3)], [30, 27, 30, 0]);
+    }
+
+    /// What agy sends while the mouse selects text: the same cells again, not bold, in the
+    /// selection colors.
+    const SELECT: &str = "\x1b[38;2;253;246;227;48;2;178;38;134m";
+
+    #[test]
+    fn a_mouse_selection_leaves_the_rest_of_the_message_painted() {
+        let bar = Color::Rgb(everforest_light().prompt_bg);
+        let painted = |s: &Screen| -> Vec<usize> {
+            (0..s.rows()).map(|r| s.row(r).iter().filter(|c| c.pen.bg == bar).count()).collect()
+        };
+        let sent = frame(&format!(
+            "{USER}> one\x1b[m\r\n{USER}  two\x1b[m\r\n\r\n{USER}  ⎿  log\x1b[m\r\n\r\n  Reply"
+        ));
+        for (select, want) in [
+            // The whole first row, up to the right edge.
+            ("\x1b[H{S}> one\x1b[25X\x1b[m", [0, 30, 30, 30, 0, 0]),
+            // Only the words of a row, in the middle and at the end of the message.
+            ("\x1b[2H{S}  two\x1b[m", [30, 25, 30, 30, 0, 0]),
+            ("\x1b[4H{S}  ⎿  log\x1b[m", [30, 30, 30, 22, 0, 0]),
+            // Everything, in two steps.
+            ("\x1b[H{S}> one\x1b[m\x1b[2H{S}  two\x1b[m", [25, 25, 30, 30, 0, 0]),
+            // A reply is not sent text.
+            ("\x1b[6H{S}  Reply\x1b[m", [30, 30, 30, 30, 0, 0]),
+            // Other text, already selected, takes the place of a message row.
+            ("\x1b[4H{S}  Reply \x1b[m", [30, 30, 0, 0, 0, 0]),
+        ] {
+            let select = format!("\x1b[?2026h{}\x1b[?2026l", select.replace("{S}", SELECT));
+            let (_, s) = show(&[&sent, &select], 30, 6);
+            assert_eq!(painted(&s), want, "{select:?}");
+        }
+    }
+
+    #[test]
+    fn a_selected_first_row_that_moves_still_starts_its_message() {
+        let bar = Color::Rgb(everforest_light().prompt_bg);
+        let dashes = "─".repeat(30);
+        let line = format!("{LINE}{dashes}\x1b[m");
+        let head = format!("{SELECT}> one\x1b[m");
+        let rest = format!("{USER}  two\x1b[m\r\n\r\n{USER}  three\x1b[m");
+        for (body, want) in [
+            // Below an answer, with the line above the message.
+            (format!("  Reply\r\n{line}\r\n{head}\r\n{rest}"), [0, 0, 25, 30, 30, 30, 0]),
+            // Blank rows and a selected line above it are not part of the message.
+            (format!("\r\n{SELECT}{dashes}\x1b[m\r\n{head}\r\n{rest}"), [0, 0, 25, 30, 30, 30, 0]),
+            // The input box: a line ends it, so the menu below is not a message.
+            (format!("  Reply\r\n{line}\r\n{head}\r\n{line}\r\n{rest}"), [0; 7]),
+            // agy's sticky header, with the rest of its message below the line.
+            (format!("{head}\r\n{line}\r\n{rest}"), [0, 0, 30, 30, 30, 0, 0]),
+            // The start banner's words are message text here.
+            (format!("  Reply\r\n{head}\r\n{USER}  Antigravity CLI 1.2.3\x1b[m"), [0, 25, 30, 0, 0, 0, 0]),
+            // An answer below it ends the message.
+            (format!("  Reply\r\n{head}\r\n  Reply\r\n{rest}"), [0; 7]),
+        ] {
+            let (_, s) = show(&[&frame(&body)], 30, 7);
+            let painted: Vec<usize> =
+                (0..7).map(|r| s.row(r).iter().filter(|c| c.pen.bg == bar).count()).collect();
+            assert_eq!(painted, want, "{body:?}");
+        }
+    }
+
+    #[test]
+    fn a_selected_line_stays_visible() {
+        let dashes = "─".repeat(30);
+        let sent = frame(&format!("{LINE}{dashes}\x1b[m\r\n{USER}> hi\x1b[m"));
+        for style in [SELECT.to_string(), format!("{LINE}\x1b[7m")] {
+            let select = format!("\x1b[?2026h\x1b[H{style}{dashes}\x1b[m\x1b[?2026l");
+            let (_, s) = show(&[&sent, &select], 30, 3);
+            assert_eq!(text(&s, 0), dashes, "{style:?}");
+        }
+    }
+
+    #[test]
+    fn a_selection_does_not_turn_other_rows_into_message_rows() {
+        let sent = format!("{USER}> one\x1b[m\r\n");
+        for (row, select) in [
+            (format!("{USER}63 in | 1 out\x1b[m"), format!("{SELECT}63\x1b[m")),
+            (format!("● {USER}Read\x1b[m(x)"), format!("{SELECT}● \x1b[m")),
+            (format!("  {USER}⎿  \x1b[mdone"), format!("{SELECT}  ⎿  done\x1b[m")),
+        ] {
+            let select = format!("\x1b[?2026h\x1b[3H{select}\x1b[?2026l");
+            let steps = [frame(&format!("{sent}\r\n{row}")), select];
+            assert_eq!(light_bars(&[&steps[0], &steps[1]], 30, 4), "#...", "{row:?}");
+        }
+    }
+
+    #[test]
+    fn highlighted_text_keeps_its_own_background() {
+        let hit = "\x1b[30;48;2;245;222;163m";
+        for (row, free) in [
+            (format!("  {hit}match\x1b[m {USER}rest\x1b[m"), 35),
+            (format!("  {USER}rest {hit}match\x1b[m"), 35),
+            (format!("{hit}  match\x1b[m {USER}rest\x1b[m"), 33),
+        ] {
+            let body = format!("{USER}> hi\x1b[m\r\n{row}\r\n  {USER}end\x1b[m");
+            let (_, s) = show(&[&frame(&body)], 40, 4);
+            let bar = Color::Rgb(everforest_light().prompt_bg);
+            assert_eq!(s.row(1).iter().filter(|c| c.pen.bg == bar).count(), free, "{row:?}");
+            assert_eq!(&bars(&s, everforest_light().prompt_bg)[2..], "#.");
+        }
+    }
+
+    #[test]
+    fn hides_only_long_plain_lines() {
+        for (style, n, hidden) in [(LINE, 20, true), (LINE, 19, false), ("\x1b[38;2;130;145;129;1m", 20, false)] {
+            let dashes = "─".repeat(n);
+            let body = format!("{style}{dashes}\x1b[m\r\n{USER}> hi\x1b[m");
+            let (_, s) = show(&[&frame(&body)], 30, 3);
+            assert_eq!(text(&s, 0).is_empty(), hidden, "{style:?} {n}");
+        }
+    }
+
+    #[test]
+    fn hides_a_separator_that_was_drawn_in_pieces() {
+        let dashes = |n: usize| "─".repeat(n);
+        let pieces = format!(
+            "\x1b[1;16H{LINE}{}\x1b[m\x1b[1;1H{LINE}{}\x1b[m\r\n{USER}> hi\x1b[m",
+            dashes(15),
+            dashes(15)
+        );
+        let (_, s) = show(&[&frame(&pieces)], 30, 3);
+        assert_eq!((text(&s, 0), text(&s, 1)), (String::new(), "> hi".to_string()));
+        let mut f = VtFilter::new(30, 3);
+        f.hide_prompt_separator = false;
+        let mut out = Vec::new();
+        f.process(frame(&pieces).as_bytes(), Some(&everforest_light()), &mut out);
+        assert_eq!(text(&f.display, 0), dashes(30));
+    }
+
+    #[test]
+    fn rows_from_the_previous_theme_keep_their_own_colors() {
+        let light = everforest_light();
+        let dark = ThemeSpec {
+            user_fg: Rgb::new(130, 200, 160),
+            prompt_bg: Rgb::new(40, 50, 45),
+            bg: Rgb::new(20, 24, 22),
+            border: None,
+            light: false,
+        };
+        let mut f = VtFilter::new(30, 5);
+        let mut out = Vec::new();
+        f.process(
+            frame(&format!("{USER}> old\x1b[m\x1b[2;3H{USER}more\x1b[m")).as_bytes(),
+            Some(&light),
+            &mut out,
+        );
+        let new = "\x1b[4;1H\x1b[38;2;130;200;160;1m> new\x1b[m\x1b[5;3H\x1b[38;2;130;200;160;1mmore\x1b[m";
+        f.process(frame(new).as_bytes(), Some(&dark), &mut out);
+        assert_eq!(bars(&f.display, light.prompt_bg), "##...");
+        assert_eq!(bars(&f.display, dark.prompt_bg), "...##");
+    }
+
+    /// Random edits must never leave a wrong row behind, and never move agy's cursor or colors.
+    #[test]
+    fn random_edits_always_end_with_the_right_screen() {
+        let mut seed = 0x2545_F491_4F6C_DD1D_u64;
+        let mut pick = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 33) as usize % n
+        };
+        let th = everforest_light();
+        let pieces = [
+            USER, USER, LINE, "\x1b[m", "\x1b[m", "\x1b[7m", "\x1b[22m", "\x1b[48;5;63m",
+            "\x1b[38;2;1;2;3;48;5;254m", "\x1b[49m", "> ", "  ", "> word", "  word", "word", "中", "é",
+            "⚠\u{FE0F}", "👩\u{200D}👧", "⎿", "\r", "\n", "\r\n", "\t", "\x08", "\x1bM", "\x1b7", "\x1b8",
+            "\x1b[K", "\x1b[1K", "\x1b[2K", "\x1b[J", "\x1b[1J", "\x1b[2J", "\x1b[3X", "\x1b[2P", "\x1b[2@",
+            "\x1b[S", "\x1b[T", "\x1b[L", "\x1b[M", "\x1b[3b", "\x1b[2;5r", "\x1b[r", "\x1b[2A", "\x1b[B",
+            "\x1b[4C", "\x1b[2D", "\x1b]8;;file:///a\x1b\\", "\x1b]8;;\x1b\\", "\x1b[?7l", "\x1b[?7h",
+            "\x1b[?1049h", "\x1b[?1049l", "\x1b[4:3m",
+            "────────────────────────", "────────────────────────",
+        ];
+        for round in 0..3000 {
+            let (cols, rows) = (22 + pick(12), 1 + pick(8));
+            let mut f = VtFilter::new(cols, rows);
+            let mut input = String::new();
+            for _ in 0..6 {
+                let mut step = String::from("\x1b[?2026h\x1b[H");
+                for _ in 0..pick(30) {
+                    match pick(4) {
+                        0 => step += &format!("\x1b[{};{}H", 1 + pick(rows), 1 + pick(cols)),
+                        _ => step += pieces[pick(pieces.len())],
+                    }
+                }
+                step += "\x1b[?2026l";
+                input += &step;
+                let mut out = Vec::new();
+                f.process(step.as_bytes(), Some(&th), &mut out);
+
+                let looks = plan_rows(&f.raw, &th, true);
+                let mut pen = f.raw.pen;
+                if let PromptState::Active { prompt_bg } = f.prompt_state {
+                    pen.bg = Color::Rgb(prompt_bg);
+                }
+                assert!(
+                    !repair(&f.raw, &f.display, &looks, &pen, &mut out),
+                    "round {round}: still wrong after {input:?}"
+                );
+                assert_eq!(f.raw.link, f.display.link, "round {round}: {input:?}");
+                assert_eq!(f.raw.autowrap, f.display.autowrap, "round {round}: {input:?}");
+                assert_eq!(
+                    (f.raw.cursor.row, f.raw.cursor.col),
+                    (f.display.cursor.row, f.display.cursor.col),
+                    "round {round}: {input:?}"
+                );
+            }
+        }
     }
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.2
+
+- Antigravity CLI prompt bar on every row (`agy-vt/`, Windows):
+  - A sent message that takes two or more rows now has the full-width bar on every row, including wrapped rows, typed line breaks, blank rows and pasted text. Before, rows after the first got a partial bar or none.
+  - The bar stays while you scroll, select text with the mouse, or see only the lower part of a message. Tool calls, token lines, menus and the start banner stay without a bar.
+  - To update, run `node agy-vt/install.mjs` and open a new Antigravity tab.
+
 ## 0.16.1
 
 - Terminal colors (`hooks/themes.ts`, `hooks/theme.ts`):

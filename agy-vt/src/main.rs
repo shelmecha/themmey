@@ -1,5 +1,8 @@
 mod filter;
+mod repair;
+mod screen;
 mod theme;
+mod width;
 
 #[cfg(not(windows))]
 fn main() {
@@ -233,6 +236,14 @@ mod win {
             nNumberOfBytesToWrite: DWORD,
             lpNumberOfBytesWritten: *mut DWORD,
             lpOverlapped: *mut c_void,
+        ) -> BOOL;
+        fn PeekNamedPipe(
+            hNamedPipe: HANDLE,
+            lpBuffer: *mut c_void,
+            nBufferSize: DWORD,
+            lpBytesRead: *mut DWORD,
+            lpTotalBytesAvail: *mut DWORD,
+            lpBytesLeftThisMessage: *mut DWORD,
         ) -> BOOL;
         fn CloseHandle(hObject: HANDLE) -> BOOL;
         fn CancelIoEx(hFile: HANDLE, lpOverlapped: *mut c_void) -> BOOL;
@@ -668,6 +679,15 @@ mod win {
         *prev_buttons = cur;
     }
 
+    /// True when agy has nothing more to read right now.
+    fn pipe_is_empty(pipe: HANDLE) -> bool {
+        let mut waiting: DWORD = 0;
+        let ok = unsafe {
+            PeekNamedPipe(pipe, null_mut(), 0, null_mut(), &mut waiting, null_mut())
+        };
+        ok != 0 && waiting == 0
+    }
+
     fn apply_resize(
         hpc_lock: &Mutex<Option<SendHpcon>>,
         resize_fn: ResizePseudoConsoleFn,
@@ -944,6 +964,7 @@ mod win {
             f.hide_prompt_separator = !opts.keep_prompt_line;
             let mut out = Vec::with_capacity(data.len() + 4096);
             f.process(&data, th.as_ref(), &mut out);
+            f.settle(th.as_ref(), &mut out);
             f.finish(&mut out);
             if let Some(out_path) = opts.dump_out.as_ref() {
                 if let Err(e) = std::fs::write(out_path, &out) {
@@ -1166,6 +1187,9 @@ mod win {
                     let current_theme = watcher.current().cloned();
                     if let Ok(mut guard) = filter_out.lock() {
                         guard.process(chunk, current_theme.as_ref(), &mut filtered);
+                        if pipe_is_empty(out_read_handle.raw()) {
+                            guard.settle(current_theme.as_ref(), &mut filtered);
+                        }
                         if guard.saw_da1_query {
                             guard.saw_da1_query = false;
                             need_da1_reply = true;
