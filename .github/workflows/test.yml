@@ -34,10 +34,6 @@ jobs:
         run: node --test scripts/build-site-data.test.mjs
       - name: Test Codex syntax theme installation
         run: node --test scripts/install-codex-themes.test.mjs
-      - name: Test Pi theme installation
-        run: node --test scripts/install-pi-themes.test.mjs
-      - name: Test Pi /themmey extension
-        run: node --test pi-extension/themmey.test.mjs
       - name: Check Windows, Linux, and macOS terminal glyphs
         run: node --test scripts/icons.test.mjs
       - name: Test Herdr DirectWrite shim installer

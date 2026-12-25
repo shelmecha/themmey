@@ -72,7 +72,7 @@ export default class ThemmeyPicker extends View {
     this.finalCloseAfterDrain = false;
     this.statusNote = "";
     this.handle = cx.focus_handle();
-    this.input = InputState.new({ placeholder: "Search 200 themes by name or slug…" });
+    this.input = InputState.new({ placeholder: "Search 201 themes by name or slug…" });
 
     this.input.on("change", (_e, cx) => {
       if (this.confirmPrompt || this.closingAction) return;
@@ -196,6 +196,8 @@ export default class ThemmeyPicker extends View {
   tabItems(tab, query = "", osFilter = "all") {
     const favSet = new Set(this.favorites);
     const needle = query.trim().toLowerCase();
+    // The same words with other spaces or dashes ("antigravity pink", "synthwave 84") still find the theme.
+    const bare = /^[a-z0-9\s-]+$/.test(needle) ? needle.replace(/[\s-]+/g, "") : "";
     const matched = CATALOG.filter((item) => {
       const os = itemOs(item);
       const inTab =
@@ -206,7 +208,8 @@ export default class ThemmeyPicker extends View {
             : item.dark === (tab === "dark");
       if (!inTab) return false;
       if (!needle) return true;
-      return item.label.toLowerCase().includes(needle) || item.slug.toLowerCase().includes(needle);
+      return item.label.toLowerCase().includes(needle) || item.slug.toLowerCase().includes(needle)
+        || (bare !== "" && item.slug.replaceAll("-", "").includes(bare));
     });
     if (tab !== "os") return matched;
     return [...matched].sort(

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="Themmey: 200 cute palettes for Claude Code" width="100%">
+  <img src="assets/banner.svg" alt="Themmey: 201 cute palettes for Claude Code" width="100%">
 </p>
 
 <p align="center">
@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-e594bf?style=for-the-badge&labelColor=2b252b"></a>
-  <a href="https://shelmecha.github.io/themmey/"><img alt="200 themes" src="https://img.shields.io/badge/themes-200-9b6bdf?style=for-the-badge&labelColor=2b252b"></a>
+  <a href="https://shelmecha.github.io/themmey/"><img alt="201 themes" src="https://img.shields.io/badge/themes-201-9b6bdf?style=for-the-badge&labelColor=2b252b"></a>
   <a href="#install"><img alt="Claude Code plugin" src="https://img.shields.io/badge/Claude%20Code-plugin-efa554?style=for-the-badge&labelColor=2b252b"></a>
   <img alt="Windows · macOS · Linux" src="https://img.shields.io/badge/platform-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-cbb1c5?style=for-the-badge&labelColor=2b252b">
 </p>
@@ -18,7 +18,6 @@
   <sub><b>WORKS WITH</b></sub><br>
   <a href="#what-a-pick-changes"><img alt="Claude Code" src="https://img.shields.io/badge/Claude%20Code-4a3547?style=flat-square"></a>
   <a href="#what-a-pick-changes"><img alt="Antigravity CLI" src="https://img.shields.io/badge/Antigravity%20CLI-4a3547?style=flat-square"></a>
-  <a href="#what-a-pick-changes"><img alt="Pi" src="https://img.shields.io/badge/Pi-4a3547?style=flat-square"></a>
   <a href="#what-a-pick-changes"><img alt="Codex CLI" src="https://img.shields.io/badge/Codex%20CLI-4a3547?style=flat-square"></a>
   <a href="#what-a-pick-changes"><img alt="MCode CLI" src="https://img.shields.io/badge/MCode%20CLI-4a3547?style=flat-square"></a>
   <a href="#what-a-pick-changes"><img alt="DeepSeek Harness" src="https://img.shields.io/badge/DeepSeek%20Harness-4a3547?style=flat-square"></a>
@@ -45,7 +44,7 @@
   <a href="https://shelmecha.github.io/themmey/">Browse the themes ♥</a>
 </p>
 
-Themmey is a theme picker for Claude Code on Windows, macOS, and Linux. Browse 200 palettes as color cards in four tabs, **DARK**, **LIGHT**, **OS** (with **Windows**, **Mac**, and **Linux** sections), and **♥ favorites**, and preview each one before applying it. One pick can recolor Claude Code, your IDE, and your terminal together.
+Themmey is a theme picker for Claude Code on Windows, macOS, and Linux. Browse 201 palettes as color cards in four tabs, **DARK**, **LIGHT**, **OS** (with **Windows**, **Mac**, and **Linux** sections), and **♥ favorites**, and preview each one before applying it. One pick can recolor Claude Code, your IDE, and your terminal together.
 
 <p align="center">
   <a href="https://shelmecha.github.io/themmey/">
@@ -55,23 +54,11 @@ Themmey is a theme picker for Claude Code on Windows, macOS, and Linux. Browse 2
 
 ## Install
 
-### Pi coding agent
-
-From a checkout of this repository with Node.js 22.18+ or 24+, run:
-
-```bash
-node scripts/install-pi-themes.mjs --extension
-```
-
-This adds all 200 palettes (`themmey-<slug>.json`) to `$PI_CODING_AGENT_DIR/themes` (default `~/.pi/agent/themes`) for Pi's `/settings` → **Theme** picker, plus the `/themmey` command extension in `extensions/themmey.ts`. Run `node scripts/install-pi-themes.mjs --check --extension` to verify. Omit `--extension` to install only the 200 themes. Existing custom themes and settings are preserved.
-
-When Pi is installed (`~/.pi/agent/settings.json`), every `/themmey` pick from Claude Code, Antigravity (`agy`), Herdr, or Pi also updates `themes/themmey.json` and hot-reloads open Pi sessions live.
-
 ### Codex CLI
 
-When Codex CLI is installed (`$CODEX_HOME/config.toml`, default `~/.codex/config.toml`), every `/themmey` pick from Claude Code, Antigravity (`agy`), Herdr, or Pi also updates `$CODEX_HOME/themes/themmey.tmTheme` (with WCAG AA ≥ 4.5:1 Markdown, diff, code, comment, and colored status-line scopes across all 200 palettes) and points `[tui].theme` at `"themmey"` when on an unset or built-in Codex theme (pinned static `themmey-<slug>` themes, custom `.tmTheme` selections, and non-Themmey `themmey.tmTheme` files stay untouched). Already-open Codex sessions cache terminal background colors (`OSC 10`/`11`) at startup, so restart or run `codex resume --last` after switching between dark and light mode.
+When Codex CLI is installed (`$CODEX_HOME/config.toml`, default `~/.codex/config.toml`), every `/themmey` pick from Claude Code, Antigravity (`agy`), or Herdr also updates `$CODEX_HOME/themes/themmey.tmTheme` (with WCAG AA ≥ 4.5:1 Markdown, diff, code, comment, and colored status-line scopes across all 201 palettes) and points `[tui].theme` at `"themmey"` when on an unset or built-in Codex theme (pinned static `themmey-<slug>` themes, custom `.tmTheme` selections, and non-Themmey `themmey.tmTheme` files stay untouched). Already-open Codex sessions cache terminal background colors (`OSC 10`/`11`) at startup, so restart or run `codex resume --last` after switching between dark and light mode.
 
-To also install or upgrade all 200 static palettes (`themmey-<slug>.tmTheme`) for Codex's `/theme` picker, run `node scripts/install-codex-themes.mjs` from a checkout with Node.js 22.18+ or 24+. Run `node scripts/install-codex-themes.mjs --check` to verify the files. The static installer leaves `config.toml` and fonts alone, upgrades unmodified earlier Themmey-generated files cleanly in place, and stops before writing if any file has a personal edit.
+To also install or upgrade all 201 static palettes (`themmey-<slug>.tmTheme`) for Codex's `/theme` picker, run `node scripts/install-codex-themes.mjs` from a checkout with Node.js 22.18+ or 24+. Run `node scripts/install-codex-themes.mjs --check` to verify the files. The static installer leaves `config.toml` and fonts alone, upgrades unmodified earlier Themmey-generated files cleanly in place, and stops before writing if any file has a personal edit.
 
 ### MCode CLI
 
@@ -132,7 +119,6 @@ A pick updates the configured apps on your machine.
 | **Claude Code** | On your first pick, select **Themmey &lt;theme&gt; (picker)** in `/theme` once. If Themmey asks for a restart, restart Claude Code once. |
 | **IDEs** | VS Code, VS Code Insiders, VSCodium, Cursor, Windsurf, Antigravity IDE, and Antigravity. Colors apply to **Default Dark Modern / Dark Modern** or **Default Light Modern / Light Modern**. Switch to a different IDE theme to use that theme's own colors. Themmey preserves `//` comments in `settings.json` outside its three managed values. |
 | **Antigravity CLI (agy)** | Writes a native live-reloading JSON color theme (`~/.gemini/antigravity-cli/themes/themmey.json`) with WCAG AA readability across UI, diff, hover, search, and syntax roles on `agy v1.6.0+` and selects `"colorScheme": "themmey"` when on a built-in default (preserving `"adaptive"`, colorblind presets, and custom themes). Also manages the optional status line colors without replacing a custom `statusLine` or re-enabling `"enabled": false`. On Windows, the optional `agy-vt` filter adds a full-width theme-matched prompt bar, hides the prompt divider line, and removes Glamour's gray inline-code pill. |
-| **Pi coding agent** | If Pi is installed (`~/.pi/agent/settings.json`), Themmey writes `themes/themmey.json` and sets `"theme": "themmey"` (leaving any custom non-Themmey theme alone), hot-reloading open Pi sessions live on every pick. |
 | **Codex CLI** | If Codex CLI is installed (`~/.codex/config.toml`), writes `themes/themmey.tmTheme` with WCAG AA Markdown/diff/syntax scopes and points `[tui].theme` at `"themmey"` when on an unset or built-in default. |
 | **MCode CLI** | Writes `themmey-dark.json` and `themmey-light.json` under MCode's data directory and selects `"themmey"` in `tui-settings.json` when on an unset or built-in theme, giving chat boxes a theme-matched tint instead of light-mode white. |
 | **DeepSeek Harness (dsh-tui)** | If `~/.dsh-tui` exists, writes `themes/themmey.json` and selects `"themmey"` in `theme.json` when on an unset or built-in default (`auto`, `dark`, `light`). |

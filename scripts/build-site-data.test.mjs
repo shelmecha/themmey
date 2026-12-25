@@ -14,7 +14,7 @@ test('docs/data.js is in step with hooks/themes.ts', () => {
 
 test('the site data holds each theme one time and a dark and a light default that exist', () => {
   const themes = readThemes()
-  assert.equal(themes.length, 200)
+  assert.equal(themes.length, 201)
   assert.equal(new Set(themes.map((theme) => theme.slug)).size, themes.length)
   const osThemes = themes.filter((theme) => theme.os !== undefined)
   assert.equal(osThemes.length, 33)

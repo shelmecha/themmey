@@ -53,6 +53,7 @@ import {
   matchStyle,
   lightness,
   luminance,
+  mix,
   ordered,
   mergeRestoring,
   preferenceOf,
@@ -89,9 +90,7 @@ import {
   updateAgySettings,
   toAgyColors,
   toDshTheme,
-  toPiTheme,
   updateDshThemePref,
-  updatePiSettings,
   toCodexTheme,
   toLegacyCodexTheme,
   isThemmeyCodexTheme,
@@ -204,10 +203,10 @@ const nextPref = preferenceOf(dark)
 const schemeName = `Themmey ${dark.label}`
 const fallbackName = `Themmey ${fallback.label}`
 
-test('200 themes (including 33 OS themes: 15 Windows, 10 Mac, 8 Linux) have unique slugs and labels and valid colors', () => {
-  expect(THEMES).toHaveLength(200)
-  expect(new Set(THEMES.map(t => t.slug)).size).toBe(200)
-  expect(new Set(THEMES.map(t => t.label)).size).toBe(200)
+test('201 themes (including 33 OS themes: 15 Windows, 10 Mac, 8 Linux) have unique slugs and labels and valid colors', () => {
+  expect(THEMES).toHaveLength(201)
+  expect(new Set(THEMES.map(t => t.slug)).size).toBe(201)
+  expect(new Set(THEMES.map(t => t.label)).size).toBe(201)
   const windows = THEMES.filter(t => t.windows)
   const mac = THEMES.filter(t => themeOs(t) === 'mac')
   const linux = THEMES.filter(t => themeOs(t) === 'linux')
@@ -460,6 +459,20 @@ test('every theme names its own terminal colors, and each slot in the corrected 
       }
     }
   }
+})
+
+test('Anti-Gravity Pink shows its VS Code colors in Herdr unchanged', () => {
+  // Values of antigravity-pink-color-theme.json 0.1.0; see-through ones are blended onto the surface they sit on.
+  const h = toHerdrColors(THEMES.find(t => t.slug === 'antigravity-pink')!)
+  expect(h).toMatchObject({
+    background: '#0d0010', foreground: '#ffd6ec', canvas: '#0a000e', chrome: '#0f0016', popover: '#130018', input: '#110018', raised: '#1a0025',
+    hover: mix('#0f0016', '#ff6eb4', 0x15 / 255), selected: mix('#0d0010', '#ff6eb4', 0x30 / 255), border: mix('#0d0010', '#ff6eb4', 0x35 / 255),
+    accent: '#ff6eb4', muted: '#9b6b8a',
+  })
+  expect(Array.from({ length: 16 }, (_, i) => h[`ansi${i}`])).toEqual([
+    '#1a0025', '#ff2d78', '#ff79c6', '#ffb3de', '#c084fc', '#ff2d78', '#d485f5', '#ffd6ec',
+    '#7b3f6e', '#ff6eb4', '#ff6eb4', '#ffd6ec', '#d485f5', '#ff6eb4', '#cf6bff', '#ffffff',
+  ])
 })
 
 test('theme files made before the terminal colors were corrected are still recognized, and edited ones are not', () => {
@@ -1173,7 +1186,7 @@ test('agy status line: colors come from every theme, and only Themmey own status
   expect(updateAgySettings('[]', cmd)).toBeUndefined()
 })
 
-test('toAgyTheme builds valid WCAG-readable native agy CLI themes for all 200 palettes and respects custom colorScheme', () => {
+test('toAgyTheme builds valid WCAG-readable native agy CLI themes for all 201 palettes and respects custom colorScheme', () => {
   const colorKeys = [
     'bg', 'fg', 'accent', 'border', 'userFg', 'agentFg', 'addFg', 'addBg', 'addWordBg',
     'removeFg', 'removeBg', 'removeWordBg', 'lineNumFg', 'toolFg', 'taskFg', 'errorFg',
@@ -3716,45 +3729,7 @@ test('every OS theme obeys historical contract across THEME_FONT_TARGETS, RETRO_
   }
 })
 
-test('toPiTheme generates WCAG-readable strict Pi themes for all 200 palettes and updatePiSettings respects custom themes', () => {
-  for (const theme of THEMES) {
-    const pi = toPiTheme(theme)
-    expect(pi.name, theme.slug).toBe('themmey')
-    expect(pi.appearance, theme.slug).toBe(theme.dark ? 'dark' : 'light')
-    expect(contrast(theme.colors.bg, pi.colors.text!), `${theme.slug} text`).toBeGreaterThanOrEqual(4.5)
-    expect(contrast(theme.colors.bg, pi.colors.muted!), `${theme.slug} muted`).toBeGreaterThanOrEqual(4.5)
-    expect(contrast(theme.colors.bg, pi.colors.thinkingText!), `${theme.slug} thinkingText`).toBeGreaterThanOrEqual(4.5)
-    expect(contrast(pi.colors.selectedBg!, pi.colors.text!), `${theme.slug} selectedBg text`).toBeGreaterThanOrEqual(4.5)
-    expect(contrast(pi.colors.selectedBg!, pi.colors.accent!), `${theme.slug} selectedBg accent`).toBeGreaterThanOrEqual(4.5)
-    expect(contrast(pi.colors.userMessageBg!, pi.colors.userMessageText!), `${theme.slug} userMessage`).toBeGreaterThanOrEqual(4.5)
-    for (const bgKey of ['toolPendingBg', 'toolSuccessBg', 'toolErrorBg'] as const) {
-      expect(contrast(pi.colors[bgKey]!, pi.colors.toolTitle!), `${theme.slug} ${bgKey} toolTitle`).toBeGreaterThanOrEqual(4.5)
-      expect(contrast(pi.colors[bgKey]!, pi.colors.toolOutput!), `${theme.slug} ${bgKey} toolOutput`).toBeGreaterThanOrEqual(4.5)
-    }
-    expect(contrast(pi.colors.searchMatchBg!, pi.colors.searchMatchText!), `${theme.slug} searchMatch`).toBeGreaterThanOrEqual(4.5)
-    expect(contrast(pi.colors.customMessageBg!, pi.colors.customMessageLabel!), `${theme.slug} customLabel`).toBeGreaterThanOrEqual(4.5)
-  }
-
-  // Everforest Light uses its warm cream widget surface instead of mixing olive selection (#8da101).
-  const everforestPi = toPiTheme(findTheme('everforest-light')!)
-  expect(everforestPi.colors.userMessageBg).toBe('#f4f0d9')
-  expect(everforestPi.export.infoBg).toBe('#f4f0d9')
-
-  // Unset or built-in theme gets switched to "themmey"; any pinned or custom theme stays untouched.
-  const fromUnset = updatePiSettings('{\n  "defaultProvider": "nanogpt"\n}\n')
-  expect(fromUnset).toBeDefined()
-  expect((JSON.parse(fromUnset!) as { theme?: string }).theme).toBe('themmey')
-  expect((JSON.parse(fromUnset!) as { defaultProvider?: string }).defaultProvider).toBe('nanogpt')
-  expect(updatePiSettings('{"theme":"dark"}')).toBeDefined()
-  expect(updatePiSettings('{"theme":"system"}')).toBeDefined()
-  expect(updatePiSettings('{"theme":"themmey"}')).toBeUndefined()
-  expect(updatePiSettings('{"theme":"themmey-sakura-fog"}')).toBeUndefined()
-  expect(updatePiSettings('{"theme":"themmey-my-custom"}')).toBeUndefined()
-  expect(updatePiSettings('{"theme":"my-custom-theme"}')).toBeUndefined()
-  expect(updatePiSettings('not json')).toBeUndefined()
-})
-
-test('toDshTheme generates readable custom dsh-tui themes for all 200 palettes and updateDshThemePref respects custom choices', () => {
+test('toDshTheme generates readable custom dsh-tui themes for all 201 palettes and updateDshThemePref respects custom choices', () => {
   for (const theme of THEMES) {
     const dsh = toDshTheme(theme)
     expect(dsh.name, theme.slug).toBe('themmey')
@@ -3777,7 +3752,7 @@ test('toDshTheme generates readable custom dsh-tui themes for all 200 palettes a
   expect(updateDshThemePref('not json')).toBeUndefined()
 })
 
-test('toCodexTheme covers Markdown/diff/status-line scopes with WCAG AA (4.5:1) across all 200 palettes', () => {
+test('toCodexTheme covers Markdown/diff/status-line scopes with WCAG AA (4.5:1) across all 201 palettes', () => {
   const scopeFg = (xml: string, token: string): string | undefined => {
     const re = new RegExp(`<key>scope</key><string>[^<]*${token.replace(/\./g, '\\.')}[^<]*</string><key>settings</key><dict>([^]*?)</dict>`)
     const m = re.exec(xml)
@@ -3864,7 +3839,7 @@ test('updateCodexConfig updates managed Codex themes safely and preserves format
   expect(updated).toContain('[tui.model_availability_nux]\n"gpt-6.1-sol" = 4')
   expect(updateCodexConfig(updated!)).toBeUndefined()
 
-  // Pinned static themmey-<slug> and custom themes stay untouched (matching updatePiSettings).
+  // Pinned static themmey-<slug> and custom themes stay untouched.
   expect(updateCodexConfig('[tui]\ntheme = "themmey-everforest-light"\n')).toBeUndefined()
   expect(updateCodexConfig('[tui]\ntheme = "themmey-my-custom"\n')).toBeUndefined()
   expect(updateCodexConfig('[tui]\ntheme = "my-personal-theme"\n')).toBeUndefined()
@@ -3897,7 +3872,7 @@ test('updateCodexConfig updates managed Codex themes safely and preserves format
   expect(updateCodexConfig('[tui]\ntheme = "unclosed\n')).toBeUndefined()
 })
 
-test('MCode variants match the strict schema and maintain 4-surface WCAG AA contrast across all 200 palettes', () => {
+test('MCode variants match the strict schema and maintain 4-surface WCAG AA contrast across all 201 palettes', () => {
   const colorKeys = 'brand wordmarkHighlight wordmarkShadow signal orbit accent markdownHeading markdownCode markdownLink userMessageBg diffAddedBg diffRemovedBg text muted dim border line success warning error'.split(' ')
   const syntaxKeys = 'blue flamingo green mauve overlay2 peach pink red sapphire subtext0 teal text yellow'.split(' ')
   const representative = new Set('everforest-light gruvbox-light rose-pine-dawn catppuccin-latte github-light cute-pink-light clover-tea-light grape-milk'.split(' '))

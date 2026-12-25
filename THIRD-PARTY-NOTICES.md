@@ -18,6 +18,7 @@ Each project below is under the MIT license. Its copyright line is given as its 
 | [Ayu](https://github.com/ayu-theme/ayu-colors) | Copyright (c) Konstantin Pschera <me@kons.ch> (kons.ch) |
 | [Everforest](https://github.com/sainnhe/everforest) | Copyright (c) 2019 sainnhe |
 | [Andromeda](https://github.com/EliverLara/Andromeda) | Copyright (c) 2017 <eliverlara@gmail.com> |
+| [Anti-Gravity Pink](https://github.com/hap4114/antigravity-pink) | Copyright (c) 2026 Himani Anil Patil |
 | [Cyberdream](https://github.com/scottmckendry/cyberdream.nvim) | Copyright (c) 2023 Scott McKendry |
 | [Everblush](https://github.com/Everblush/everblush) | Copyright (c) 2022 Everblush |
 | [Melange](https://github.com/savq/melange-nvim) | Copyright (c) 2021 Sergio Alejandro Vargas |

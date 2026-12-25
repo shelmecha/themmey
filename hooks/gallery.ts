@@ -22,13 +22,16 @@ export function nextTab(tab: Tab, backward: boolean): Tab {
 
 export function themesIn(themes: readonly Theme[], tab: Tab, favorites: readonly string[], query = ''): Theme[] {
   const needle = query.toLowerCase()
+  // The same words with other spaces or dashes ("antigravity pink", "synthwave 84") still find the theme.
+  const bare = /^[a-z0-9\s-]+$/.test(needle) ? needle.replace(/[\s-]+/g, '') : ''
   const matched = themes.filter(theme =>
     (tab === 'favorites'
       ? favorites.includes(theme.slug)
       : tab === 'os'
         ? isOsTheme(theme)
         : theme.dark === (tab === 'dark')) &&
-    (theme.name.toLowerCase().includes(needle) || theme.slug.toLowerCase().includes(needle)),
+    (theme.name.toLowerCase().includes(needle) || theme.slug.toLowerCase().includes(needle) ||
+      (bare !== '' && theme.slug.replaceAll('-', '').includes(bare))),
   )
   if (tab !== 'os') return matched
   return [...matched].sort((a, b) => OS_ORDER[themeOs(a)!] - OS_ORDER[themeOs(b)!] || a.name.localeCompare(b.name))

@@ -439,7 +439,7 @@ test('install.mjs stages standalone agy plugin and Herdr mod, validates strictly
       env: { ...process.env, USERPROFILE: dir, HOME: dir, THEMMEY_ROOT: '' },
     });
     const parsedState = JSON.parse(cliOut);
-    assert.equal(parsedState.total, 200);
+    assert.equal(parsedState.total, 201);
     assert.equal(parsedState.counts.os, 33);
     assert.equal(parsedState.counts.windows, 15);
     assert.equal(parsedState.counts.mac, 10);
@@ -447,7 +447,7 @@ test('install.mjs stages standalone agy plugin and Herdr mod, validates strictly
 
     const catalogSrc = readFileSync(join(herdrHome, 'mods', 'themmey', 'catalog.js'), 'utf8');
     const catalogJson = JSON.parse(catalogSrc.replace(/^[\s\S]*?export const CATALOG = /, '').replace(/;\s*$/, ''));
-    assert.equal(catalogJson.length, 200);
+    assert.equal(catalogJson.length, 201);
     assert.equal(catalogJson.find((t) => t.slug === 'windows-95')?.os, 'windows');
     assert.equal(catalogJson.find((t) => t.slug === 'apple-ii')?.os, 'mac');
     assert.equal(catalogJson.find((t) => t.slug === 'ubuntu-human')?.os, 'linux');
@@ -979,7 +979,7 @@ test('pane colors: every theme gets readable chips of its own polarity, OS theme
         assert.equal(worst(set.active.look.text, [set.active.look.from]) >= 4.5, true, `${where} active text`);
       }
     }
-    assert.equal(derivedChips > 200 * 8, true);
+    assert.equal(derivedChips > 201 * 8, true);
 
     // Authentic details: Windows 98's gradient, XP's Luna blue, Campbell's flat Mica bar.
     const eraSet = (slug) => H.chipSets(HEADER_THEMES.find((t) => t.slug === slug));
@@ -1403,11 +1403,11 @@ test('Milestone 3: OS tab/sections across CLI, agy-hook, catalog, retro styling 
 
     // 1. CLI state, list (os/windows/mac/linux), random (os/windows/mac/linux).
     const st0 = await runThemmeyCli(['state', '--json'], { env, root: REPO_ROOT });
-    assert.equal(st0.total, 200);
+    assert.equal(st0.total, 201);
     assert.equal(st0.os, null);
     assert.equal(st0.retroFont, true);
     assert.equal(st0.windowsFont, true);
-    assert.deepEqual(st0.counts, { dark: 148, light: 52, os: 33, windows: 15, mac: 10, linux: 8, favorites: 0 });
+    assert.deepEqual(st0.counts, { dark: 149, light: 52, os: 33, windows: 15, mac: 10, linux: 8, favorites: 0 });
 
     const listOs = await runThemmeyCli(['list', 'os'], { env, root: REPO_ROOT });
     assert.equal(listOs.section, 'os');
@@ -1600,7 +1600,11 @@ test('Milestone 3: OS tab/sections across CLI, agy-hook, catalog, retro styling 
         stop_propagation: () => {},
       };
       picker.init({}, cx);
-      assert.match(picker.input.opts.placeholder, /200/);
+      assert.match(picker.input.opts.placeholder, /201/);
+      for (const typed of ['antigravity pink', 'Anti Gravity', 'anti-gravity pink', 'antigravitypink']) {
+        assert.deepEqual(picker.tabItems('dark', typed).map((t) => t.slug), ['antigravity-pink']);
+      }
+      for (const typed of ['???', 'c++']) assert.equal(picker.tabItems('dark', typed).length, 0);
 
       picker.baselineLoaded = true;
       picker.openedSlug = 'sakura-fog';

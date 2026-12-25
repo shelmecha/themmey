@@ -17,8 +17,8 @@ function fixture(t) {
 test('every palette has a matching TextMate theme and repeat installs do nothing', t => {
   const { home, dir } = fixture(t)
   const themes = readThemes()
-  assert.equal(themes.length, 200)
-  assert.throws(() => installCodexThemes(home, true), /Missing 200/)
+  assert.equal(themes.length, 201)
+  assert.throws(() => installCodexThemes(home, true), /Missing 201/)
   assert.ok(!existsSync(dir))
   assert.equal(installCodexThemes(home).added, themes.length)
   assert.equal(readdirSync(dir).length, themes.length)
@@ -64,7 +64,7 @@ test('unmodified v0.11.0 legacy themes are flagged by --check and upgraded clean
   for (const theme of THEMES) {
     writeFileSync(join(dir, `themmey-${theme.slug}.tmTheme`), toLegacyCodexTheme(theme))
   }
-  assert.throws(() => installCodexThemes(home, true), /Outdated 200 Codex themes/)
+  assert.throws(() => installCodexThemes(home, true), /Outdated 201 Codex themes/)
   const upgraded = installCodexThemes(home, false)
   assert.equal(upgraded.added, 0)
   assert.equal(upgraded.updated, THEMES.length)

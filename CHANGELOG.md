@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.17.0
+
+- New dark theme (`hooks/themes.ts`), 201 themes in total: `Anti-Gravity Pink`, from the VS Code extension by hap4114, with its own 16 terminal colors, panels, borders, selection and cursor.
+- Theme search ignores spaces and dashes, so `antigravity pink` finds `Anti-Gravity Pink` (Herdr, Claude Code, Antigravity).
+- Removed Pi coding agent support (`hooks/theme.ts`, `hooks/register.tsx`, `pi-extension/`, `scripts/install-pi-themes.mjs`):
+  - A `/themmey` pick no longer writes Pi's theme file or settings. The Pi theme installer and the Pi `/themmey` command are gone.
+  - Files that earlier versions put in `~/.pi/agent` stay there. To remove them, first pick another theme in Pi (`/settings`), then delete `themes/themmey*.json` and `extensions/themmey.ts`.
+
 ## 0.16.2
 
 - Antigravity CLI prompt bar on every row (`agy-vt/`, Windows):

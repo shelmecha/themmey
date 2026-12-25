@@ -28,12 +28,12 @@ export function buildSiteData() {
   const data = {
     site: {
       title: plugin.name,
-      tagline: `${themes.length} dark, light, and vintage OS themes for Claude Code, Antigravity CLI, Pi, Codex, MCode, DeepSeek, IDEs, and terminals.`,
+      tagline: `${themes.length} dark, light, and vintage OS themes for Claude Code, Antigravity CLI, Codex, MCode, DeepSeek, IDEs, and terminals.`,
       author: plugin.author.name,
       repo: plugin.repository,
       release: {
         version: `v${plugin.version}`,
-        summary: 'Native Antigravity CLI themes, prompt bar & DeepSeek sync',
+        summary: 'New Anti-Gravity Pink theme',
         url: `${plugin.repository.replace(/\/+$/, '')}/releases/tag/v${plugin.version}`,
       },
       install: [`/plugin marketplace add ${plugin.author.name}/${plugin.name}`, `/plugin install ${plugin.name}@${plugin.name}`],

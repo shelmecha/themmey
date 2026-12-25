@@ -1692,7 +1692,8 @@ export async function runThemmeyCli(argv, opts = {}) {
         .sort((a, b) => a.name.localeCompare(b.name));
     } else if (arg) {
       const needle = arg.toLowerCase();
-      matches = listAll.filter((t) => t.name.toLowerCase().includes(needle) || t.slug.toLowerCase().includes(needle) || t.label.toLowerCase().includes(needle));
+      const bare = /^[a-z0-9\s-]+$/.test(needle) ? needle.replace(/[\s-]+/g, '') : '';
+      matches = listAll.filter((t) => t.name.toLowerCase().includes(needle) || t.slug.toLowerCase().includes(needle) || t.label.toLowerCase().includes(needle) || (bare !== '' && t.slug.replaceAll('-', '').includes(bare)));
     } else {
       matches = listAll;
     }

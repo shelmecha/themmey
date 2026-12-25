@@ -44,7 +44,6 @@ import {
   toKittyTheme,
   toLiveTheme,
   toDshTheme,
-  toPiTheme,
   orcaCandidates,
   toOrcaRequest,
   toOrcaAppearanceSnapshot,
@@ -68,7 +67,6 @@ import {
   updateAgySettings,
   updateCodexConfig,
   updateDshThemePref,
-  updatePiSettings,
   updateVscodeSettingsWithState,
   nextWarpFile,
   updateWarpFont,
@@ -624,8 +622,6 @@ const BACKUP_SECTIONS = {
   herdrTuiConfig: 'settings/herdr-terminal',
   agySettings: 'settings/agy',
   agyTheme: 'themes/agy',
-  piSettings: 'settings/pi',
-  piTheme: 'themes/pi',
   dshSettings: 'settings/dsh',
   dshTheme: 'themes/dsh',
   codexConfig: 'settings/codex',
@@ -3179,10 +3175,7 @@ async function applyOutside(
     notes.push(...(await syncAgy($, root, theme, made, codexMode === 'full')))
   }
 
-  // 7. Pi coding agent: live theme file (`themes/themmey.json`, hot-reloaded by Pi) and settings.json when Pi is installed.
-  const pi = async (notes: Notes) => void notes.push(...(await syncPi($, root, theme, made)))
-
-  // 7b. DeepSeek Harness (dsh-tui): custom theme (`~/.dsh-tui/themes/themmey.json`) and theme.json when dsh-tui exists.
+  // 7. DeepSeek Harness (dsh-tui): custom theme (`~/.dsh-tui/themes/themmey.json`) and theme.json when dsh-tui exists.
   const dsh = async (notes: Notes) => void notes.push(...(await syncDsh($, root, theme, made)))
 
   // 8. Codex CLI: live TextMate theme (`themes/themmey.tmTheme`) and `[tui].theme = "themmey"` when Codex config.toml exists.
@@ -3196,7 +3189,7 @@ async function applyOutside(
     notes.push(...(await syncMcode($, root, theme, made, codexMode === 'full')))
   }
 
-  const apps = recoveryFence ? [retroApps] : [retroApps, kitty, iterm, alacritty, herdrTerminal, orca, accent, statusLine, agy, pi, dsh, codex, mcode]
+  const apps = recoveryFence ? [retroApps] : [retroApps, kitty, iterm, alacritty, herdrTerminal, orca, accent, statusLine, agy, dsh, codex, mcode]
   const written = await allDone(apps.map(async app => {
     const notes: Notes = []
     if (moved && app !== retroApps && app !== herdrTerminal) {
@@ -3732,45 +3725,6 @@ async function agyFollowSettled($: EngineInterface, root: string, theme: Theme):
   return (await agySupportsCustomThemes($, root)) !== 'supported'
 }
 
-async function piAgentDir($: EngineInterface, root: string): Promise<string> {
-  const custom = (await $.env.get('PI_CODING_AGENT_DIR'))?.trim()
-  return custom ? fsPath(custom) : `${root}/.pi/agent`
-}
-
-/**
- * Themes Pi coding agent (`<agent-dir>/themes/themmey.json` + `settings.json`). Does nothing when Pi has no
- * settings file. Pi hot-reloads the active user theme whenever `themes/themmey.json` changes, so every Themmey
- * pick recolors open Pi sessions live. A custom non-Themmey theme chosen by the person stays untouched.
- */
-async function syncPi($: EngineInterface, root: string, theme: Theme, made: Set<string> | undefined): Promise<string[]> {
-  try {
-    const [custom, defaultExists] = await Promise.all([
-      $.env.get('PI_CODING_AGENT_DIR'),
-      $.fs.exists(`${root}/.pi/agent/settings.json`),
-    ])
-    const trimmed = custom?.trim()
-    if (!trimmed && !defaultExists) return []
-    const dir = trimmed ? fsPath(trimmed) : `${root}/.pi/agent`
-    const settings = `${dir}/settings.json`
-    const text = await readOr($, settings)
-    if (text === undefined) return []
-    const themePath = `${dir}/themes/${LIVE_SLUG}.json`
-    const oldTheme = await readOr($, themePath)
-    const content = JSON.stringify(toPiTheme(theme, LIVE_SLUG), null, 2) + '\n'
-    if (oldTheme !== content) {
-      if (oldTheme !== undefined) await backup($, root, 'piTheme', `${LIVE_SLUG}.json`, oldTheme, made)
-      await $.fs.write(themePath, content)
-    }
-    const next = updatePiSettings(text, LIVE_SLUG)
-    if (next === undefined) return ['Pi theme']
-    await backup($, root, 'piSettings', 'settings.json', text, made)
-    await $.fs.write(settings, next)
-    return ['Pi theme']
-  } catch (error) {
-    return [`Pi theme skipped (${String(error).slice(0, 80)})`]
-  }
-}
-
 /**
  * Themes DeepSeek Harness (`~/.dsh-tui/themes/themmey.json` + `~/.dsh-tui/theme.json`).
  * Does nothing when `~/.dsh-tui` does not exist. Leaves any custom non-default theme pick untouched.
@@ -4120,8 +4074,6 @@ async function follow($: EngineInterface, preference: unknown): Promise<string[]
   const oldLive = await readOr($, livePath)
   const nextLive = JSON.stringify(toLiveTheme(theme), null, 2) + '\n'
   const mods = await $.fs.exists(`${root}/.claude/mods`)
-  const piDir = await piAgentDir($, root)
-  const piSettingsText = await readOr($, `${piDir}/settings.json`)
   const codexDir = await codexHomeDir($, root)
   const codexConfigPath = `${codexDir}/config.toml`
   const codexConfigText = await readOr($, codexConfigPath)
@@ -4129,10 +4081,6 @@ async function follow($: EngineInterface, preference: unknown): Promise<string[]
   const codexThemeText = codexConfigText !== undefined ? await readOr($, codexThemePath) : undefined
   const accentOk = !mods || (await readOr($, `${root}/.claude/mods/theme-accent.json`)) === JSON.stringify(toAccent(theme), null, 2) + '\n'
   const agyOk = await agyFollowSettled($, root, theme)
-  const piOk =
-    piSettingsText === undefined ||
-    ((await readOr($, `${piDir}/themes/${LIVE_SLUG}.json`)) === JSON.stringify(toPiTheme(theme, LIVE_SLUG), null, 2) + '\n' &&
-      updatePiSettings(piSettingsText, LIVE_SLUG) === undefined)
   const codexCustomOwned = codexThemeText !== undefined && !isThemmeyCodexTheme(codexThemeText)
   let codexCanWrite = true
   if (codexConfigText !== undefined && !codexCustomOwned) {
@@ -4158,7 +4106,7 @@ async function follow($: EngineInterface, preference: unknown): Promise<string[]
     !codexCanWrite ||
     (codexThemeText === toCodexTheme(theme) && updateCodexConfig(codexConfigText, LIVE_SLUG) === undefined)
   const liveOk = oldLive !== undefined ? oldLive === nextLive : mods ? accentOk : (await read($, followed)) === theme.slug
-  if (liveOk && accentOk && agyOk && piOk && codexOk && await mcodeFollowSettled($, root, theme)) return []
+  if (liveOk && accentOk && agyOk && codexOk && await mcodeFollowSettled($, root, theme)) return []
   const notes: string[] = []
   if (oldLive !== nextLive) {
     if (oldLive !== undefined) await backup($, root, 'theme', `${LIVE_SLUG}.json`, oldLive, undefined)

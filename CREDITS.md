@@ -17,6 +17,7 @@ Some palettes in `hooks/themes.ts` are adapted from these projects; themmey give
 - **Gruvbox Light** by morhetz: https://github.com/morhetz/gruvbox (MIT/X11 per its README; the repo has no LICENSE file)
 
 - **Andromeda** by Eliver Lara: https://github.com/EliverLara/Andromeda (MIT)
+- **Anti-Gravity Pink** by hap4114: https://github.com/hap4114/antigravity-pink (MIT), from version 0.1.0 of its [VS Code extension](https://marketplace.visualstudio.com/items?itemName=hap4114.antigravity-pink). All 16 terminal colors are the upstream values; see-through colors are blended onto the surface they sit on.
 - **Bluloco Dark and Light** by Umberto Sonnino: https://github.com/uloco/bluloco.nvim (LGPL-3.0)
 - **Cyberdream** (dark, light, muted) by Scott McKendry: https://github.com/scottmckendry/cyberdream.nvim (MIT)
 - **Everblush** by the Everblush project: https://github.com/Everblush/everblush (MIT)
