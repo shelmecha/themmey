@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.17.1
+
+- Fast paste in Antigravity CLI (`agy-vt/`, Windows):
+  - Pasted text now shows almost at once. Before, `agy-vt` dropped the paste markers, so Antigravity handled a paste as single key presses and redrew the screen for each one.
+  - To update, run `node agy-vt/install.mjs` and open a new Antigravity tab.
+- The working icon in the Herdr pane header no longer spins (`herdr-mod/pane-header/main.js`).
+
 ## 0.17.0
 
 - New dark theme (`hooks/themes.ts`), 201 themes in total: `Anti-Gravity Pink`, from the VS Code extension by hap4114, with its own 16 terminal colors, panels, borders, selection and cursor.

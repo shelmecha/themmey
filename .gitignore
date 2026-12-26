@@ -6,3 +6,6 @@ target/
 *.dll.old.*
 *.dll.new.*
 
+# Private: local work log and tool scratch. Public notes go in CHANGELOG.md.
+/STATE.md
+/.minimax/
