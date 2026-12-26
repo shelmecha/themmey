@@ -41,6 +41,8 @@ mod win {
     const STD_OUTPUT_HANDLE: DWORD = (-11i32) as DWORD;
     const INFINITE: DWORD = 0xFFFF_FFFF;
     const CP_UTF8: DWORD = 65001;
+    const MAX_INPUT_CHUNK: usize = 16 * 1024;
+    const ESCAPE_WAIT_MS: DWORD = 5;
 
     const ENABLE_PROCESSED_INPUT: DWORD = 0x0001;
     const ENABLE_LINE_INPUT: DWORD = 0x0002;
@@ -217,6 +219,7 @@ mod win {
             nLength: DWORD,
             lpNumberOfEventsRead: *mut DWORD,
         ) -> BOOL;
+        fn GetNumberOfConsoleInputEvents(hConsoleInput: HANDLE, lpcNumberOfEvents: *mut DWORD) -> BOOL;
         fn CreatePipe(
             hReadPipe: *mut HANDLE,
             hWritePipe: *mut HANDLE,
@@ -415,9 +418,13 @@ mod win {
                     raw &= !(ENABLE_PROCESSED_INPUT
                         | ENABLE_LINE_INPUT
                         | ENABLE_ECHO_INPUT
-                        | ENABLE_QUICK_EDIT_MODE
-                        | ENABLE_VIRTUAL_TERMINAL_INPUT);
-                    raw |= ENABLE_MOUSE_INPUT | ENABLE_WINDOW_INPUT | ENABLE_EXTENDED_FLAGS;
+                        | ENABLE_MOUSE_INPUT
+                        | ENABLE_QUICK_EDIT_MODE);
+                    // Same mode as agy. Without VT input the console drops the paste markers
+                    // (`ESC[200~`), and agy then handles a paste as single key presses.
+                    raw |= ENABLE_WINDOW_INPUT
+                        | ENABLE_EXTENDED_FLAGS
+                        | ENABLE_VIRTUAL_TERMINAL_INPUT;
                     SetConsoleMode(h_in, raw);
                 }
                 let mut out_mode: DWORD = 0;
@@ -677,6 +684,31 @@ mod win {
             }
         }
         *prev_buttons = cur;
+    }
+
+    /// True when more input is waiting, or arrives within `wait_ms`.
+    fn more_input(h_in: HANDLE, wait_ms: DWORD) -> bool {
+        let waiting = || {
+            let mut events: DWORD = 0;
+            unsafe { GetNumberOfConsoleInputEvents(h_in, &mut events) != 0 && events > 0 }
+        };
+        waiting()
+            || (wait_ms > 0 && unsafe { WaitForSingleObject(h_in, wait_ms) } == 0 && waiting())
+    }
+
+    /// Length of an escape sequence at the end of `data` that has no last byte yet, else 0.
+    fn open_escape_len(data: &[u8]) -> usize {
+        let Some(esc) = data.iter().rposition(|&b| b == 0x1b) else {
+            return 0;
+        };
+        let tail = &data[esc..];
+        let open = match tail.get(1) {
+            None => true,
+            Some(b'[') => !tail[2..].iter().any(|b| (0x40..=0x7e).contains(b)),
+            Some(b'O') => tail.len() == 2,
+            Some(_) => false,
+        };
+        if open { tail.len() } else { 0 }
     }
 
     /// True when agy has nothing more to read right now.
@@ -1283,7 +1315,6 @@ mod win {
                     if ok == 0 || count == 0 {
                         break;
                     }
-                    encoded.clear();
                     for rec in &records[..count as usize] {
                         unsafe {
                             match rec.event_type {
@@ -1321,14 +1352,24 @@ mod win {
                             }
                         }
                     }
-                    if !encoded.is_empty() {
+                    // A paste comes in many reads. Send it in large pieces and never cut an escape
+                    // sequence: agy would take a lone ESC for the Esc key.
+                    let open = open_escape_len(&encoded);
+                    let wait_ms = if open > 0 { ESCAPE_WAIT_MS } else { 0 };
+                    let more = more_input(stdin_handle.raw(), wait_ms);
+                    if more && encoded.len() < MAX_INPUT_CHUNK {
+                        continue;
+                    }
+                    let ready = encoded.len() - if more { open } else { 0 };
+                    if ready > 0 {
                         if let Some(f) = dump_in.as_mut() {
-                            let _ = f.write_all(&encoded);
+                            let _ = f.write_all(&encoded[..ready]);
                             let _ = f.flush();
                         }
-                        if write_locked_pty_in(&in_write_lock, &encoded).is_err() {
+                        if write_locked_pty_in(&in_write_lock, &encoded[..ready]).is_err() {
                             break;
                         }
+                        encoded.drain(..ready);
                     }
                 }
             });
@@ -1477,6 +1518,25 @@ mod win {
             encode_win32_key_event(&k_hi, &mut pending, &mut out);
             encode_win32_key_event(&k_lo, &mut pending, &mut out);
             assert_eq!(String::from_utf8(out).unwrap(), "é🚀");
+        }
+
+        #[test]
+        fn finds_an_escape_sequence_that_is_still_open() {
+            for (input, open) in [
+                ("", 0),
+                ("abc", 0),
+                ("abc\x1b", 1),
+                ("abc\x1b[", 2),
+                ("abc\x1b[201", 5),
+                ("abc\x1b[201~", 0),
+                ("\x1b[200~text", 0),
+                ("\x1bO", 2),
+                ("\x1bOA", 0),
+                ("\x1bb", 0),
+                ("\x1b[A\x1b", 1),
+            ] {
+                assert_eq!(open_escape_len(input.as_bytes()), open, "{input:?}");
+            }
         }
     }
 }
