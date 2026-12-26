@@ -6,6 +6,9 @@ target/
 *.dll.old.*
 *.dll.new.*
 
-# Private: local work log and tool scratch. Public notes go in CHANGELOG.md.
+# Private: local notes, agent rules and tool scratch. Public notes go in CHANGELOG.md.
+/AGENTS.md
+/PLAN.md
 /STATE.md
+/.claude/
 /.minimax/
