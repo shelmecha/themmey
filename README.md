@@ -75,6 +75,10 @@ In Claude Code, run these commands and restart Claude Code.
 /plugin install themmey@themmey
 ```
 
+**Updates:** when a new version is out, Themmey tells you when you open Claude Code (it looks once a day). Type `/themmey update`, then `/reload-plugins`. This also updates your Antigravity and Herdr copy if you have one.
+
+To get updates without typing anything, turn it on once: `/plugin` → **Marketplaces** → **themmey** → **Turn on auto-update**. `/themmey update off` stops the messages.
+
 Themmey needs a Claude Code version that supports plugin modules ("mods"). If `/themmey` is not there after the restart, update Claude Code.
 
 ## Use

@@ -99,6 +99,7 @@ import { cardLabel, cardRows, galleryLayout, moveIn, moveKeys, nextTab, osDispla
 import type { MoveKey, Tab } from './gallery'
 import { splitBoxes, splitReply } from './labels'
 import type { Piece } from './labels'
+import { checkAtStart, runUpdate } from './updates'
 
 const PANE = 'themmey'
 const COMMAND = 'themmey'
@@ -4323,10 +4324,12 @@ export const register: Register = on => {
     const atStartTheme = findTheme(atStart)
     await update($, appliedFont, () => Boolean(atStartTheme && isOsTheme(atStartTheme) && startWinFont))
     fontSyncing = syncFontsAfterUpdate($)
+    // Not awaited: the network never holds up a session.
+    if (e.isInteractive) void home($).then(root => checkAtStart($, root)).catch(() => {})
     await $.command.register({
       name: COMMAND,
       description: 'Pick a color theme for Claude Code, IDEs, and terminals (↑↓ try on, Enter keep)',
-      argumentHint: '[theme name | fonts ...]',
+      argumentHint: '[theme name | fonts ... | update]',
     })
     return next(e)
   })
@@ -4355,6 +4358,7 @@ export const register: Register = on => {
     }
     const query = raw
     const tokens = query.split(/\s+/).filter(Boolean)
+    if (tokens[0]?.toLowerCase() === 'update') return runUpdate($, await home($), (tokens[1] ?? '').toLowerCase())
     if (tokens[0]?.toLowerCase() === 'render') {
       const arg = tokens[1]?.trim()
       const currentMode = normalizeHerdrRenderMode(await $.store.get('herdrRender')) ?? 'auto'

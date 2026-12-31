@@ -88,6 +88,7 @@ function hasFreshCompiledRuntime(root) {
     ['fonts.mjs', join(root, 'hooks', 'fonts.ts')],
     ['gallery.mjs', join(root, 'hooks', 'gallery.ts')],
     ['labels.mjs', join(root, 'hooks', 'labels.ts')],
+    ['updates.mjs', join(root, 'hooks', 'updates.ts')],
     ['register.mjs', join(root, 'hooks', 'register.tsx')],
   ];
   for (const [compiledName, srcPath] of pairs) {

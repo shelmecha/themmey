@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.18.0
+
+- Themmey tells you when a new version is out (`hooks/updates.ts`): it looks at GitHub once a day when Claude Code opens, and `/themmey update` installs the new version.
+  - Your Antigravity and Herdr copy updates along with it, also when Claude Code updated Themmey by itself.
+  - `/themmey update off` stops the messages. There is no check when `DISABLE_AUTOUPDATER`, `DISABLE_UPDATES` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is set.
+- To get updates without typing anything, turn it on once in Claude Code: `/plugin`, **Marketplaces**, **themmey**, **Turn on auto-update**.
+
 ## 0.17.2
 
 - Antigravity CLI text follows the arrow keys (`agy-plugin/themmey-cli.mjs`, `hooks/register.tsx`): moving through themes in the Herdr picker now recolors Antigravity too, not only Herdr and Claude Code. `Esc` puts the old colors back.

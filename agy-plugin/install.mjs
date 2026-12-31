@@ -111,6 +111,7 @@ const RUNTIME_FILES = [
   'hooks/fonts.ts',
   'hooks/gallery.ts',
   'hooks/labels.ts',
+  'hooks/updates.ts',
   'hooks/register.tsx',
   'types/index.d.ts',
   'agy-statusline/statusline.mjs',
@@ -324,6 +325,7 @@ function compileRuntimeModules(runtimeDir) {
     ['hooks/fonts.ts', 'fonts.mjs', false],
     ['hooks/gallery.ts', 'gallery.mjs', false],
     ['hooks/labels.ts', 'labels.mjs', false],
+    ['hooks/updates.ts', 'updates.mjs', false],
     ['hooks/register.tsx', 'register.mjs', true],
   ];
   for (const [relSrc, outName, isRegister] of hookFiles) {
