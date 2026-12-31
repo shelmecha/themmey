@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, RenderElement, RenderNode, UiKeyInput, UiKeyResult } from 'claude-code'
+import type { EngineInterface, Register, RenderElement, RenderNode, UiFocusInput, UiFocusResult, UiKeyInput, UiKeyResult } from 'claude-code'
 
 import type { Theme } from '../types'
 import {
@@ -214,10 +214,51 @@ let fontSyncing: Promise<void> = Promise.resolve()
 export const idle = async () => {
   await fontSyncing
   let last: unknown
+  let lastKeys: unknown
   do {
+    lastKeys = keyWork
+    await lastKeys
     last = applying
     await last
-  } while (last !== applying)
+  } while (last !== applying || lastKeys !== keyWork)
+}
+
+// Claude Code waits 50 ms for the answer to a key, `$` calls included. After that the key goes on to the pane's own
+// focus ring, the hook's late writes are refused, and the arrows look dead. So `pickerKey` answers from the values
+// below, with no `$` call before the answer, and the work runs after it, one key at a time.
+// A try-on can keep this module busy for longer than 50 ms, and then even that answer is late. The late key still does
+// its work, through the `$` that opened the pane, and `ringMove` stops the ring from moving for the same key.
+let keyWork: Promise<unknown> = Promise.resolve()
+let keysWaiting = 0
+let searchingNow = false // `searching`, as the keys taken so far leave it
+let tabNow: Tab = 'dark' // `tab`, as the keys taken so far leave it
+let takeKey: ((e: UiKeyInput) => boolean) | undefined // bound to the `$` that opened the pane: a late key does not end it
+let keyAt = 0 // when the last key was taken
+const LATE_KEY_MS = 40 // a ring move this soon after a key is that key's, not a click
+let leaving = false // Enter or Esc is on its way to close the pane: a key after it must not start another try-on
+
+/** Resolves when no picker key waits for its work. */
+export const keysDone = () => keyWork
+
+function runKey($: EngineInterface, work: () => Promise<unknown>): Promise<unknown> {
+  if (leaving) return keyWork
+  return queueKey($, work)
+}
+
+function queueKey($: EngineInterface, work: () => Promise<unknown>): Promise<unknown> {
+  keysWaiting++
+  keyWork = keyWork
+    .then(work)
+    .catch(error => $.ui.toast(`Theme picker: ${String(error)}`))
+    .finally(() => { keysWaiting-- })
+  return keyWork
+}
+
+/** Takes the pane's own values when no key is on its way to change them. */
+function syncKeyState(section: Tab, active: boolean) {
+  if (keysWaiting) return
+  tabNow = section
+  searchingNow = active
 }
 
 /** Runs `work` after every apply before it. The queue goes on after a failure. */
@@ -289,6 +330,7 @@ async function settle($: EngineInterface, slug: string | undefined, work: (made:
   clearPickerInv()
   const mine = pick
   pick = undefined
+  takeKey = undefined
   const token = slug ? (settling = { slug, outside: outsideSlug }) : undefined
   let release = () => {}
   const released = new Promise<void>(resolve => { release = resolve })
@@ -731,7 +773,8 @@ async function openThemeDialog($: EngineInterface): Promise<void> {
 
 /** Writes the theme everywhere it shows: Claude Code, Windows Terminal, the shared accent file. */
 /** quiet: a try-on from the picker, so no toast and no /theme dialog until the person keeps a theme. */
-type CodexSyncMode = 'full' | 'theme-only' | 'skip'
+// 'agy-only' undoes a Herdr preview, which recolors the Antigravity CLI and leaves Codex and MCode alone.
+type CodexSyncMode = 'full' | 'theme-only' | 'agy-only' | 'skip'
 
 async function apply(
   $: EngineInterface,
@@ -2184,7 +2227,7 @@ async function applyOutside(
   }
 
   // The apps a try-on left are written now, also by an apply that would skip the unchanged ones.
-  if (cutShort && codexMode === 'skip' && !recoveryFence) codexMode = 'theme-only'
+  if (cutShort && (codexMode === 'skip' || codexMode === 'agy-only') && !recoveryFence) codexMode = 'theme-only'
   let cut = false
   const givesUp = () => {
     if (!moved?.()) return false
@@ -3180,12 +3223,12 @@ async function applyOutside(
 
   // 8. Codex CLI: live TextMate theme (`themes/themmey.tmTheme`) and `[tui].theme = "themmey"` when Codex config.toml exists.
   const codex = async (notes: Notes) => {
-    if (codexMode === 'skip') return
+    if (codexMode === 'skip' || codexMode === 'agy-only') return
     notes.push(...(await syncCodex($, root, theme, made, codexMode === 'full')))
   }
 
   const mcode = async (notes: Notes) => {
-    if (codexMode === 'skip') return
+    if (codexMode === 'skip' || codexMode === 'agy-only') return
     notes.push(...(await syncMcode($, root, theme, made, codexMode === 'full')))
   }
 
@@ -3199,7 +3242,7 @@ async function applyOutside(
     await app(notes)
     return notes
   }))
-  if (!recoveryFence && !cut && codexMode !== 'skip') cutShort = false
+  if (!recoveryFence && !cut && codexMode !== 'skip' && codexMode !== 'agy-only') cutShort = false
   if (superseded) {
     pendingCursorRestore = undefined
     return { notes: [], appliedFont: false, superseded: true }
@@ -4124,6 +4167,8 @@ async function follow($: EngineInterface, preference: unknown): Promise<string[]
 }
 
 export const openPicker = async ($: EngineInterface) => {
+  takeKey = e => startKey($, e)
+  leaving = false
   const pendingSettle = settling
   const shown = pendingSettle?.slug ?? ((await read($, current)) || (await currentSlug($)))
   await update($, current, was => was || shown)
@@ -4159,6 +4204,7 @@ export const openPicker = async ($: EngineInterface) => {
     $.state.set(HIGHLIGHT, start.slug), $.state.set(TAB, isOsTheme(start) ? 'os' : start.dark ? 'dark' : 'light'),
     $.state.set(QUERY, ''), $.state.set(SEARCHING, false),
   ])
+  syncKeyState(isOsTheme(start) ? 'os' : start.dark ? 'dark' : 'light', false)
   return $.ui.open({ id: PANE, title: 'Themes', focus: true, closeOnEscape: true, columns: 48 })
 }
 
@@ -4191,33 +4237,72 @@ async function syncFontsAfterUpdate($: EngineInterface): Promise<void> {
   }
 }
 
-export async function pickerKey($: EngineInterface, e: UiKeyInput, next: (event: UiKeyInput) => Promise<UiKeyResult>) {
-  if (e.ctrl || e.meta) return next(e)
+/** The work of a key the picker takes; undefined leaves the key to Claude Code. Makes no `$` call itself. */
+function keyWorkOf($: EngineInterface, e: UiKeyInput): (() => Promise<void>) | undefined {
   const key = e.key
   if (key === 'tab') {
-    await switchTab($, nextTab(await read($, tab), !!e.shift))
-  } else if (moveKeys.some(move => move === key)) {
-    await navigate($, key as MoveKey)
-  } else if (key === 'return') {
-    const [slug, section, text] = await Promise.all([read($, highlight), read($, tab), read($, query)])
-    // Apply what the pane shows: a highlight another session unfavorited falls back to the first card.
-    const list = await matches($, section, text)
-    const theme = list.find(item => item.slug === slug) ?? list[0]
-    if (theme) await keep($, theme)
-  } else {
-    const active = await read($, searching)
-    if (active && key === 'escape') await changeQuery($, '', false)
-    else if (key === 'escape') await undo($)
-    else if (active && key === 'backspace') await changeQuery($, Array.from(await read($, query)).slice(0, -1).join(''))
-    else if (active && (key === 'space' || (Array.from(key).length === 1 && !/\p{Cc}/u.test(key)))) {
-      await changeQuery($, (await read($, query)) + (key === 'space' ? ' ' : key))
-    } else if (key === '/') await changeQuery($, '')
-    else if (key === 'f') await favorite($)
-    else if (key === 'r') await navigate($, 'random')
-    else if (key === 't' && (await read($, tab)) === 'os') await toggleWindowsFont($)
-    else return next(e)
+    const back = !!e.shift
+    tabNow = nextTab(tabNow, back)
+    return async () => switchTab($, nextTab(await read($, tab), back))
   }
-  return {}
+  if (moveKeys.some(move => move === key)) return () => navigate($, key as MoveKey)
+  if (key === 'return') {
+    leaving = true
+    return async () => {
+      try {
+        const [slug, section, text] = await Promise.all([read($, highlight), read($, tab), read($, query)])
+        // Apply what the pane shows: a highlight another session unfavorited falls back to the first card.
+        const list = await matches($, section, text)
+        const theme = list.find(item => item.slug === slug) ?? list[0]
+        if (theme) await keep($, theme)
+      } finally {
+        leaving = false
+      }
+    }
+  }
+  if (key === 'escape') {
+    if (searchingNow) {
+      searchingNow = false
+      return () => changeQuery($, '', false)
+    }
+    leaving = true
+    return () => undo($).finally(() => { leaving = false })
+  }
+  if (searchingNow) {
+    if (key === 'backspace') return async () => changeQuery($, Array.from(await read($, query)).slice(0, -1).join(''))
+    if (key === 'space' || (Array.from(key).length === 1 && !/\p{Cc}/u.test(key))) {
+      return async () => changeQuery($, (await read($, query)) + (key === 'space' ? ' ' : key))
+    }
+    return undefined
+  }
+  if (key === '/') {
+    searchingNow = true
+    return () => changeQuery($, '')
+  }
+  if (key === 'f') return () => favorite($)
+  if (key === 'r') return () => navigate($, 'random')
+  if (key === 't' && tabNow === 'os') return () => toggleWindowsFont($)
+  return undefined
+}
+
+/** Queues the key's work; false when the key is not the picker's. */
+function startKey($: EngineInterface, e: UiKeyInput): boolean {
+  const work = keyWorkOf($, e)
+  if (work) void queueKey($, work)
+  return !!work
+}
+
+export async function pickerKey($: EngineInterface, e: UiKeyInput, next: (event: UiKeyInput) => Promise<UiKeyResult>) {
+  if (e.ctrl || e.meta) return next(e)
+  keyAt = Date.now()
+  if (leaving) return {}
+  const taken = takeKey ? takeKey(e) : startKey($, e)
+  return taken ? {} : next(e)
+}
+
+/** The picker takes Tab and the arrows itself, so the ring moves for a click alone; a late key keeps it in place. */
+export async function ringMove(e: UiFocusInput, next: (event: UiFocusInput) => Promise<UiFocusResult>) {
+  return e.origin.kind === 'person' && Date.now() - keyAt < LATE_KEY_MS ? {} : next(e)
 }
 
 export const register: Register = on => {
@@ -4579,7 +4664,7 @@ export const register: Register = on => {
       }
       return { text: `Unknown fonts subcommand "${sub}". Use /${COMMAND} fonts [status | install [slug|all] | sync | uninstall | reset].`, exitCode: 1 }
     }
-    const codexMode: CodexSyncMode = restoreMode ? 'skip' : tryOnMode ? 'theme-only' : 'full'
+    const codexMode: CodexSyncMode = restoreMode ? 'agy-only' : tryOnMode ? 'theme-only' : 'full'
     if (query) {
       const theme = findTheme(query)
       if (!theme) return { text: `No theme matches "${query}". Run /${COMMAND} to browse.`, exitCode: 1 }
@@ -4626,9 +4711,12 @@ export const register: Register = on => {
 
   on('ui.key', { requestId: PANE }, pickerKey)
 
+  on('ui.focus', { requestId: PANE }, (_$, e, next) => ringMove(e, next))
+
   on('ui.scroll', { requestId: PANE }, async ($, e, next) => {
     if (e.origin.kind !== 'person' || !e.by) return next(e)
-    await navigate($, e.by > 0 ? 'down' : 'up')
+    const move = e.by > 0 ? 'down' : 'up'
+    await runKey($, () => navigate($, move))
     return {}
   })
 
@@ -4637,6 +4725,7 @@ export const register: Register = on => {
     const [section, text, active, slug, chosen, stored, winFontRaw] = await Promise.all([
       read($, tab), read($, query), read($, searching), read($, highlight), read($, current), $.store.get('favorites'), $.store.get('windowsFont'),
     ])
+    syncKeyState(section, active)
     const windowsFont = winFontRaw !== false
     const favorites = storedSlugs(stored)
     const list = themesIn(LIST, section, favorites, text)
@@ -4669,7 +4758,7 @@ export const register: Register = on => {
     const renderCard = (item: Theme) => {
       const selected = item === theme
       const label = cardLabel(item, Math.max(3, cardWidth - 2 - (chips ? chips + 1 : 0)), item.slug === chosen, favorites.includes(item.slug))
-      return <Button key={`card-${item.slug}`} label={label.trimEnd()} plain onPress={() => applyCard($, item)}>
+      return <Button key={`card-${item.slug}`} label={label.trimEnd()} plain onPress={() => (leaving ? undefined : applyCard($, item))}>
         <Text bold={selected} color={selected ? c.accent : c.fg}>{(selected ? '> ' : '  ') + label + (chips ? ' ' : '')}</Text>
         {chips ? SWATCHES.map(color => <Text color={item.colors[color]}>{'▇'.repeat(chip)}</Text>) : null}
       </Button>
@@ -4693,7 +4782,7 @@ export const register: Register = on => {
             const count = themesIn(LIST, item, favorites).length
             const name = item === 'favorites' ? '♥' : item.toUpperCase()
             const label = name + ' ' + count
-            return <Button key={`tab-${item}`} plain label={label} onPress={() => switchTab($, item)}>
+            return <Button key={`tab-${item}`} plain label={label} onPress={() => { tabNow = item; return runKey($, () => switchTab($, item)) }}>
               <Text bold={item === section} inverse={item === section} color={item === section ? c.accent : c.muted}>{` ${label} `}</Text>
             </Button>
           })}
@@ -4715,10 +4804,10 @@ export const register: Register = on => {
             )
           : cardRows(list, index, columns, visibleRows).flat().map(renderCard)}
         <Box flexDirection="row" gap={1}>
-          <Button key="random" plain label={footer[0]} onPress={() => navigate($, 'random')} />
-          <Button key="favorite" plain label={footer[1]} onPress={() => favorite($)} />
-          <Button key="search" plain label={footer[2]} onPress={() => changeQuery($, '', !active)} />
-          {footer[3] && <Button key="font" plain label={footer[3]} onPress={() => toggleWindowsFont($)} />}
+          <Button key="random" plain label={footer[0]} onPress={() => runKey($, () => navigate($, 'random'))} />
+          <Button key="favorite" plain label={footer[1]} onPress={() => runKey($, () => favorite($))} />
+          <Button key="search" plain label={footer[2]} onPress={() => { searchingNow = !active; return runKey($, () => changeQuery($, '', !active)) }} />
+          {footer[3] && <Button key="font" plain label={footer[3]} onPress={() => runKey($, () => toggleWindowsFont($))} />}
         </Box>
         {hints.map(line => <Text color={c.muted} wrap="truncate-end">{line}</Text>)}
       </Box>

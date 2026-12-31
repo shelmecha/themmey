@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { EngineInterface, On, UiKeyInput } from 'claude-code'
-import { FLIP_NO, FLIP_QUESTION, FLIP_YES, idle, NO_HOME, openPicker, pickerKey, TRY_ON_MS } from './register'
+import { FLIP_NO, FLIP_QUESTION, FLIP_YES, idle, keysDone, NO_HOME, openPicker, pickerKey, ringMove, TRY_ON_MS } from './register'
 import { BUNDLED_FONTS, FONT_PROMPT_OPTIONS, fontManifestPath, invalidateFontInventoryCache } from './fonts'
 import { DEFAULT_THEME, formatAgyTheme, formatLegacyAgyTheme, isOsTheme, ordered, parseJsonc, preferenceOf, slugOfLiveTheme, toAgyColors, toCodexTheme, toHerdrColors, toLiveTheme, toOrcaRequest, VSCODE_DARK_SCOPE } from './theme'
 import { formatMcodeTheme } from './theme'
@@ -241,9 +241,15 @@ function keyWorld(
     clock: { after: (_ms: number, fn: () => Promise<void>) => { timers.push(fn) }, sleep: async () => {} },
   }
   const open = () => openPicker(host as unknown as EngineInterface)
-  const key = (key: string, modifiers: Pick<UiKeyInput, 'shift' | 'ctrl' | 'meta'> = {}) =>
+  // The answer to the key alone, as Claude Code waits for it; `key` waits for the key's work too.
+  const answer = (key: string, modifiers: Pick<UiKeyInput, 'shift' | 'ctrl' | 'meta'> = {}) =>
     pickerKey(host as unknown as EngineInterface, { ...pane, key, ...modifiers }, async e => { passed.push(e.key); return {} })
-  return { key, open, state, store, passed, closed, written, fileVersions, timers, sealed, readSealed, storeFail, setPause: (path?: string, done?: Promise<void>) => { pause = path && done ? { path, done } : undefined } }
+  const key = async (key: string, modifiers: Pick<UiKeyInput, 'shift' | 'ctrl' | 'meta'> = {}) => {
+    const answered = await answer(key, modifiers)
+    await keysDone()
+    return answered
+  }
+  return { key, answer, host, open, state, store, passed, closed, written, fileVersions, timers, sealed, readSealed, storeFail, setPause: (path?: string, done?: Promise<void>) => { pause = path && done ? { path, done } : undefined } }
 }
 const mount = ($: Engine, bodyRows = 30) =>
   $.ui.mount({ ...pane, surface: 'terminal', props: paneProps(bodyRows) })
@@ -6201,4 +6207,74 @@ test('agy sync guards <1.6.0 versions, upgrades legacy v1 themmey.json, preserve
   const rFallback = await $.command.run({ ...RUN, args: pick.slug })
   expect(rFallback.text).toContain('upgrade agy to 1.6+')
   expect(JSON.parse(files.get(agySettings)!).colorScheme).toBe('terminal')
+})
+
+test('a picker key is answered before any engine call, so a busy try-on cannot leave the arrows dead', async () => {
+  const picker = keyWorld()
+  picker.state.set('current', fallback.slug)
+  await picker.open()
+  const start = picker.state.get('highlight')
+
+  // Every engine call hangs, as while the module is busy: the answer comes all the same.
+  let release = () => {}
+  const held = new Promise<void>(resolve => { release = resolve })
+  const get = picker.host.state.get
+  picker.host.state.get = (async (...args: Parameters<typeof get>) => { await held; return get(...args) }) as typeof get
+  expect(await picker.answer('down')).toEqual({})
+  expect(await picker.answer('down')).toEqual({})
+  expect(await picker.answer('up')).toEqual({})
+  expect(picker.passed).toEqual([])
+  expect(picker.state.get('highlight')).toBe(start)
+
+  // The keys then do their work in the order they were pressed.
+  release()
+  await keysDone()
+  expect(picker.state.get('highlight')).toBe(list[list.findIndex(t => t.slug === start) + 1]!.slug)
+  await picker.key('escape')
+  await picker.timers[picker.timers.length - 1]!()
+  await idle()
+})
+
+test('keys pressed right after / go to the search, and keys right after Enter start no try-on', async () => {
+  const picker = keyWorld()
+  picker.state.set('current', fallback.slug)
+  await picker.open()
+  await Promise.all(['/', 'n', 'o', 'r', 'd'].map(key => picker.answer(key)))
+  await keysDone()
+  expect(picker.passed).toEqual([])
+  expect(picker.state.get('query')).toBe('nord')
+  expect(picker.state.get('highlight')).toBe('nord')
+
+  await Promise.all(['return', 'down', 'down'].map(key => picker.answer(key)))
+  await keysDone()
+  expect(picker.closed).toEqual([PANE])
+  expect(picker.state.get('highlight')).toBe('nord')
+  await picker.timers[picker.timers.length - 1]!()
+  await idle()
+  expect(picker.state.get('current')).toBe('nord')
+})
+
+test('a late key keeps working through the engine that opened the pane, and does not move the focus ring', async () => {
+  const picker = keyWorld()
+  picker.state.set('current', fallback.slug)
+  await picker.open()
+  const start = picker.state.get('highlight')
+  // Claude Code ends the `$` of a key it stopped waiting for.
+  const ended = new Proxy({}, { get: () => { throw new Error('The operation was aborted.') } }) as EngineInterface
+  await pickerKey(ended, { ...pane, key: 'down' }, async () => ({}))
+  await keysDone()
+  expect(picker.state.get('highlight')).toBe(list[list.findIndex(t => t.slug === start) + 1]!.slug)
+
+  const moved: string[] = []
+  const move = (kind: 'person' | 'plugin') =>
+    ringMove({ component: 'Pane', requestId: PANE, element: 'tab-dark', origin: kind === 'person' ? { kind } : { kind, name: PLUGIN } }, async e => { moved.push(e.origin.kind); return {} })
+  await picker.answer('down')
+  await move('person')
+  expect(moved).toEqual([])
+  await move('plugin')
+  expect(moved).toEqual(['plugin'])
+  await keysDone()
+  await picker.key('escape')
+  await picker.timers[picker.timers.length - 1]!()
+  await idle()
 })

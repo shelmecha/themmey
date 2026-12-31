@@ -380,6 +380,32 @@ test('themmey-cli applies themes, syncs Herdr/WT/agy/Claude, deduplicates picker
     assert.equal(tBack.ok, true);
     assert.deepEqual(JSON.parse(readFileSync(herdrRender, 'utf8')), { antialiasingMode: 'grayscale' });
 
+    // 3c. The arrow-key preview recolors the Antigravity CLI too: its theme file and status line colors.
+    const agyColorsFile = join(home, '.claude', 'themmey', 'agy-colors.json');
+    const agySettingsBefore = readFileSync(agySettings, 'utf8');
+    const agyBg = () => JSON.parse(readFileSync(agyThemeFile, 'utf8')).colors.bg;
+    const arrow = (slug) => runThemmeyCli(['apply', slug, '--no-font', '--try-on', '--herdr-preview', '--picker-session', 'sess1'], { env, root: REPO_ROOT });
+    await arrow('nord');
+    const nordBg = agyBg();
+    const nordColors = readFileSync(agyColorsFile, 'utf8');
+    await arrow('github-light');
+    assert.notEqual(agyBg(), nordBg);
+    assert.equal(JSON.parse(readFileSync(agyThemeFile, 'utf8')).light, true);
+    assert.notEqual(readFileSync(agyColorsFile, 'utf8'), nordColors);
+    assert.equal(readFileSync(agySettings, 'utf8'), agySettingsBefore, 'a preview leaves agy settings alone');
+    // Esc in the Herdr picker puts the opened theme back.
+    const restored = await runThemmeyCli(['apply', 'nord', '--no-font', '--restore', '--skip-font-prompt', '--picker-session', 'sess1'], { env, root: REPO_ROOT });
+    assert.equal(agyBg(), nordBg, restored.message);
+    // The person's own themmey.json is not overwritten, and a removed one is not made again.
+    const agyThemeKept = readFileSync(agyThemeFile, 'utf8');
+    writeFileSync(agyThemeFile, '{"name":"themmey","colors":{"bg":"#123456"}}');
+    await arrow('dracula');
+    assert.equal(agyBg(), '#123456');
+    rmSync(agyThemeFile);
+    await arrow('nord');
+    assert.equal(existsSync(agyThemeFile), false);
+    writeFileSync(agyThemeFile, agyThemeKept);
+
     // 4. PreInvocation hook returns inline user_markdown card and deduplicates same explicit user step.
     const transcript = join(dir, 'transcript.jsonl');
     writeFileSync(transcript, JSON.stringify({ source: 'USER_EXPLICIT', step_index: 4 }) + '\n');
@@ -2768,7 +2794,7 @@ test('Antigravity CLI theme sync uses atomic writes, respects --try-on/--restore
   assert.equal(JSON.parse(readFileSync(agyThemeFile, 'utf8')).colors.bg, '#282A36');
   assert.deepEqual(readdirSync(agyThemesDir), ['themmey.json']);
 
-  // 3. --try-on updates themes/themmey.json without mutating settings.json; --restore skips agy completely.
+  // 3. --try-on updates themes/themmey.json without mutating settings.json; --restore puts the theme file back, also without settings.json.
   writeFileSync(agySettings, original, 'utf8');
   const rTry = await runThemmeyCli(['apply', 'nord', '--try-on', '--skip-font-prompt'], { env, root: REPO_ROOT, processRun });
   assert.equal(rTry.ok, true);
@@ -2777,7 +2803,7 @@ test('Antigravity CLI theme sync uses atomic writes, respects --try-on/--restore
   assert.equal(readFileSync(agySettings, 'utf8'), original);
   const rRestore = await runThemmeyCli(['apply', 'dracula', '--restore', '--skip-font-prompt'], { env, root: REPO_ROOT, processRun });
   assert.equal(rRestore.ok, true);
-  assert.equal(readFileSync(agyThemeFile, 'utf8'), afterTry);
+  assert.equal(JSON.parse(readFileSync(agyThemeFile, 'utf8')).colors.bg, '#282A36');
   assert.equal(readFileSync(agySettings, 'utf8'), original);
 
   // 4. Unverifiable agy version (no binary and no version metadata) fails closed on colorScheme while still updating themes/themmey.json.

@@ -1243,6 +1243,19 @@ async function applyHerdrPreviewFast({ root, env, home, theme, windowsFont, them
       const livePath = `${liveDir}/${themeMod.LIVE_SLUG}.json`;
       await write(livePath, await read(livePath), JSON.stringify(themeMod.toLiveTheme(theme), null, 2) + '\n', '{}\n');
     }
+
+    // The Antigravity CLI reloads its theme file at once, so its text follows the highlight too. A preview only
+    // refreshes files that Themmey already made: the first setup and settings.json belong to a kept theme.
+    const agyThemePath = `${home}/.gemini/antigravity-cli/themes/${themeMod.AGY_THEME_NAME}.json`;
+    const oldAgyTheme = await read(agyThemePath);
+    if (oldAgyTheme !== undefined && themeMod.isThemmeyAgyTheme(oldAgyTheme)) {
+      await write(agyThemePath, oldAgyTheme, themeMod.formatAgyTheme(theme, themeMod.AGY_THEME_NAME), '{}\n');
+    }
+    const agyColorsPath = `${home}/.claude/themmey/agy-colors.json`;
+    const oldAgyColors = await read(agyColorsPath);
+    if (oldAgyColors !== undefined) {
+      await write(agyColorsPath, oldAgyColors, JSON.stringify(themeMod.toAgyColors(theme), null, 2) + '\n', '{}\n');
+    }
   });
 }
 

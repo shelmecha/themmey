@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.2
+
+- Antigravity CLI text follows the arrow keys (`agy-plugin/themmey-cli.mjs`, `hooks/register.tsx`): moving through themes in the Herdr picker now recolors Antigravity too, not only Herdr and Claude Code. `Esc` puts the old colors back.
+- Arrow keys no longer stop in the Claude Code picker (`hooks/register.tsx`): a key pressed while a theme was still being applied could get lost, move the focus to another button, or make the next `Enter` pick the wrong card.
+
 ## 0.17.1
 
 - Fast paste in Antigravity CLI (`agy-vt/`, Windows):
